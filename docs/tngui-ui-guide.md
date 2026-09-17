@@ -247,6 +247,10 @@ SecureFlow 五步对应密态推理的保护过程：
   - ingress 编辑器按三行分组：行 1 反代对外绑定独占一行；行 2 远端类型与当前远端字段同一横排，远端类型切换即时生效、直接切换控件显示状态并把远端字段重置为该类型默认值，不弹窗确认；行 3 远程证明开关与 `verify` 同一横排。远程证明开关表示是否启用远程证明（ra）：开启（ra=on/`no_ra=false`）时显示 `verify`（`model` / `as_provider`，默认 `passport` / `tpm`），关闭（`no_ra=true`）时仅显示开关、不渲染 `verify`。
   - 不提供 `add_egress` 结构化控件——客户端不承载 egress。
   - 未结构化字段（RA `attest` 等）由全局原始 JSON 视图兜底。
+- 远程证明服务配置：任意 ingress 开启远程证明时，TNG 配置内容下方展示标题为“远程证明服务配置”的配置块，提供全局可编辑的 RVS 地址；全部 ingress 关闭远程证明时不展示该配置块，已有 RVS 地址仍保留在设置缓存中供下次开启时恢复。
+  - RVS 地址首次启动或设置缓存缺失/无效时预填 `https://rvs.cloud.misuan.com:9443`；设置缓存有效时恢复用户填写值，不会被默认值覆盖。
+  - RVS 地址属于 TNG 配置状态，修改后与设置页其他 TNG 配置一起在离开设置时自动保存；若 tng 正在运行则自动重启。
+  - 启动或重启远程证明版 tng 时，GUI 把当前 RVS 地址写入子进程环境变量 `RATS_TEE_VERIFIER_URL`，保证进程使用的地址与界面提交值一致。该地址不写入 `tng-runtime.json` 的 TNG 配置 schema。
 - 原始 JSON：直接编辑整份配置，点击“应用回填表单”后同步到结构化控件；非法 JSON 或非法端口不会破坏表单状态。
 - 导入/导出 JSON：通过原生文件对话框导入或导出配置；导入会丢弃文件中的 `add_egress`、ingress 的自定义 `ohttp`（由锁定值替代），且仅接受 `mapping` / `http_proxy` 形态的 ingress（其余形态被丢弃并提示）。显式 `port: 0` 或越界端口会被拒绝；`http_proxy` 删除 `port` 字段则表示不限定目标端口。
 
