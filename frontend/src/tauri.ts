@@ -187,6 +187,16 @@ export async function listModels(port: number): Promise<string[]> {
   return invoke<string[]>("list_models", { port });
 }
 
+/** 选择并保存 HTTPS 入口使用的公开 CA 文件。 */
+export async function pickAndImportEntryCa(): Promise<{ id: string; name: string } | null> {
+  const path = await openDialog({
+    multiple: false,
+    filters: [{ name: "CA 证书", extensions: ["pem", "crt", "cer", "der"] }],
+  });
+  if (typeof path !== "string") return null;
+  return invoke("import_entry_ca", { path });
+}
+
 export async function launchTng(configJson: string, rvsUrl: string): Promise<number> {
   return invoke<number>("launch_tng", { configJson, rvsUrl });
 }

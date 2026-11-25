@@ -18,6 +18,7 @@ import {
   isValidPort,
   defaultModel,
   type ConfigModel,
+  type EntryCa,
   type EntryModel,
   type IngressMode,
   type OutwardBind,
@@ -25,6 +26,7 @@ import {
 
 /** GUI 侧 RVS 字段名。用户态配置保留该字段便于模型往返；后端写 tng runtime 前统一剥离。 */
 export const TNGUI_RVS_URL_FIELD = "tngui_rvs_url";
+const ENTRY_CA_FIELD = "tngui_entry_ca";
 
 export function serialize(model: ConfigModel): string {
   const out: Record<string, unknown> = {};
@@ -55,6 +57,7 @@ function serializeEntry(e: EntryModel): Record<string, unknown> {
   obj.ohttp = ohttp;
   obj.tngui_outward = { host: e.outward.host, port: e.outward.port };
   for (const [k, v] of Object.entries(e.extra)) obj[k] = v;
+  if (e.entryCa && e.entryCa.origin === httpsEntryOrigin(e)) obj[ENTRY_CA_FIELD] = e.entryCa;
   return obj;
 }
 
@@ -93,6 +96,23 @@ function deriveHttpProxyTls(e: EntryModel): boolean {
   if (prefix === "https") return true;
   if (prefix === "http") return false;
   return e.tls === true;
+}
+
+/** 使用独立的 HTTPS 域名和端口，避免更换环境时沿用原入口的信任。 */
+export function httpsEntryOrigin(entry: EntryModel): string | undefined {
+  if (entry.mode !== "http_proxy" || !deriveHttpProxyTls(entry)) return undefined;
+  const filter = (entry.fields.dst_filters ?? {}) as Record<string, unknown>;
+  const domain = strOr(filter.domain, "").trim().replace(/^https:\/\//i, "").toLowerCase();
+  if (!/^[a-z0-9.-]+$/.test(domain) || !isValidPort(filter.port)) return undefined;
+  return `https://${domain}:${filter.port}`;
+}
+
+function isEntryCa(value: unknown): value is EntryCa {
+  if (!value || typeof value !== "object") return false;
+  const ca = value as Partial<EntryCa>;
+  return typeof ca.id === "string" && /^[0-9a-f]{64}$/.test(ca.id)
+    && typeof ca.name === "string" && ca.name.length > 0
+    && typeof ca.origin === "string";
 }
 
 /** 序列化为 TNG 配置形状（内部模型 → 输出）：剥除 tng 本地监听 host/port（`in`/`proxy_listen`
@@ -262,8 +282,17 @@ function parseEntry(
   delete extra.verify;
   delete extra.ohttp;
   delete extra.tngui_outward;
+  delete extra[ENTRY_CA_FIELD];
 
-  return { model: { mode, fields, no_ra, outward, tls, extra } };
+  const model: EntryModel = { mode, fields, no_ra, outward, tls, extra };
+  const entryCa = e[ENTRY_CA_FIELD];
+  if (entryCa !== undefined) {
+    if (!isEntryCa(entryCa)) return { error: `${at} 自定义入口 CA 引用无效` };
+    if (entryCa.origin === httpsEntryOrigin(model)) {
+      model.entryCa = { id: entryCa.id, name: entryCa.name, origin: entryCa.origin };
+    }
+  }
+  return { model };
 }
 
 /** 校验一条 ingress 中用户可编辑端口；只关注端口，不改变 host/结构语义。 */

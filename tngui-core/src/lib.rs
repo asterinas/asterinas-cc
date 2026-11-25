@@ -10,6 +10,7 @@
 pub mod cache_salt;
 pub mod certificates;
 pub mod config;
+pub mod entry_ca;
 pub mod log;
 pub mod models;
 pub mod process;

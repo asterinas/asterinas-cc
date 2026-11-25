@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
+import { message } from "ant-design-vue";
+import { httpsEntryOrigin } from "../configmodel";
+import { pickAndImportEntryCa } from "../tauri";
 import {
   INGRESS_FIELDS,
   defaultFields,
@@ -19,6 +22,27 @@ const remoteTypeOptions = [
 ];
 
 const remoteSpec = computed(() => INGRESS_FIELDS[props.entry.mode][1]);
+const caOrigin = computed(() => httpsEntryOrigin(props.entry));
+const selectedCa = computed(() => props.entry.entryCa?.origin === caOrigin.value
+  ? props.entry.entryCa : undefined);
+const selectingCa = ref(false);
+
+async function selectEntryCa() {
+  const entry = props.entry;
+  const origin = caOrigin.value;
+  if (props.disabled || !origin || selectingCa.value) return;
+  selectingCa.value = true;
+  try {
+    const certificate = await pickAndImportEntryCa();
+    if (certificate && props.entry === entry && caOrigin.value === origin && !props.disabled) {
+      entry.entryCa = { ...certificate, origin };
+    }
+  } catch (error) {
+    message.error("导入入口 CA 失败: " + String(error));
+  } finally {
+    selectingCa.value = false;
+  }
+}
 
 function ensureMappingRule() {
   const rules = Array.isArray(props.entry.fields.rules) ? props.entry.fields.rules : [];
@@ -130,6 +154,22 @@ function onRemTypeChange(val: string | number) {
         </div>
       </div>
 
+      <a-form-item v-if="caOrigin" label="自定义入口 CA">
+        <a-space wrap>
+          <span>{{ selectedCa?.name ?? "默认信任库" }}</span>
+          <a-button size="small" :disabled="disabled" :loading="selectingCa" @click="selectEntryCa">
+            {{ selectedCa ? "更换证书" : "选择证书" }}
+          </a-button>
+          <a-button
+            v-if="selectedCa"
+            size="small"
+            :disabled="disabled || selectingCa"
+            @click="delete entry.entryCa"
+          >
+            清除配置
+          </a-button>
+        </a-space>
+      </a-form-item>
     </a-form>
   </a-card>
 </template>

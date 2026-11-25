@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { mount } from "@vue/test-utils";
+import { describe, expect, it, vi } from "vitest";
+import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import {
   Button,
@@ -9,10 +9,14 @@ import {
   InputGroup,
   InputNumber,
   Select,
+  Space,
   Switch,
 } from "ant-design-vue";
 import EntryEditor from "./EntryEditor.vue";
 import { DEFAULT_HTTP_PROXY_DOMAIN, defaultModel } from "../formspec";
+
+const pickAndImportEntryCa = vi.hoisted(() => vi.fn());
+vi.mock("../tauri", () => ({ pickAndImportEntryCa }));
 
 const globalComponents = {
   components: {
@@ -24,6 +28,7 @@ const globalComponents = {
     "a-input-group": InputGroup,
     "a-input-number": InputNumber,
     "a-select": Select,
+    "a-space": Space,
     "a-switch": Switch,
   },
 };
@@ -112,5 +117,44 @@ describe("EntryEditor", () => {
 
     expect(raSwitch.classes()).not.toContain("ant-switch-disabled");
     expect((domain.element as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it("为当前 HTTPS 入口选择、显示并清除自定义 CA", async () => {
+    pickAndImportEntryCa.mockResolvedValueOnce({ id: "a".repeat(64), name: "entry.crt" });
+    const { wrapper, entry } = mountEditor();
+    const choose = wrapper.findAllComponents(Button).find((button) => button.text() === "选择证书")!;
+
+    await choose.trigger("click");
+    await flushPromises();
+
+    expect(entry.entryCa).toEqual({
+      id: "a".repeat(64),
+      name: "entry.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    });
+    expect(wrapper.text()).toContain("entry.crt");
+    const clear = wrapper.findAllComponents(Button).find((button) => button.text() === "清除配置")!;
+    await clear.trigger("click");
+    expect(entry.entryCa).toBeUndefined();
+    expect(wrapper.text()).toContain("默认信任库");
+  });
+
+  it("选择证书期间入口变化时不绑定到新入口", async () => {
+    let finish!: (value: { id: string; name: string }) => void;
+    pickAndImportEntryCa.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const { wrapper, entry } = mountEditor();
+    const choose = wrapper.findAllComponents(Button).find((button) => button.text() === "选择证书")!;
+
+    await choose.trigger("click");
+    await wrapper.setProps({
+      entry: {
+        ...entry,
+        fields: { ...entry.fields, dst_filters: { domain: "https://inference.cloud.misuan.com", port: 30733 } },
+      },
+    });
+    finish({ id: "b".repeat(64), name: "stale.crt" });
+    await flushPromises();
+
+    expect(entry.entryCa).toBeUndefined();
   });
 });

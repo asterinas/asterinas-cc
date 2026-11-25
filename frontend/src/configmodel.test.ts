@@ -354,3 +354,30 @@ function proxyJsonShape(override: { domain?: string; port?: number } = {}): Reco
     tngui_outward: OUTWARD_JSON,
   };
 }
+
+
+describe("入口自定义 CA", () => {
+  const entryCa = {
+    id: "a".repeat(64),
+    name: "inference.crt",
+    origin: "https://inference.example.com:30733",
+  };
+
+  it("选中的 CA 随同一 HTTPS 入口序列化及恢复", () => {
+    const model = mk({ ingress: { ...proxyEntry("https://Inference.Example.com", 30733), entryCa } });
+    const config = serialize(model);
+    expect(outputIngress(config).tngui_entry_ca).toEqual(entryCa);
+    expect(outputIngress(config).ohttp.tls_ca_certs).toBeUndefined();
+    expect(parse(config).model?.ingress.entryCa).toEqual(entryCa);
+  });
+
+  it("更换 HTTPS 端口时不沿用原入口的 CA", () => {
+    const model = mk({ ingress: { ...proxyEntry("https://inference.example.com", 30524), entryCa } });
+    expect(outputIngress(serialize(model)).tngui_entry_ca).toBeUndefined();
+  });
+
+  it("改用 HTTP 时不沿用原入口的 CA", () => {
+    const model = mk({ ingress: { ...proxyEntry("http://inference.example.com", 30733), entryCa } });
+    expect(outputIngress(serialize(model)).tngui_entry_ca).toBeUndefined();
+  });
+});

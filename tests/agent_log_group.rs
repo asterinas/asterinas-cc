@@ -127,6 +127,7 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
             internal_port: upstream_port,
             remote_host: "example.invalid".into(),
             models_origin: None,
+            models_ca_files: Vec::new(),
         }],
         Arc::new(CacheSaltHandle::new(CacheSaltPolicy::ignore())),
         Some(log.clone()),

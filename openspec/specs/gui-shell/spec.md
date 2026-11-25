@@ -199,6 +199,39 @@
 - **WHEN** 用户在原始 JSON 视图编辑为合法 JSON 并确认
 - **THEN** 结构化控件按该 JSON 回填：`control_interface.restful` 的 `host`/`port` 被丢弃、`add_egress` 被丢弃、ingress 的 `ohttp` 被丢弃（回填用锁定值）、RA 开启条目的 `verify` 被重置为 `model=passport` 与 `as_provider=tpm`；仅第一条 `mapping`/`http_proxy` 形态 ingress 被保留，其余形态或多余条目被丢弃并提示
 
+### Requirement: HTTPS 推理入口自定义 CA
+
+系统须（SHALL）在当前唯一 ingress 为带有效主机名与端口的 HTTPS 域名代理时，在远端域名和端口下方提供可选的“自定义入口 CA”。用户可选择 PEM、CRT、CER 或 DER 公开 X.509 证书；Rust 后端须（SHALL）在导入时限制文件大小不超过 1 MiB、验证证书能被实际 TLS 后端加载、把 DER 规范化为 PEM，并按内容摘要保存到应用数据目录的 `entry-cas` 子目录。该存储与远程证明“证书管理”相互独立。
+
+用户侧配置只保存受管证书 ID、显示文件名和当时的 HTTPS origin，不得（MUST NOT）保存任意本地源路径。证书引用只对完全相同的 `https://<host>:<port>` 生效；域名、端口、协议或远端类型变化时不得（MUST NOT）沿用原引用。保存或启动时，Rust 须（SHALL）重新校验 origin、受管文件存在性与内容摘要；不匹配、缺失、篡改或无效引用须（SHALL）明确拒绝保存/启动并要求重新选择。
+
+解析成功后，同一受管 PEM 路径须（SHALL）写入 TNG 当前 ingress 的 `ohttp.tls_ca_certs`，并传给该 ingress 的 direct capi 模型发现客户端。模型发现客户端须（SHALL）在保留系统默认信任根的基础上合并该证书，不得（MUST NOT）关闭主机名或证书链校验，也不得（MUST NOT）自动跟随重定向。HTTP 入口不得（MUST NOT）加载自定义 CA。用户清除配置后，两条链路均恢复系统默认信任库。
+
+#### Scenario: 为 HTTPS 入口选择并使用 CA
+
+- **WHEN** 用户为 `https://inference.example.com:30733` 选择有效公开证书并保存或启动
+- **THEN** 用户配置保存内容摘要引用、文件名与该 origin；运行时 TNG `tls_ca_certs` 和模型发现客户端都使用同一受管 PEM，且默认信任根仍保留
+
+#### Scenario: 入口变化不沿用 CA
+
+- **WHEN** 已绑定 CA 的入口更换域名、端口、改为 HTTP 或切换为端点映射
+- **THEN** 原 CA 不再序列化为当前入口引用，运行时也不加载该 CA；用户须为新的 HTTPS origin 重新选择
+
+#### Scenario: 受管 CA 缺失或变化时拒绝
+
+- **WHEN** 配置引用的受管 CA 文件缺失、内容摘要变化、引用格式无效或绑定 origin 不匹配
+- **THEN** 保存或启动在拉起 TNG 和模型发现反代前失败，并提示用户重新选择证书
+
+#### Scenario: 清除后恢复默认信任
+
+- **WHEN** 用户点击“清除配置”并保存或启动
+- **THEN** 用户配置不再携带该 CA 引用，TNG 与模型发现均只使用原有默认信任配置
+
+#### Scenario: 模型发现不携带信任跨 origin 跳转
+
+- **WHEN** 绑定入口的 `/v1/models` 返回重定向
+- **THEN** 模型发现客户端返回该重定向响应但不自动访问新的 origin，绑定入口的信任与请求头不得因自动重定向扩散
+
 #### Scenario: 锁定时原始 JSON 不可编辑
 
 - **WHEN** TNG 配置锁定开启

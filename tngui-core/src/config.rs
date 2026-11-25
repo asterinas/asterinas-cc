@@ -5,6 +5,7 @@
 //!   启动时自动选取空闲回环端口注入，覆写用户的任何输入；前端/用户配置不再携带它。
 //! - 用户其余字段（`control_interface` 同级如 `ttrpc`、顶层 `extra`、ingress/egress）原样保留。
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::fmt;
 use std::io;
@@ -65,6 +66,56 @@ impl std::error::Error for PrepareError {}
 
 /// 前端 GUI 侧全局 RVS 地址字段。仅属于用户/设置态，不进 tng 配置 schema。
 pub const TNGUI_RVS_URL_FIELD: &str = "tngui_rvs_url";
+const ENTRY_CA_FIELD: &str = "tngui_entry_ca";
+
+#[derive(serde::Deserialize)]
+struct EntryCaBinding {
+    id: String,
+    origin: String,
+}
+
+/// Resolve local CA references before writing the TNG config or starting the proxy.
+pub fn apply_entry_cas(config: &mut Value, app_data: &Path) -> Result<(), PrepareError> {
+    let Some(entries) = config.get_mut("add_ingress").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let Some(binding) = entry.get(ENTRY_CA_FIELD) else {
+            continue;
+        };
+        let binding = EntryCaBinding::deserialize(binding)
+            .map_err(|_| PrepareError::IngressInvalid("自定义入口 CA 引用无效".to_string()))?;
+        let origin = read_models_origin(entry)
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let matching_https_origin = origin
+            .strip_prefix("https://")
+            .and_then(|authority| authority.split_once(':'))
+            .is_some_and(|(host, _)| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+                    && binding.origin == origin
+            });
+        if !matching_https_origin {
+            return Err(PrepareError::IngressInvalid(
+                "自定义 CA 与当前 HTTPS 入口不匹配，请重新选择证书".to_string(),
+            ));
+        }
+        let path = crate::entry_ca::resolve_entry_ca(app_data, &binding.id)
+            .map_err(PrepareError::IngressInvalid)?;
+        let path = path.to_str().ok_or_else(|| {
+            PrepareError::IngressInvalid("自定义入口 CA 路径无法编码为 UTF-8".to_string())
+        })?;
+        entry["ohttp"]["tls_ca_certs"] = serde_json::json!([path]);
+        entry
+            .as_object_mut()
+            .expect("ingress CA reference is an object")
+            .remove(ENTRY_CA_FIELD);
+    }
+    Ok(())
+}
 
 /// 剥离 GUI 侧 RVS 字段，得到可加载为 tng 配置的数据。除 `tngui_rvs_url` 外，
 /// 与 `validate_user_config` 的用户侧校验保持一致。
@@ -326,6 +377,11 @@ fn prepare_ingress_entry(
     entry: &mut Value,
     internal_port: u16,
 ) -> Result<crate::proxy::ProxyRoute, PrepareError> {
+    if entry.get(ENTRY_CA_FIELD).is_some() {
+        return Err(PrepareError::IngressInvalid(
+            "自定义入口 CA 尚未加载".to_string(),
+        ));
+    }
     let (out_host, out_port) = read_outward(entry);
     if out_host != crate::proxy::BIND_LOCALHOST && out_host != crate::proxy::BIND_ANY {
         return Err(PrepareError::IngressInvalid(format!(
@@ -345,6 +401,21 @@ fn prepare_ingress_entry(
     let remote_host = read_remote_host(entry);
     // 模型发现 direct capi origin；无法确定时置空，模型发现请求 fail-closed。
     let models_origin = read_models_origin(entry);
+    let models_ca_files = if models_origin
+        .as_deref()
+        .is_some_and(|url| url.starts_with("https://"))
+    {
+        entry
+            .pointer("/ohttp/tls_ca_certs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
 
     Ok(crate::proxy::ProxyRoute {
         out_host: out_host.to_string(),
@@ -352,6 +423,7 @@ fn prepare_ingress_entry(
         internal_port,
         remote_host,
         models_origin,
+        models_ca_files,
     })
 }
 
@@ -628,6 +700,18 @@ pub fn write_runtime_config(dir: &Path, config: &Value) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn managed_ca_fixture() -> (tempfile::TempDir, String, String) {
+        let profile = tempfile::tempdir().unwrap();
+        let bytes = b"managed-entry-ca";
+        let id = format!("{:x}", Sha256::digest(bytes));
+        let directory = profile.path().join("entry-cas");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join(format!("{id}.pem"));
+        std::fs::write(&path, bytes).unwrap();
+        (profile, id, path.to_string_lossy().into_owned())
+    }
 
     #[test]
     fn pick_free_port_returns_loopback_usable_port() {
@@ -1131,6 +1215,93 @@ mod tests {
         assert!(
             !all.contains(&18443) && !all.contains(&18444),
             "应避让对外端口: {all:?}"
+        );
+    }
+
+    #[test]
+    fn prepare_launch_rejects_unresolved_entry_ca_reference() {
+        let src = serde_json::json!({
+            "add_ingress": [{
+                "http_proxy": {"proxy_listen": {}, "dst_filters": [
+                    {"domain": "inference.example.com", "port": 30733}
+                ]},
+                "ohttp": {"tls": true},
+                "tngui_outward": {"host": "127.0.0.1", "port": 18080},
+                "tngui_entry_ca": {
+                    "id": "a".repeat(64),
+                    "name": "inference.crt",
+                    "origin": "https://inference.example.com:30733"
+                }
+            }]
+        })
+        .to_string();
+        assert!(matches!(
+            prepare_launch(&src, 40200, &[40201]),
+            Err(PrepareError::IngressInvalid(_))
+        ));
+    }
+
+    #[test]
+    fn apply_entry_ca_injects_same_file_into_tng_and_model_discovery() {
+        let (profile, id, path) = managed_ca_fixture();
+        let mut config = serde_json::json!({
+            "add_ingress": [{
+                "http_proxy": {"proxy_listen": {}, "dst_filters": [
+                    {"domain": "inference.example.com", "port": 30733}
+                ]},
+                "ohttp": {"tls": true},
+                "tngui_outward": {"host": "127.0.0.1", "port": 18080},
+                "tngui_entry_ca": {
+                    "id": id,
+                    "name": "inference.crt",
+                    "origin": "https://inference.example.com:30733"
+                }
+            }]
+        });
+
+        apply_entry_cas(&mut config, profile.path()).unwrap();
+
+        assert_eq!(
+            config
+                .pointer("/add_ingress/0/ohttp/tls_ca_certs/0")
+                .and_then(Value::as_str),
+            Some(path.as_str())
+        );
+        assert!(config.pointer("/add_ingress/0/tngui_entry_ca").is_none());
+        let (_, routes, _) = prepare_launch(&config.to_string(), 40200, &[40201]).unwrap();
+        assert_eq!(routes[0].models_ca_files, vec![path]);
+    }
+
+    #[test]
+    fn apply_entry_ca_rejects_origin_change_and_missing_managed_file() {
+        let (profile, id, _) = managed_ca_fixture();
+        let binding = |origin: &str| {
+            serde_json::json!({
+                "add_ingress": [{
+                    "http_proxy": {"proxy_listen": {}, "dst_filters": [
+                        {"domain": "inference.example.com", "port": 30733}
+                    ]},
+                    "ohttp": {"tls": true},
+                    "tngui_outward": {"host": "127.0.0.1", "port": 18080},
+                    "tngui_entry_ca": {"id": id, "name": "ca.crt", "origin": origin}
+                }]
+            })
+        };
+        let mut changed = binding("https://inference.example.com:443");
+        assert!(
+            apply_entry_cas(&mut changed, profile.path())
+                .unwrap_err()
+                .to_string()
+                .contains("不匹配")
+        );
+
+        std::fs::remove_dir_all(profile.path().join("entry-cas")).unwrap();
+        let mut missing = binding("https://inference.example.com:30733");
+        assert!(
+            apply_entry_cas(&mut missing, profile.path())
+                .unwrap_err()
+                .to_string()
+                .contains("重新选择")
         );
     }
 
