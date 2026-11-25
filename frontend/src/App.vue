@@ -5,11 +5,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "ant-design-vue";
 import {
   SafetyCertificateOutlined, DashboardOutlined, ExperimentOutlined, SettingOutlined, FileTextOutlined,
+  FileProtectOutlined,
 } from "@ant-design/icons-vue";
 import Overview from "./views/Overview.vue";
 import InferenceView from "./views/InferenceView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import CallLogView from "./views/CallLogView.vue";
+import CertificateManagementView from "./views/CertificateManagementView.vue";
 import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
 import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
@@ -23,7 +25,7 @@ import {
 } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
 
-type View = "overview" | "inference" | "call-log" | "settings";
+type View = "overview" | "inference" | "call-log" | "certificates" | "settings";
 const view = ref<View>("overview");
 const settingsReady = ref(false);
 let unlistenClose: (() => void) | undefined;
@@ -43,6 +45,7 @@ const menuItems = [
   { key: "overview", icon: DashboardOutlined, label: "概览" },
   { key: "inference", icon: ExperimentOutlined, label: "密态推理调试" },
   { key: "call-log", icon: FileTextOutlined, label: "调用日志" },
+  { key: "certificates", icon: FileProtectOutlined, label: "证书管理" },
   { key: "settings", icon: SettingOutlined, label: "设置" },
 ];
 
@@ -53,9 +56,13 @@ const views = {
   overview: Overview,
   inference: InferenceView,
   "call-log": CallLogView,
+  certificates: CertificateManagementView,
   settings: SettingsView,
 } as const;
 const activeView = computed(() => views[view.value]);
+const compactWorkspace = computed(() =>
+  view.value === "call-log" || view.value === "certificates",
+);
 
 async function pollRuntime() {
   try {
@@ -146,8 +153,13 @@ onBeforeUnmount(() => {
     >
       正在初始化设置…
     </div>
-    <a-layout v-else class="h-screen" style="background:var(--bg-layout)">
-      <a-layout-sider width="196" theme="light" class="sidebar">
+    <a-layout
+      v-else
+      class="h-screen"
+      :class="{ 'compact-workspace': compactWorkspace }"
+      style="background:var(--bg-layout)"
+    >
+      <a-layout-sider :width="compactWorkspace ? 136 : 196" theme="light" class="sidebar">
         <div class="brand">
           <div class="brand-row">
             <div class="brand-mark"><SafetyCertificateOutlined /></div>
@@ -162,8 +174,8 @@ onBeforeUnmount(() => {
             :type="view === item.key ? 'primary' : 'text'"
             @click="goTo(item.key as View)"
           >
-            <component :is="item.icon" />
-            <span style="margin-left:8px">{{ item.label }}</span>
+            <component :is="item.icon" aria-hidden="true" />
+            <span class="sidebar-menu-label">{{ item.label }}</span>
           </a-button>
         </div>
         <div class="sidebar-bottom">
@@ -180,8 +192,7 @@ onBeforeUnmount(() => {
       </a-layout-sider>
       <a-layout style="background:var(--bg-layout)">
         <a-layout-content
-          class="p-4 overflow-auto"
-          style="background:linear-gradient(145deg,#ffffff 0%,#f3f8ff 52%,#f8fbff 100%)"
+          class="workspace-content overflow-auto"
         >
           <KeepAlive include="InferenceView">
             <component :is="activeView" />

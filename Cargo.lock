@@ -4719,6 +4719,7 @@ dependencies = [
 name = "tngui-app"
 version = "0.5.1"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
  "tauri",
@@ -4743,12 +4744,15 @@ dependencies = [
 name = "tngui-core"
 version = "0.5.1"
 dependencies = [
+ "base64 0.22.1",
  "getrandom 0.4.3",
  "libc",
  "reqwest 0.13.5",
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
+ "tempfile",
  "tokio",
  "windows-sys 0.60.2",
 ]

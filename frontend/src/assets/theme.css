@@ -129,6 +129,44 @@ button, input, textarea { font: inherit; }
 .brand-subtitle { width: 100%; font-size: 10px; line-height: 15px; color: var(--text-tertiary); letter-spacing: .2px; white-space: nowrap; }
 .sidebar-menu { flex: 1; padding: 10px 10px; display: flex; flex-direction: column; gap: 5px; }
 .sidebar-menu .ant-btn { height: 38px; justify-content: flex-start; padding-left: 12px; text-align: left; }
+.sidebar-menu-label { margin-left: 8px; }
+.workspace-content {
+  padding: 16px;
+  background: linear-gradient(145deg, #fff 0%, #f3f8ff 52%, #f8fbff 100%);
+}
+.compact-workspace .workspace-content {
+  position: relative;
+  min-width: 0;
+  padding: 8px;
+  background: #f3f7fd;
+}
+.compact-workspace .ant-layout-sider.sidebar {
+  border-right-color: #dce7f4;
+  box-shadow: none;
+  transition: none;
+}
+.compact-workspace .brand {
+  height: 84px;
+  justify-content: flex-start;
+  padding: 17px 9px 0;
+}
+.compact-workspace .brand-row { gap: 5px; }
+.compact-workspace .brand-mark { width: 27px; height: 27px; font-size: 16px; }
+.compact-workspace .brand-title { color: #243f60; font-size: 12px; white-space: nowrap; }
+.compact-workspace .brand-subtitle { font-size: 9px; }
+.compact-workspace .sidebar-menu { padding: 13px 9px; gap: 6px; }
+.compact-workspace .sidebar-menu .ant-btn {
+  gap: 6px;
+  padding-inline: 7px;
+  color: #243f60;
+  font-size: 12px;
+}
+.compact-workspace .sidebar-menu .ant-btn-primary {
+  color: #fff;
+  background: #287cf5;
+  box-shadow: 0 3px 9px #326ab422;
+}
+.compact-workspace .sidebar-menu-label { margin-left: 0; }
 .sidebar-bottom { border-top: 1px solid var(--split); padding: 10px; }
 .runtime-mini { margin-top: 8px; padding: 11px 10px; border-radius: 8px; display: flex; align-items: flex-start; gap: 9px; background: #f7f8fa; }
 .runtime-mini > div { display: flex; flex-direction: column; min-width: 0; }

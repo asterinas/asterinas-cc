@@ -10,6 +10,8 @@
 //! - `send_inference_stream`：经反代对外端点发流式多轮推理（reasoning/content typed delta 经 Channel 推送；模型身份只按 `body.model` 经反代生成 path，`x-model` 不作为身份）
 //! - `stop_inference_stream`：按请求 ID 取消进行中的推理流；成功停止返回 `stopped`，不是失败
 
+mod certificates;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -1616,6 +1618,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(generate_handler![
+            certificates::inspect_certificate_file,
+            certificates::list_certificates,
+            certificates::save_certificate,
+            certificates::get_certificate_content,
             launch_tng,
             stop_tng,
             proxy_endpoint,

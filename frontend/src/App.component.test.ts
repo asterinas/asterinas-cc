@@ -32,13 +32,27 @@ const globalStubs = {
     "a-layout": { template: "<section><slot /></section>" },
     "a-layout-sider": { template: "<aside><slot /></aside>" },
     "a-badge": true,
-    "a-button": true,
+    "a-button": { template: "<button><slot /></button>" },
     "a-layout-content": { template: "<main><slot /></main>" },
     Overview: { template: "<div />" },
     InferenceView: { template: "<div />" },
     SettingsView: { template: "<div />" },
+    CertificateManagementView: { template: "<div>证书管理页面</div>" },
   },
 };
+
+describe("客户端安全菜单", () => {
+  it("在侧栏提供证书管理入口", async () => {
+    const wrapper = mount(App, { global: globalStubs });
+    await flushPromises();
+    const labels = wrapper.findAll(".sidebar-menu-label").map(item => item.text());
+    expect(labels).toContain("证书管理");
+    const buttons = wrapper.findAll(".sidebar-menu button");
+    await buttons[labels.indexOf("证书管理")].trigger("click");
+    expect(wrapper.get("main").text()).toBe("证书管理页面");
+    wrapper.unmount();
+  });
+});
 
 describe("App 品牌区", () => {
   it("品牌图标与中文标题一行，英文全名在下方且无截断样式", async () => {
