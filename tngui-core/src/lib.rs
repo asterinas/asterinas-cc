@@ -8,6 +8,7 @@
 //! 本 crate 不链接任何 TNG 代码，纯逻辑可脱离 webview 单独编译与测试。
 
 pub mod cache_salt;
+pub mod certificates;
 pub mod config;
 pub mod log;
 pub mod models;

@@ -17,6 +17,7 @@ name = "tngui_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
+base64 = "0.22"
 tauri = { version = "2", features = [] }
 tngui-core = { path = "tngui-core" }
 tngui-chat = { path = "tngui-chat" }
