@@ -300,6 +300,13 @@ describe("InferenceView", () => {
     vi.useRealTimers();
   });
 
+  it("shows the fixed API protocol and call mode on the request debug tab", async () => {
+    const wrapper = await mountAndLoadModels(["model-a"]);
+    const requestDebug = wrapper.get(".chat-shell");
+    expect(requestDebug.text()).toContain("API 协议：OpenAI Chat Completions");
+    expect(requestDebug.text()).toContain("调用方式：流式");
+  });
+
   it("opens the isolated security demonstration from the debug tabs", async () => {
     const wrapper = await mountAndLoadModels(["model-a"]);
     const tab = wrapper.findAll(".ant-tabs-tab").find((item) => item.text() === "安全验证");
@@ -1429,6 +1436,53 @@ describe("InferenceView", () => {
     expect(renderedText).toContain("curl -N");
   });
 
+  it("shows three compatible APIs and a local cURL example for each call mode", async () => {
+    const model = "team/o'reilly";
+    const wrapper = await mountAndLoadModels([model]);
+    wrapper.findComponent(Tabs).vm.$emit("update:activeKey", "integration");
+    await nextTick();
+
+    const integration = wrapper.get(".integration-panel");
+    const compatibility = integration.findAll(".ant-descriptions-row")
+      .find((row) => row.findAll("th").some((label) => label.text() === "兼容协议"));
+    expect(compatibility?.text()).toContain("OpenAI Chat Completions");
+    expect(compatibility?.text()).toContain("OpenAI Responses");
+    expect(compatibility?.text()).toContain("Anthropic Messages");
+    expect(compatibility?.text()).toContain("均支持文本流式与非流式调用");
+
+    const [protocolSelect, modeSelect] = integration.get(".curl-example-controls").findAllComponents(Select);
+    for (const [protocol, path] of [
+      ["chat_completions", "/chat/completions"],
+      ["responses", "/responses"],
+      ["messages", "/messages"],
+    ]) {
+      protocolSelect.vm.$emit("update:value", protocol);
+      for (const stream of [true, false]) {
+        modeSelect.vm.$emit("update:value", stream ? "stream" : "sync");
+        await nextTick();
+        const command = integration.get("pre.curl-example-command").text();
+        expect(command.startsWith(stream ? "curl -N " : 'curl "')).toBe(true);
+        expect(command).toContain('http://127.0.0.1:18080/v1' + path);
+        expect(command).toContain("API_KEY");
+        expect(command).not.toContain("test-key");
+        const payload = JSON.parse(command.split("  -d '")[1].slice(0, -1).replaceAll("'\\''", "'"));
+        expect(payload).toMatchObject({ model, stream });
+        if (protocol === "responses") {
+          expect(payload.input).toBe("你好");
+        } else {
+          expect(payload.messages).toEqual([{ role: "user", content: "你好" }]);
+        }
+        if (protocol === "messages") {
+          expect(command).toContain("x-api-key:");
+          expect(command).toContain("anthropic-version: 2023-06-01");
+          expect(payload.max_tokens).toBe(128);
+        } else {
+          expect(command).toContain("Authorization: Bearer");
+        }
+      }
+    }
+  });
+
   it("shows the integration readiness gate before TNG is running", async () => {
     tngRunningState.value = false;
     const wrapper = mountView();
@@ -1453,6 +1507,10 @@ describe("InferenceView", () => {
     expect(configExample).toContain("base_url: 未配置");
     expect(configExample).not.toContain("http://127.0.0.1:");
     expect(configExample).not.toContain("model-curl");
+    const curlExample = wrapper.get("pre.curl-example-command").text();
+    expect(curlExample).toContain('API_BASE_URL}');
+    expect(curlExample).toContain("<MODEL_NAME>");
+    expect(curlExample).not.toContain("127.0.0.1:8080");
   });
 
   it("keeps Hermes model discovery failures visible without inventing a model ID", async () => {
@@ -1467,5 +1525,9 @@ describe("InferenceView", () => {
     expect(configExample).toContain("base_url: http://127.0.0.1:18080/v1");
     expect(configExample).not.toContain("model-a");
     expect(configExample).not.toContain("model-curl");
+    const curlExample = wrapper.get("pre.curl-example-command").text();
+    expect(curlExample).toContain("http://127.0.0.1:18080/v1/chat/completions");
+    expect(curlExample).toContain("<MODEL_NAME>");
+    expect(curlExample).not.toContain("模型列表加载失败");
   });
 });
