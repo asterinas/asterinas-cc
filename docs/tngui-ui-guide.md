@@ -175,6 +175,8 @@ tng 自身的 ingress 本地监听 `host`/`port` 由 tngui 在启动时选取空
 
 ### 4.1 请求调试
 
+模型工具栏下方显示本页固定使用的 API 协议（OpenAI Chat Completions）和调用方式（流式）。
+
 请求调试是一个固定高度的多轮聊天面板，适合做连通性、可信链路和 thinking 模型输出行为验证。用户消息显示为右侧气泡，assistant 消息显示为左侧气泡；底部输入框固定在聊天区域下方，默认 1 行，随内容自动增长，最高显示 8 行，超过后仅在输入框内部纵向滚动。发送后输入框清空，用户输入原文立即进入右侧气泡，同时立即创建左侧 assistant 气泡；Enter 发送，Shift+Enter 换行。输入内容不做首尾 trim，按用户输入原文发送。
 
 - 顶部工具栏：
@@ -205,7 +207,8 @@ tng 自身的 ingress 本地监听 `host`/`port` 由 tngui 在启动时选取空
   - 网关状态：运行中或未运行。
   - 监听范围：默认仅本机 `127.0.0.1`；可在结构化 ingress 行 1 经 D1 toggle 切到 `0.0.0.0` 对外网卡（须在受信网络下使用）。
   - 支持的推理端点：tngui 反代当前支持 `POST /v1/chat/completions`、`POST /v1/messages` 与 `POST /v1/responses` 三类模型 path 注入端点。三者均从请求体顶层字符串 `body.model` 读取模型身份，反代把该确切字符串编码为单一 URI path segment 后改写 path；请求 body 字节原样透传；不引入本地会话或后台任务。`POST /v1/responses` 提供无状态、自包含的请求形态：每次发送完整输入与模型身份，多轮上下文由调用方在请求体中自行携带。
-- 兼容协议：OpenAI-compatible API。
+- 「兼容协议」列出 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages，三类均支持文本流式与非流式调用。
+- 「cURL 请求示例」可选择三类 API 及流式或非流式方式，默认展示 OpenAI Chat Completions 流式示例。示例使用页面显示的本地代理地址和当前选中的模型名称。缺少地址或模型名称时，分别使用 `API_BASE_URL` 和 `<MODEL_NAME>` 占位。运行前在终端设置环境变量 `API_KEY`。
 - 配置示例：
 
 ```yaml
@@ -220,7 +223,6 @@ model:
 
 ![Hermes Agent custom endpoint 配置示例截图](../frontend/src/assets/hermes-agent-config.png)
 
-- cURL 示例：可以直接复制改写为本地请求命令（对 `POST /v1/chat/completions`、`POST /v1/messages` 或 `POST /v1/responses` 任一端点均可，反代按 `body.model` 注入路径并透传请求）。
 - 警示（仅推理端点）：`POST /v1/chat/completions`、`POST /v1/messages` 和 `POST /v1/responses` 应使用本地 tngui 反代地址，这类推理请求经 TNG 加密与远程证明链路转发，验证失败会阻断；不要对推理端点填写云端服务地址。精确 `GET /v1/models` 是本地模型发现例外：它不走 tng ingress，也不进入 OHTTP / 远程证明链路，不因该例外而获得远程证明保护。
 
 ### 4.3 安全说明

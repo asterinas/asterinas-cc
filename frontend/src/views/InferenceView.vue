@@ -226,14 +226,56 @@ const modelStateMessage = computed(() => {
 const canSelectModel = computed(() => modelDiscoveryState.value === "loaded-nonempty");
 const usable = computed(() => tngRunning.value && !!apiKey.value && canSelectModel.value && !!model.value);
 
-const curlExample = computed(() => `curl -N http://127.0.0.1:${proxyPort.value ?? 8080}/v1/chat/completions \\
-  -H "Content-Type: application/json" \\
-  -H "Authorization: Bearer <YOUR_API_KEY>" \\
-  -d '{
-    "model": "${modelStateMessage.value || model.value}",
-    "messages": [{"role": "user", "content": "请分析这段文本"}],
-    "stream": true
-  }'`);
+const exampleText = "你好";
+const exampleMessages = [{ role: "user", content: exampleText }];
+const openAiExampleHeader = 'Authorization: Bearer ${API_KEY}';
+const curlProtocols = {
+  chat_completions: {
+    label: "OpenAI Chat Completions",
+    path: "/chat/completions",
+    headers: [openAiExampleHeader],
+    input: { messages: exampleMessages },
+  },
+  responses: {
+    label: "OpenAI Responses",
+    path: "/responses",
+    headers: [openAiExampleHeader],
+    input: { input: exampleText },
+  },
+  messages: {
+    label: "Anthropic Messages",
+    path: "/messages",
+    headers: ['x-api-key: ${API_KEY}', "anthropic-version: 2023-06-01"],
+    input: { messages: exampleMessages, max_tokens: 128 },
+  },
+};
+const curlProtocolOptions = Object.entries(curlProtocols).map(([value, { label }]) => ({ value, label }));
+const curlModeOptions = [
+  { value: "stream", label: "流式" },
+  { value: "sync", label: "非流式" },
+];
+const curlProtocol = ref<keyof typeof curlProtocols>("chat_completions");
+const curlMode = ref("stream");
+const curlExampleModel = computed(() => canSelectModel.value ? model.value : "");
+const curlModelPlaceholder = "<MODEL_NAME>";
+
+const curlExample = computed(() => {
+  const protocol = curlProtocols[curlProtocol.value];
+  const stream = curlMode.value === "stream";
+  const baseUrl = proxyPort.value === null ? "${API_BASE_URL}" : localEndpoint.value;
+  const body = JSON.stringify({
+    model: curlExampleModel.value || curlModelPlaceholder,
+    ...protocol.input,
+    stream,
+  }, null, 2);
+  const shellBody = body.replaceAll("'", "'\\''");
+  return [
+    `curl${stream ? " -N" : ""} "${baseUrl}${protocol.path}"`,
+    ...protocol.headers.map((header) => `  -H "${header}"`),
+    "  -H 'Content-Type: application/json'",
+    `  -d '${shellBody}'`,
+  ].join(" \\" + "\n");
+});
 
 const hermesAgentConfig = computed(() => `model:
   default: ${modelStateMessage.value || model.value}
@@ -643,6 +685,10 @@ function assistantBubbleClass(status: RunStatus): string {
               </div>
             </div>
 
+            <div class="small-text" style="color: var(--text-secondary); margin-bottom: 8px">
+              API 协议：OpenAI Chat Completions · 调用方式：流式
+            </div>
+
             <a-alert
               v-if="!usable"
               class="chat-gate"
@@ -783,7 +829,10 @@ function assistantBubbleClass(status: RunStatus): string {
                 <a-badge :status="tngRunning ? 'success' : 'error'" :text="tngRunning ? '运行中' : '未运行'" />
               </a-descriptions-item>
               <a-descriptions-item label="监听范围"><a-tag color="blue">仅本机 127.0.0.1</a-tag></a-descriptions-item>
-              <a-descriptions-item label="兼容协议">OpenAI-compatible API</a-descriptions-item>
+              <a-descriptions-item label="兼容协议">
+                <div v-for="option in curlProtocolOptions" :key="option.value">{{ option.label }}</div>
+                <div class="small-text integration-note">均支持文本流式与非流式调用</div>
+              </a-descriptions-item>
             </a-descriptions>
             <a-alert
               v-if="!usable"
@@ -793,6 +842,39 @@ function assistantBubbleClass(status: RunStatus): string {
               message="当前无法发送推理请求"
               description="请先恢复网关运行状态、API Key 与模型清单。"
             />
+            <section class="client-guide curl-example" aria-labelledby="curl-example-heading">
+              <h4 id="curl-example-heading">cURL 请求示例</h4>
+              <div class="curl-example-controls">
+                <div class="curl-example-field">
+                  <label for="curl-example-protocol">API 协议</label>
+                  <a-select
+                    id="curl-example-protocol"
+                    v-model:value="curlProtocol"
+                    :options="curlProtocolOptions"
+                    aria-label="API 协议"
+                  />
+                </div>
+                <div class="curl-example-field">
+                  <label for="curl-example-mode">调用方式</label>
+                  <a-select
+                    id="curl-example-mode"
+                    v-model:value="curlMode"
+                    :options="curlModeOptions"
+                    aria-label="调用方式"
+                  />
+                </div>
+              </div>
+              <pre class="code-block curl-example-command">{{ curlExample }}</pre>
+              <p class="small-text integration-note">
+                运行示例前，将推理 API Key 设为终端环境变量 <code>API_KEY</code>。
+                <template v-if="proxyPort === null">
+                  将 <code>API_BASE_URL</code> 设为以 <code>/v1</code> 结尾的本地代理地址。
+                </template>
+                <template v-if="!curlExampleModel">
+                  将 <code>{{ curlModelPlaceholder }}</code> 替换为可用的模型名称。
+                </template>
+              </p>
+            </section>
             <a-row :gutter="24" style="margin-top:24px">
               <a-col :span="12">
                 <div class="client-heading" style="display:flex;align-items:flex-start;gap:12px;margin-bottom:20px">
@@ -823,8 +905,6 @@ function assistantBubbleClass(status: RunStatus): string {
               <a-col :span="12">
                 <div class="config-title" style="margin:2px 0 10px;font-weight:600">Hermes 配置示例</div>
                 <pre class="code-block client-config" style="min-height:184px;display:flex;align-items:center">{{ hermesAgentConfig }}</pre>
-                <a-divider orientation="left">cURL 示例</a-divider>
-                <pre class="code-block">{{ curlExample }}</pre>
                 <a-alert class="client-tip" type="warning" showIcon style="margin-top:14px"
                   message="不要填写云端服务地址"
                   description="必须使用本地 TNG 地址，才能获得远程证明、链路加密和验证失败阻断能力。" />

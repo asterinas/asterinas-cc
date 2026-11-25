@@ -230,6 +230,13 @@ button, input, textarea { font: inherit; }
 .tab-intro { margin-bottom: 20px; padding: 8px 2px 16px; border-bottom: 1px solid var(--split); }
 .tab-intro h4 { margin: 0 0 4px !important; }
 .client-guide { margin-top: 24px; }
+.integration-note { margin: 4px 0 0; color: var(--text-secondary); }
+.curl-example { display: grid; gap: 10px; }
+.curl-example h4 { margin: 0; font-size: 16px; }
+.curl-example-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.curl-example-field { display: grid; gap: 4px; min-width: 100px; max-width: 100%; }
+.curl-example-field:first-child { min-width: 220px; }
+.curl-example-command { overflow-wrap: anywhere; }
 .client-heading { margin-bottom: 20px; display: flex; align-items: center; gap: 12px; }
 .client-heading h4 { margin: 0 0 2px !important; }
 .hermes-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; color: white; background: linear-gradient(145deg, #d97706, #f59e0b); font-weight: 750; font-size: 22px; box-shadow: 0 6px 14px rgba(217,119,6,.22); }
