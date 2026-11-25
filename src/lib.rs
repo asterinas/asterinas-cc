@@ -27,12 +27,17 @@ use tngui_agent::{
 };
 use tngui_chat::{
     InferenceDelta, InferenceDeltaKind, InferenceEffort, InferenceEvent, InferenceMessage,
-    InferenceRole, InferenceStreamOutcome, send_inference_stream as send_chat_inference_stream,
+    InferenceRole, InferenceStreamOutcome,
+    send_inference_stream_tracked as send_chat_inference_stream,
 };
+use tngui_core::call_log::{
+    CallFilter, CallLog, CallPage, CallRecord, CallStart, CollectionStatus, PerformanceSummary,
+};
+use tngui_core::proxy::start_proxy_with_log;
 use tngui_core::{
     CacheSaltHandle, CacheSaltMode, CacheSaltPolicy, ProxyDiagnostics, ProxyDiagnosticsSnapshot,
     ProxyHandle, StatusReport, TngSupervisor, fetch_status, pick_launch_ports, prepare_launch,
-    sanitize_user_config_for_tng, start_proxy, write_runtime_config,
+    sanitize_user_config_for_tng, write_runtime_config,
 };
 
 /// 控制端口（启动时注入）；状态轮询读取。
@@ -58,6 +63,8 @@ pub struct AppState {
     inference_cancellations: InferenceCancellationCell,
     /// 反代缓存盐策略；改动即时作用于当前反代，不落 tng 配置。
     salt: Arc<CacheSaltHandle>,
+    /// Local call log; failure must not block the inference proxy.
+    call_log: Result<CallLog, String>,
 }
 
 /// 推理请求 ID -> 取消信号。`oneshot::Sender` 与 send 命令同生命周期；send 命令
@@ -184,7 +191,13 @@ async fn launch_tng(
 
     // 6. 起反代：按各 ingress 对外绑定绑 (out_host,out_port)、转发其内部 ingress 端口。
     //    任一绑定失败即整批失败（fail-fast）→ 停 tng 并报错（不留 tng 在跑却缺对外入口）。
-    let handle = match start_proxy(routes, state.salt.clone()).await {
+    let handle = match start_proxy_with_log(
+        routes,
+        state.salt.clone(),
+        state.call_log.as_ref().ok().cloned(),
+    )
+    .await
+    {
         Ok(h) => h,
         Err(e) => {
             sup.kill_current().await;
@@ -203,6 +216,57 @@ async fn launch_tng(
 
     *state.port.lock().unwrap() = Some(ctrl);
     Ok(pid)
+}
+
+/// Local call metadata never includes request/response bodies or credentials.
+#[tauri::command]
+async fn list_calls(state: State<'_, AppState>, filter: CallFilter) -> Result<CallPage, String> {
+    let log = state.call_log.clone()?;
+    tokio::task::spawn_blocking(move || log.list(&filter))
+        .await
+        .map_err(|e| format!("查询调用日志失败: {e}"))?
+}
+
+#[tauri::command]
+async fn list_call_models(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let log = state.call_log.clone()?;
+    tokio::task::spawn_blocking(move || log.list_models())
+        .await
+        .map_err(|e| format!("查询历史模型失败: {e}"))?
+}
+
+#[tauri::command]
+async fn get_call_performance(
+    state: State<'_, AppState>,
+    filter: CallFilter,
+    bucket_ms: i64,
+) -> Result<PerformanceSummary, String> {
+    let log = state.call_log.clone()?;
+    tokio::task::spawn_blocking(move || log.performance(&filter, bucket_ms))
+        .await
+        .map_err(|e| format!("查询性能统计失败: {e}"))?
+}
+
+#[tauri::command]
+async fn get_call(state: State<'_, AppState>, id: String) -> Result<Option<CallRecord>, String> {
+    let log = state.call_log.clone()?;
+    tokio::task::spawn_blocking(move || log.get(&id))
+        .await
+        .map_err(|e| format!("查询调用详情失败: {e}"))?
+}
+
+#[tauri::command]
+fn get_call_collection_status(state: State<'_, AppState>) -> Result<CollectionStatus, String> {
+    Ok(state.call_log.as_ref().map_err(Clone::clone)?.status())
+}
+
+/// 尽力等待已入队的日志写入；失败不阻止应用关闭。
+#[tauri::command]
+async fn flush_call_log(state: State<'_, AppState>) -> Result<(), String> {
+    let log = state.call_log.clone()?;
+    tokio::task::spawn_blocking(move || log.flush())
+        .await
+        .map_err(|e| format!("等待调用日志写入失败: {e}"))?
 }
 
 /// 停止当前 tng 子进程及其反代。
@@ -641,6 +705,7 @@ mod tests {
             proxy: Arc::new(Mutex::new(None)),
             inference_cancellations: Arc::new(StdMutex::new(HashMap::new())),
             salt: Arc::new(CacheSaltHandle::new(CacheSaltPolicy::ignore())),
+            call_log: Err("测试未启用调用日志".into()),
         }
     }
 
@@ -858,6 +923,122 @@ mod tests {
         let body: Value = serde_json::from_str(body).unwrap();
         assert_eq!(body["stream"], json!(true));
         assert_eq!(body["reasoning_effort"], json!("high"));
+    }
+
+    #[tokio::test]
+    async fn chat_failure_before_proxy_is_recorded_without_leaking_source_marker() {
+        let path = test_dir("chat-no-proxy").join("calls.sqlite");
+        let log = tngui_core::call_log::CallLog::open(&path).unwrap();
+        let mut state = command_test_state();
+        state.call_log = Ok(log.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let channel = Channel::<InferenceEvent>::new(|_| Ok(()));
+        let error = run_send_inference_stream(
+            &state,
+            "chat-no-proxy".into(),
+            port,
+            "model-a".into(),
+            "secret-api-key".into(),
+            vec![InferenceMessage::new(InferenceRole::User, "private prompt")],
+            None,
+            InferenceEffort::Medium,
+            channel,
+        )
+        .await
+        .unwrap_err();
+        assert!(!error.contains(log.source_marker()));
+        assert!(!error.contains("secret-api-key"));
+        log.flush().unwrap();
+        let page = log
+            .list(&tngui_core::call_log::CallFilter::default())
+            .unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].status, "failure");
+        assert!(!page.items[0].proxy_seen);
+        assert_eq!(page.items[0].http_status, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn user_cancellation_is_retained_even_when_proxy_finishes_later() {
+        use tngui_core::{
+            call_log::{CallFilter, CallLog},
+            proxy::{ProxyRoute, start_proxy_with_log},
+        };
+        let log = CallLog::open(test_dir("chat-cancel").join("calls.sqlite")).unwrap();
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let (ready, ready_rx) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = upstream.accept().await.unwrap();
+            let _ = read_http_request_safely(&mut stream).await;
+            let _ = ready.send(());
+            let _ = release_rx.await;
+            let _ = stream
+                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        });
+        let reserve = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = reserve.local_addr().unwrap().port();
+        drop(reserve);
+        let proxy = start_proxy_with_log(
+            vec![ProxyRoute {
+                out_host: "127.0.0.1".into(),
+                out_port: port,
+                internal_port: upstream_port,
+                remote_host: "example.invalid".into(),
+                models_origin: None,
+            }],
+            Arc::new(CacheSaltHandle::new(CacheSaltPolicy::ignore())),
+            Some(log.clone()),
+        )
+        .await
+        .unwrap();
+        let mut state = command_test_state();
+        state.call_log = Ok(log.clone());
+        let task_state = state.clone();
+        let channel = Channel::<InferenceEvent>::new(|_| Ok(()));
+        let task = tokio::spawn(async move {
+            run_send_inference_stream(
+                &task_state,
+                "chat-cancel".into(),
+                port,
+                "model-a".into(),
+                "secret".into(),
+                vec![InferenceMessage::new(InferenceRole::User, "hello")],
+                None,
+                InferenceEffort::Medium,
+                channel,
+            )
+            .await
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(5), ready_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(cancel_inference_request(
+            &state.inference_cancellations,
+            "chat-cancel"
+        ));
+        assert_eq!(
+            task.await.unwrap().unwrap(),
+            InferenceStreamOutcome::Stopped
+        );
+        log.flush().unwrap();
+        let page = log.list(&CallFilter::default()).unwrap();
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].status, "cancelled");
+        let _ = release.send(());
+        server.await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        log.flush().unwrap();
+        assert_eq!(
+            log.list(&CallFilter::default()).unwrap().items[0].status,
+            "cancelled"
+        );
+        proxy.stop().await;
     }
 
     #[test]
@@ -1140,6 +1321,29 @@ async fn run_send_inference_stream(
 ) -> Result<InferenceStreamOutcome, String> {
     let cancellation =
         register_inference_cancellation(&state.inference_cancellations, &request_id)?;
+    let log = state.call_log.as_ref().ok().cloned();
+    let call_id = log.as_ref().and_then(|log| {
+        let id = CallLog::allocate_call_id().ok()?;
+        let started_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_millis()
+            .min(i64::MAX as u128) as i64;
+        let safe_model = if !api_key.is_empty() && model.contains(&api_key) {
+            None
+        } else {
+            Some(model.chars().take(256).collect())
+        };
+        log.start_client(CallStart {
+            id: id.clone(),
+            model: safe_model,
+            protocol: "chat_completions".into(),
+            stream: true,
+            started_at_ms,
+        })
+        .ok()?;
+        Some(id)
+    });
     let outcome = race_inference_stream_with_cancellation(
         cancellation,
         send_chat_inference_stream(
@@ -1149,6 +1353,8 @@ async fn run_send_inference_stream(
             &messages,
             system_prompt.as_deref(),
             reasoning_effort,
+            state.call_log.as_ref().ok().map(|log| log.source_marker()),
+            call_id.as_deref(),
             |delta| {
                 let _ = on_event.send(chat_event_for_delta(delta));
             },
@@ -1156,6 +1362,17 @@ async fn run_send_inference_stream(
     )
     .await;
     remove_inference_cancellation(&state.inference_cancellations, &request_id);
+    if let (Some(log), Some(id)) = (log, call_id) {
+        let status = match &outcome {
+            Ok(InferenceStreamOutcome::Completed) => "success",
+            Ok(InferenceStreamOutcome::Stopped) => "cancelled",
+            Err(_) => "failure",
+        };
+        if status == "cancelled" {
+            let _ = log.mark_cancelled(id.clone());
+        }
+        let _ = log.finish_unseen(id, status);
+    }
     match &outcome {
         Ok(InferenceStreamOutcome::Completed) => {
             let _ = on_event.send(InferenceEvent::Done);
@@ -1197,6 +1414,42 @@ async fn send_inference_stream(
     .await
 }
 
+/// Connect the Agent runtime to the shared proxy telemetry without logging internal sends.
+pub async fn run_logged_agent_turn(
+    config: AgentRunConfig,
+    request: AgentRunRequest,
+    cancellation: tokio::sync::oneshot::Receiver<()>,
+    sink: EventSink,
+    log: Option<CallLog>,
+) -> Result<tngui_agent::runner::AgentRunOutcome, String> {
+    use tngui_agent::runner::AgentCallTracking;
+    use tngui_core::agent_call_log::AgentRunCallLog;
+
+    let telemetry = log.map(|log| Arc::new(AgentRunCallLog::new(log)));
+    let tracking = telemetry.as_ref().map(|log| {
+        let secret = config.api_key.clone();
+        let on_send = log.clone();
+        let on_outcome = log.clone();
+        let on_retry = log.clone();
+        Arc::new(AgentCallTracking {
+            source: log.source_marker(),
+            on_send: Box::new(move |model| {
+                let model = (secret.is_empty() || !model.contains(&secret)).then_some(model);
+                on_send.begin_send(model)
+            }),
+            on_outcome: Box::new(move |status| on_outcome.note_outcome(status)),
+            on_retry: Box::new(move || on_retry.note_retry()),
+        })
+    });
+    let result =
+        tngui_agent::runner::run_agent_turn_tracked(config, request, cancellation, sink, tracking)
+            .await;
+    if let Some(log) = telemetry {
+        log.finish(result.as_ref().is_ok_and(|outcome| outcome.stopped));
+    }
+    result
+}
+
 /// Agent 模式：单次发送内驱动"模型 ↔ 工具"多轮循环，事件经统一通道推送。
 ///
 /// `messages` 与对话模式同形，最后一条必须是本轮用户输入（其余为既有上下文）；命令层
@@ -1225,7 +1478,7 @@ async fn run_agent_message(
     let sink: EventSink = Arc::new(move |event| {
         let _ = on_event.send(event);
     });
-    let result = tngui_agent::runner::run_agent_turn(
+    let result = run_logged_agent_turn(
         AgentRunConfig {
             port,
             model_id: model,
@@ -1239,6 +1492,7 @@ async fn run_agent_message(
         },
         cancellation,
         sink,
+        state.call_log.as_ref().ok().cloned(),
     )
     .await;
     remove_inference_cancellation(&state.inference_cancellations, &request_id);
@@ -1346,12 +1600,18 @@ pub fn run() {
             // RA 版：按平台映射名从 resource_dir 解析；平台不支持或文件缺失为 None——
             // RA 启用时由 launch_tng 预检拒绝，绝不静默回退普通版。
             let ra = tng_ra_resource_name().and_then(|name| resolve_resource_bin(app, name));
+            let call_log = app
+                .path()
+                .app_data_dir()
+                .map_err(|e| format!("无法确定日志目录: {e}"))
+                .and_then(|dir| CallLog::open(dir.join("call_logs.sqlite3")));
             app.manage(AppState {
                 supervisor: Arc::new(Mutex::new(TngSupervisor::new(nora, ra, 4000))),
                 port: Arc::new(StdMutex::new(None)),
                 proxy: Arc::new(Mutex::new(None)),
                 inference_cancellations: Arc::new(StdMutex::new(HashMap::new())),
                 salt: Arc::new(CacheSaltHandle::new(CacheSaltPolicy::default())),
+                call_log,
             });
             Ok(())
         })
@@ -1360,6 +1620,12 @@ pub fn run() {
             stop_tng,
             proxy_endpoint,
             proxy_diagnostics,
+            list_calls,
+            list_call_models,
+            get_call_performance,
+            get_call,
+            get_call_collection_status,
+            flush_call_log,
             configure_cache_salt,
             set_cache_salt_value,
             current_cache_salt,

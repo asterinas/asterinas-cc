@@ -371,10 +371,12 @@ async fn runs_multiround_tool_loop_and_replays_context_without_distortion() {
         Round::Frames(vec![
             tool_call_chunk("call_1", "read", &file_arg),
             finish_chunk("tool_calls"),
+            json!({"choices": [], "usage": {"prompt_tokens": 8, "completion_tokens": 3, "total_tokens": 11}}),
         ]),
         Round::Frames(vec![
             text_chunk("文件内容是 hello from tool"),
             finish_chunk("stop"),
+            json!({"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14}}),
         ]),
     ])
     .await;
@@ -428,6 +430,8 @@ async fn runs_multiround_tool_loop_and_replays_context_without_distortion() {
         assert_eq!(captured[1].path, "/v1/chat/completions");
         assert_eq!(captured[0].body["model"], "m1");
         assert_eq!(captured[0].body["stream"], true);
+        assert_eq!(captured[0].body["stream_options"]["include_usage"], true);
+        assert_eq!(captured[1].body["stream_options"]["include_usage"], true);
         assert_eq!(captured[0].body["reasoning_effort"], "medium");
         assert_ne!(captured[0].body["messages"][0]["role"], "user");
         assert!(

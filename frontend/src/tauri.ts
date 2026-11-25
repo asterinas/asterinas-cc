@@ -310,3 +310,69 @@ export async function loadSettingsCache(): Promise<unknown> {
 export async function flushSettingsCache(payload: SettingsCachePayload): Promise<void> {
   return invoke<void>("flush_settings_cache", { payload });
 }
+
+/** 本机 pre-TNG 代理观察到的单次模型调用；不含请求、响应正文及凭据。 */
+export interface CallRecord {
+  rate: { tps: number | null; itl_ms_per_token: number | null; reason: string | null; first_chunk_estimated: boolean };
+  id: string;
+  ttft_ms: number | null;
+  source: string | null;
+  model: string | null;
+  protocol: string;
+  stream: boolean;
+  started_at_ms: number;
+  status: "running" | "success" | "failure" | "interrupted" | "cancelled" | "unknown";
+  finished_at_ms: number | null;
+  duration_ms: number | null;
+  http_status: number | null;
+  upstream_request_id: string | null;
+  upstream_response_id: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  input_token_source: string | null;
+  output_token_source: string | null;
+  error_code: string | null;
+  error_message: string | null;
+  proxy_seen: boolean;
+}
+export interface CallFilter {
+  from_ms?: number;
+  to_ms?: number;
+  model?: string;
+  model_exact?: boolean;
+  status?: string;
+  list_model?: string;
+  list_query?: string;
+  stream?: boolean;
+  request_id?: string;
+  offset?: number;
+  limit?: number;
+}
+export interface CallPage { items: CallRecord[]; total: number; window_total: number; window_success: number; window_failure: number }
+export interface MetricPercentiles { samples: number; p50: number | null; p95: number | null }
+export interface PerformanceBucket {
+  rate_excluded?: Record<string, number>;
+  start_ms: number; success: number; failure: number; cancelled: number; running: number; unknown: number;
+  success_rate: number | null; ttft: MetricPercentiles; proxy_tps: MetricPercentiles; proxy_itl: MetricPercentiles;
+}
+export interface PerformanceSummary {
+  rate_excluded?: Record<string, number>;
+  success: number; failure: number; cancelled: number; running: number; unknown: number;
+  success_rate: number | null; ttft: MetricPercentiles; proxy_tps: MetricPercentiles; proxy_itl: MetricPercentiles; buckets: PerformanceBucket[];
+}
+export async function getCallPerformance(filter: CallFilter, bucketMs: number): Promise<PerformanceSummary> {
+  return invoke<PerformanceSummary>("get_call_performance", { filter, bucketMs });
+}
+export interface CallCollectionStatus { write_failures: number; dropped_events: number }
+export async function listCalls(filter: CallFilter): Promise<CallPage> {
+  return invoke<CallPage>("list_calls", { filter });
+}
+export async function listCallModels(): Promise<string[]> {
+  return invoke<string[]>("list_call_models");
+}
+export async function getCall(id: string): Promise<CallRecord | null> {
+  return invoke<CallRecord | null>("get_call", { id });
+}
+export async function getCallCollectionStatus(): Promise<CallCollectionStatus> {
+  return invoke<CallCollectionStatus>("get_call_collection_status");
+}

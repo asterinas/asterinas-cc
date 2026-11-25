@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use futures::future::BoxFuture;
 use rpi_agent::{AgentEmitter, AgentEvent};
-use rpi_ai::types::AssistantMessageEvent;
+use rpi_ai::types::{AssistantMessageEvent, Context, StopReason};
+use rpi_ai::{Model, ProviderHooks, SimpleStreamOptions, SimpleStreamOptionsPatch};
 use rpi_harness::agent_harness::{AgentHarness, HarnessRunOutcome, SendMessageResult};
 use rpi_harness::events::RunStartEvent;
 use rpi_harness::run_budget::{MAX_TURNS_ENV, RunBudget};
@@ -33,6 +34,35 @@ pub fn ensure_default_max_turns_env() -> bool {
 
 /// 事件接收端：命令层把它包成 Tauri `Channel`。
 pub type EventSink = Arc<dyn Fn(InferenceEvent) + Send + Sync>;
+
+type SendObserver = dyn Fn(&str) -> Option<String> + Send + Sync;
+type OutcomeObserver = dyn Fn(&'static str) + Send + Sync;
+
+pub struct AgentCallTracking {
+    pub source: String,
+    pub on_send: Box<SendObserver>,
+    pub on_outcome: Box<OutcomeObserver>,
+    pub on_retry: Box<dyn Fn() + Send + Sync>,
+}
+
+impl ProviderHooks for AgentCallTracking {
+    fn before_request(
+        &self,
+        model: &Model,
+        _ctx: &Context,
+        _opts: &SimpleStreamOptions,
+    ) -> Option<SimpleStreamOptionsPatch> {
+        let token = (self.on_send)(&model.id)?;
+        Some(SimpleStreamOptionsPatch {
+            headers: Some(
+                [("x-tngui-request-id".into(), Some(token))]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..Default::default()
+        })
+    }
+}
 
 /// 一次 Agent 运行的请求。
 pub struct AgentRunRequest {
@@ -65,16 +95,21 @@ pub struct InferenceEventEmitter {
     aborted: AtomicBool,
     completed: StdMutex<Vec<AgentMessage>>,
     budget: RunBudget,
+    tracking: Option<Arc<AgentCallTracking>>,
 }
-
 impl InferenceEventEmitter {
     pub fn new(sink: EventSink) -> Self {
+        Self::with_tracking(sink, None)
+    }
+
+    fn with_tracking(sink: EventSink, tracking: Option<Arc<AgentCallTracking>>) -> Self {
         Self {
             sink,
             turns: AtomicU32::new(0),
             aborted: AtomicBool::new(false),
             completed: StdMutex::new(Vec::new()),
             budget: RunBudget::from_env(),
+            tracking,
         }
     }
 
@@ -110,6 +145,19 @@ impl InferenceEventEmitter {
                 }
                 _ => {}
             },
+            AgentEvent::MessageEnd {
+                message: rpi_agent::AgentMessage::Assistant(message),
+            } => {
+                if let Some(tracking) = &self.tracking {
+                    let status = match message.stop_reason {
+                        StopReason::Error => "failure",
+                        StopReason::Aborted => "cancelled",
+                        StopReason::Stop | StopReason::Length | StopReason::ToolUse => "success",
+                        StopReason::Pending | StopReason::Deferred => "unknown",
+                    };
+                    (tracking.on_outcome)(status);
+                }
+            }
             AgentEvent::ToolExecutionStart {
                 tool_call_id,
                 tool_name,
@@ -146,6 +194,9 @@ impl InferenceEventEmitter {
                 error,
                 ..
             } => {
+                if let Some(tracking) = &self.tracking {
+                    (tracking.on_retry)();
+                }
                 self.emit(InferenceEvent::Notice {
                     message: format!("模型请求失败，正在重试（{attempt}/{max_retries}）：{error}"),
                 });
@@ -193,11 +244,27 @@ pub async fn run_agent_turn(
     cancellation: oneshot::Receiver<()>,
     sink: EventSink,
 ) -> Result<AgentRunOutcome, String> {
-    let emitter = Arc::new(InferenceEventEmitter::new(sink));
-    let model = assembly::build_model(config.port, &config.model_id);
+    run_agent_turn_tracked(config, request, cancellation, sink, None).await
+}
+
+pub async fn run_agent_turn_tracked(
+    config: AgentRunConfig,
+    request: AgentRunRequest,
+    cancellation: oneshot::Receiver<()>,
+    sink: EventSink,
+    tracking: Option<Arc<AgentCallTracking>>,
+) -> Result<AgentRunOutcome, String> {
+    let emitter = Arc::new(InferenceEventEmitter::with_tracking(sink, tracking.clone()));
+    let mut model = assembly::build_model(config.port, &config.model_id);
+    if let Some(tracking) = &tracking {
+        model
+            .headers
+            .get_or_insert_with(Default::default)
+            .insert("x-tngui-log-source".to_string(), tracking.source.clone());
+    }
     let api = model.api.clone();
     let provider = assembly::build_provider(&config.api_key, model.clone())?;
-    let options = assembly::build_options(
+    let mut options = assembly::build_options(
         model,
         config.effort,
         config.system_prompt.clone(),
@@ -205,6 +272,7 @@ pub async fn run_agent_turn(
         assembly::build_session(),
         emitter.clone(),
     );
+    options.provider_hooks = tracking.map(|tracking| tracking as Arc<dyn ProviderHooks>);
     let harness = Arc::new(
         AgentHarness::create(options)
             .await
@@ -269,6 +337,14 @@ pub async fn run_agent_turn(
         )
         .await;
     abort_task.abort();
+    // The harness can report the preceding transient failure when cancellation
+    // interrupts a retry backoff. The explicit UI cancellation remains stopped.
+    if emitter.aborted.load(Ordering::SeqCst) {
+        return Ok(AgentRunOutcome {
+            stopped: true,
+            messages: Vec::new(),
+        });
+    }
 
     match result {
         Ok(SendMessageResult::Run(run)) => match run.outcome {

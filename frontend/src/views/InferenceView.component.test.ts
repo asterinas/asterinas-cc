@@ -232,9 +232,9 @@ async function completeChatTurn(wrapper: VueWrapper, text: string, answer = "回
   await nextTick();
 }
 
-/** 把运行模式切到 Agent：直接驱动控件，验证切换本身也生效。 */
-async function switchToAgentMode(wrapper: VueWrapper): Promise<void> {
-  wrapper.findAllComponents(Switch)[1].vm.$emit("update:checked", true);
+/** 通过进程内状态覆盖暂时隐藏的 Agent 路径。 */
+async function switchToAgentMode(): Promise<void> {
+  useInferenceConfig().selectRunMode("agent");
   await nextTick();
 }
 
@@ -262,10 +262,6 @@ describe("InferenceView", () => {
   /** 身份注入开关：工具条里的第一个 Switch。 */
   function identitySwitch(wrapper: VueWrapper) {
     return wrapper.findAllComponents(Switch)[0];
-  }
-  /** 运行模式开关：输入框左侧的第二个 Switch。 */
-  function modeSwitch(wrapper: VueWrapper) {
-    return wrapper.findAllComponents(Switch)[1];
   }
 
   beforeEach(() => {
@@ -706,7 +702,7 @@ describe("InferenceView", () => {
     useSynchronousAnimationFrame();
     const capture = mockAgentRunOnce();
     const wrapper = await mountAndLoadModels(["agent-decrypt"]);
-    await switchToAgentMode(wrapper);
+    await switchToAgentMode();
     await sendDraft(wrapper, "Agent 解密中");
 
     expect(wrapper.get(".decrypting-indicator").text()).toBe("▶解密中");
@@ -1039,7 +1035,7 @@ describe("InferenceView", () => {
     expect(second.text()).toContain("发送一条消息，开始多轮密态推理验证");
   });
 
-  it("renders 新会话 left of the model dropdown and the run-mode switch at the old reset position", async () => {
+  it("renders 新会话 left of the model dropdown and hides the built-in Agent entry", async () => {
     const wrapper = await mountAndLoadModels(["layout-model"]);
     const toolbar = wrapper.get(".chat-toolbar");
     const children = Array.from(toolbar.element.children);
@@ -1048,21 +1044,10 @@ describe("InferenceView", () => {
     expect(toolbar.get("button.new-session-button").text()).toBe("新会话");
     expect(toolbar.find(".reset-button").exists()).toBe(false);
 
-    // 输入框左侧原先的"重置"位置改为运行模式分段切换控件。
     const composer = wrapper.get(".chat-composer");
     expect(composer.find(".reset-button").exists()).toBe(false);
-    const mode = modeSwitch(wrapper);
-    expect(mode.props("checkedChildren")).toBe("Agent 模式");
-    expect(mode.props("unCheckedChildren")).toBe("对话模式");
-    expect(composer.find(".run-mode-control").exists()).toBe(true);
-
-    // 与设置页入口配置的本机端口切换控件同款：a-switch + checked/un-checked children。
-    const entryEditor = readFileSync("src/components/EntryEditor.vue", "utf8");
-    expect(entryEditor).toContain('checked-children="0.0.0.0"');
-    expect(entryEditor).toContain('un-checked-children="127.0.0.1"');
-    const viewSource = readFileSync("src/views/InferenceView.vue", "utf8");
-    expect(viewSource).toContain('checked-children="Agent 模式"');
-    expect(viewSource).toContain('un-checked-children="对话模式"');
+    expect(composer.find('[aria-label="运行模式"]').exists()).toBe(false);
+    expect(useInferenceConfig().runMode.value).toBe("chat");
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
     const newSessionCss = themeCss.match(/\n\.new-session-button \{[\s\S]*?\n\}/)?.[0] ?? "";
@@ -1077,28 +1062,19 @@ describe("InferenceView", () => {
     expect(boundaryLineCss).toContain("background: rgba(90, 103, 126, .18)");
   });
 
-  it("keeps the run-mode switch centered with the send button and pinned when the input grows", async () => {
+  it("keeps the send button pinned when the input grows", async () => {
     const wrapper = await mountAndLoadModels(["composer-layout"]);
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
-    // 输入栏整行贴底：文本域增高时按钮与模式切换都不会跟着上移。
     const composerCss = themeCss.match(/\n\.chat-composer \{[\s\S]*?\n\}/)?.[0] ?? "";
     expect(composerCss).toContain("align-items: flex-end");
-
-    // 模式切换与发送按钮同为 32px 高、同样贴底，因此两者竖向居中对齐。
-    const runModeCss = themeCss.match(/\n\.run-mode-control \{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(runModeCss).toContain("align-self: flex-end");
-    expect(runModeCss).toContain("height: var(--composer-control-size, 32px)");
-    expect(runModeCss).toContain("align-items: center");
     const sendCss = themeCss.match(/\n\.send-button \{[\s\S]*?\n\}/)?.[0] ?? "";
     expect(sendCss).toContain("height: var(--composer-control-size, 32px)");
 
     const composer = wrapper.get(".chat-composer");
-    expect(composer.find(".run-mode-control .ant-switch").exists()).toBe(true);
     expect(composer.find("button.send-button").exists()).toBe(true);
-    // 模式切换在输入框左侧，发送按钮在右侧。
     const children = Array.from(composer.element.children);
-    expect(children[0].classList.contains("run-mode-control")).toBe(true);
+    expect(children[0].classList.contains("prompt-textarea")).toBe(true);
     expect(children[children.length - 1].classList.contains("send-button")).toBe(true);
   });
 
@@ -1189,8 +1165,8 @@ describe("InferenceView", () => {
     const wrapper = await mountAndLoadModels(["mode-model"]);
     await completeChatTurn(wrapper, "第一轮", "第一轮回答");
 
-    expect(modeSwitch(wrapper).props("checked")).toBe(false);
-    await switchToAgentMode(wrapper);
+    expect(useInferenceConfig().runMode.value).toBe("chat");
+    await switchToAgentMode();
     expect(useInferenceConfig().runMode.value).toBe("agent");
     // 切换模式不清空上下文。
     expect(useInferenceConfig().toRequestMessages()).toEqual([
@@ -1230,7 +1206,7 @@ describe("InferenceView", () => {
     useSynchronousAnimationFrame();
     const capture = mockAgentRunOnce();
     const wrapper = await mountAndLoadModels(["agent-model"]);
-    await switchToAgentMode(wrapper);
+    await switchToAgentMode();
     await sendDraft(wrapper, "读文件");
 
     expect(wrapper.findAll(".assistant-message")).toHaveLength(1);
@@ -1298,7 +1274,7 @@ describe("InferenceView", () => {
     useSynchronousAnimationFrame();
     const capture = mockAgentRunOnce();
     const wrapper = await mountAndLoadModels(["agent-budget"]);
-    await switchToAgentMode(wrapper);
+    await switchToAgentMode();
     await sendDraft(wrapper, "跑满轮数");
 
     capture.emit({ kind: "contentDelta", text: "部分输出" });
@@ -1318,7 +1294,7 @@ describe("InferenceView", () => {
     useSynchronousAnimationFrame();
     const capture = mockAgentRunOnce();
     const wrapper = await mountAndLoadModels(["agent-stop"]);
-    await switchToAgentMode(wrapper);
+    await switchToAgentMode();
     await sendDraft(wrapper, "停止轮");
 
     capture.emit({ kind: "toolStart", id: "c1", name: "read", arguments: "{}" });

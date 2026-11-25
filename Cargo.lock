@@ -4746,6 +4746,7 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
  "reqwest 0.13.5",
+ "rusqlite",
  "serde",
  "serde_json",
  "tokio",
