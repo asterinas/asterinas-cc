@@ -52,6 +52,8 @@ pub struct ProxyRoute {
     /// 模型发现 direct capi origin，如 `https://inference.cloud.misuan.com:443`。
     /// `None` 表示当前 ingress 无法得出有效模型发现目标。
     pub models_origin: Option<String>,
+    /// Only the CA files bound to this HTTPS origin. Empty keeps the default roots.
+    pub models_ca_files: Vec<String>,
 }
 
 /// 本地反代诊断快照。字段是固定类别，不含任何动态 label。
@@ -220,6 +222,7 @@ async fn start_one(
     let internal_port = route.internal_port;
     let remote_host = route.remote_host.clone();
     let models_origin = route.models_origin.clone();
+    let models_ca_files = route.models_ca_files.clone();
     let (abort_tx, mut abort_rx) = oneshot::channel::<()>();
     let join = tokio::spawn(async move {
         loop {
@@ -234,11 +237,12 @@ async fn start_one(
                     let port = internal_port;
                     let rh = remote_host.clone();
                     let mo = models_origin.clone();
+                    let ca = models_ca_files.clone();
                     let dg = diagnostics.clone();
                     let salt = salt.clone();
                     let call_log = call_log.clone();
                     tokio::spawn(async move {
-                        let _ = handle_conn(stream, port, rh, mo, dg, salt, call_log).await;
+                        let _ = handle_conn(stream, port, rh, mo, ca, dg, salt, call_log).await;
                     });
                 }
             }
@@ -401,6 +405,7 @@ async fn handle_conn(
     internal_port: u16,
     remote_host: String,
     models_origin: Option<String>,
+    models_ca_files: Vec<String>,
     diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
     call_log: Option<CallLog>,
@@ -482,21 +487,23 @@ async fn handle_conn(
     // 3.1 direct capi model discovery exception：精确 GET /v1/models 不进入 tng。
     if is_exact_model_discovery(&method, &path) {
         return match models_origin.as_deref() {
-            Some(origin) => match direct_model_request(origin, &path, &headers).await {
-                Ok(response) => {
-                    if (200..300).contains(&response.status) {
-                        diagnostics.increment_discovery_success();
-                    } else {
-                        diagnostics.increment_discovery_failure();
+            Some(origin) => {
+                match direct_model_request(origin, &path, &headers, &models_ca_files).await {
+                    Ok(response) => {
+                        if (200..300).contains(&response.status) {
+                            diagnostics.increment_discovery_success();
+                        } else {
+                            diagnostics.increment_discovery_failure();
+                        }
+                        write_direct_response(&mut client, response).await
                     }
-                    write_direct_response(&mut client, response).await
+                    Err(message) => {
+                        diagnostics.increment_discovery_failure();
+                        write_model_discovery_failure(&mut client, &format!("请求失败: {message}"))
+                            .await
+                    }
                 }
-                Err(message) => {
-                    diagnostics.increment_discovery_failure();
-                    write_model_discovery_failure(&mut client, &format!("请求失败: {message}"))
-                        .await
-                }
-            },
+            }
             None => {
                 diagnostics.increment_discovery_failure();
                 write_model_discovery_failure(
@@ -1018,6 +1025,7 @@ async fn direct_model_request(
     origin: &str,
     path: &str,
     headers: &Headers,
+    ca_files: &[String],
 ) -> Result<DirectModelResponse, String> {
     let url = reqwest::Url::parse(&format!("{origin}{path}"))
         .map_err(|e| format!("capi 模型发现地址无效: {e}"))?;
@@ -1032,8 +1040,17 @@ async fn direct_model_request(
             HeaderValue::from_str(value).map_err(|e| format!("模型发现请求头值无效: {key} {e}"))?;
         request_headers.insert(name, val);
     }
+    let mut certificates = Vec::new();
+    for path in ca_files {
+        let pem = std::fs::read(path).map_err(|e| format!("读取模型发现 CA 失败: {path}: {e}"))?;
+        let mut bundle = reqwest::Certificate::from_pem_bundle(&pem)
+            .map_err(|e| format!("解析模型发现 CA 失败: {path}: {e}"))?;
+        certificates.append(&mut bundle);
+    }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .tls_certs_merge(certificates)
         .build()
         .map_err(|e| format!("构建模型发现客户端失败: {e}"))?;
     let response = client
@@ -1224,6 +1241,7 @@ mod tests {
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             salt,
         )
@@ -1469,6 +1487,49 @@ Connection: close
     }
 
     #[tokio::test]
+    async fn model_discovery_rejects_missing_bound_ca_before_request() {
+        let missing =
+            std::env::temp_dir().join(format!("tngui-missing-entry-ca-{}.pem", std::process::id()));
+        let result = direct_model_request(
+            "https://127.0.0.1:1",
+            "/v1/models",
+            &Vec::new(),
+            &[missing.to_string_lossy().into_owned()],
+        )
+        .await;
+        let error = match result {
+            Ok(_) => panic!("missing CA should fail before request"),
+            Err(error) => error,
+        };
+        assert!(error.contains("读取模型发现 CA 失败"), "error={error}");
+    }
+
+    #[tokio::test]
+    async fn model_discovery_does_not_follow_redirects() {
+        let listener = TcpListener::bind((BIND_LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_until_double_crlf(&mut stream).await.unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: https://redirect.invalid/v1/models\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let response = direct_model_request(
+            &format!("http://{BIND_LOCALHOST}:{port}"),
+            "/v1/models",
+            &Vec::new(),
+            &[],
+        )
+        .await
+        .expect("redirect response should be returned without following it");
+        assert_eq!(response.status, 302);
+    }
+
+    #[tokio::test]
     async fn non_exact_model_discovery_paths_go_to_existing_upstream() {
         for (method, path) in [("POST", "/v1/models"), ("GET", "/v1/models/other")] {
             let (response, received) = run_once_at(method, path, &[], vec![]).await;
@@ -1494,6 +1555,7 @@ Connection: close
                 internal_port: 1,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: Some(format!("http://127.0.0.1:{capi_port}")),
+                models_ca_files: Vec::new(),
             }],
             no_salt(),
         )
@@ -1560,6 +1622,7 @@ Connection: close
                 internal_port: 1,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: Some(format!("http://127.0.0.1:{capi_port}")),
+                models_ca_files: Vec::new(),
             }],
             no_salt(),
         )
@@ -1585,6 +1648,7 @@ Connection: close
                 internal_port: 1,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             no_salt(),
         )
@@ -1617,6 +1681,7 @@ Connection: close
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             no_salt(),
         )
@@ -1691,6 +1756,7 @@ Connection: close
                 internal_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             no_salt(),
         )
@@ -2111,6 +2177,7 @@ Connection: close
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             salt_on(),
         )
@@ -2184,6 +2251,7 @@ Connection: close
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             salt.clone(),
         )

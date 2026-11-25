@@ -89,12 +89,19 @@ export interface DstFilters {
  * `outward` 为 tngui 反代对外绑定（tngui 侧、不进 tng 配置）；
  * `tls` 仅 http_proxy 使用——由域名框的 `https://` 前缀派生
  * （`http://`/无前缀均 false）；serialize 时据此决定是否在 `ohttp` 注入 `tls: true`。 */
+export interface EntryCa {
+  id: string;
+  name: string;
+  origin: string;
+}
+
 export interface EntryModel {
   mode: IngressMode;
   fields: Record<string, unknown>;
   no_ra: boolean;
   outward: OutwardBind;
   tls?: boolean;
+  entryCa?: EntryCa;
   extra: Record<string, unknown>;
 }
 

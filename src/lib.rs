@@ -35,6 +35,8 @@ use tngui_chat::{
 use tngui_core::call_log::{
     CallFilter, CallLog, CallPage, CallRecord, CallStart, CollectionStatus, PerformanceSummary,
 };
+use tngui_core::config::apply_entry_cas;
+use tngui_core::entry_ca::{self, ImportedEntryCa};
 use tngui_core::proxy::start_proxy_with_log;
 use tngui_core::{
     CacheSaltHandle, CacheSaltMode, CacheSaltPolicy, ProxyDiagnostics, ProxyDiagnosticsSnapshot,
@@ -157,26 +159,28 @@ async fn launch_tng(
 ) -> Result<u32, String> {
     // 1. 批探测一次取齐「管控端口 + 各 ingress 内部端口」并先验避让对外端口（不对用户暴露）
     let (ctrl, internal_ports) = pick_launch_ports(&config_json).map_err(|e| e.to_string())?;
-    // 2. 注入 control_interface.restful + 每条 ingress 内部端口/host=回环（覆盖用户）、
-    //    剥离"反代对外绑定"字段不进 tng 配置，并取反代路由（带对外绑定 + 内部端口）与
-    //    RA 判定（任一 ingress 开远程证明即须 RA 版二进制）
-    let (prepared, routes, ra_required) =
-        prepare_launch(&config_json, ctrl, &internal_ports).map_err(|e| e.to_string())?;
-
-    // 3. 写盘到应用数据目录
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    let mut validated = sanitize_user_config_for_tng(&config_json).map_err(|e| e.to_string())?;
+    apply_entry_cas(&mut validated, &dir).map_err(|e| e.to_string())?;
+
+    // 2. 注入 control_interface.restful + 每条 ingress 内部端口/host=回环（覆盖用户）、
+    //    剥离"反代对外绑定"字段不进 tng 配置，并取反代路由（带对外绑定 + 内部端口）与
+    //    RA 判定（任一 ingress 开远程证明即须 RA 版二进制）
+    let (prepared, routes, ra_required) =
+        prepare_launch(&validated.to_string(), ctrl, &internal_ports).map_err(|e| e.to_string())?;
+
+    // 3. 写盘和启动使用同一份配置。锁序：supervisor 先、proxy 后。
+    let mut sup = state.supervisor.lock().await;
+    ra_launch_precheck(ra_required, sup.ra_bin())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
     let runtime =
         write_runtime_config(&dir, &prepared).map_err(|e| format!("写 runtime 配置失败: {e}"))?;
 
-    // 4. 先停上一会话残留的反代（若有）；锁序：supervisor 先、proxy 后（与 stop_tng 一致）
-    let mut sup = state.supervisor.lock().await;
-    // RA 预检（设计 D4）：需要 RA 版而本平台未随包提供时，在停反代/杀旧进程之前拒绝
-    // 启动——当前运行会话保持原状，绝不静默回退到普通版。
-    ra_launch_precheck(ra_required, sup.ra_bin())?;
+    // 4. 先停上一会话残留的反代（若有）
+
     {
         let mut pguard = state.proxy.lock().await;
         if let Some((old, _)) = pguard.take() {
@@ -992,6 +996,7 @@ mod tests {
                 internal_port: upstream_port,
                 remote_host: "example.invalid".into(),
                 models_origin: None,
+                models_ca_files: Vec::new(),
             }],
             Arc::new(CacheSaltHandle::new(CacheSaltPolicy::ignore())),
             Some(log.clone()),
@@ -1212,16 +1217,36 @@ fn flush_settings_cache(app: AppHandle, payload: Value) -> Result<(), String> {
     write_settings_cache_file(&dir, &payload).map(|_| ())
 }
 
+/// 保存 HTTPS 入口使用的公开 CA 证书。
+#[tauri::command]
+async fn import_entry_ca(app: AppHandle, path: String) -> Result<ImportedEntryCa, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        entry_ca::import_entry_ca(&dir, std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("导入入口 CA 失败: {e}"))?
+}
+
 /// 仅保存 TNG 配置到磁盘（不 spawn）。
 #[tauri::command]
-async fn save_config(app: AppHandle, config_json: String) -> Result<(), String> {
+async fn save_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config_json: String,
+) -> Result<(), String> {
     // 仅校验用户侧配置（不注入 control_interface.restful）——保存的配置对用户可见、不含管控端口
-    let validated = sanitize_user_config_for_tng(&config_json).map_err(|e| e.to_string())?;
+    let mut validated = sanitize_user_config_for_tng(&config_json).map_err(|e| e.to_string())?;
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    apply_entry_cas(&mut validated, &dir).map_err(|e| e.to_string())?;
+    let _supervisor = state.supervisor.lock().await;
     write_runtime_config(&dir, &validated).map_err(|e| format!("写 runtime 配置失败: {e}"))?;
     Ok(())
 }
@@ -1618,6 +1643,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(generate_handler![
+            import_entry_ca,
             certificates::inspect_certificate_file,
             certificates::list_certificates,
             certificates::save_certificate,
