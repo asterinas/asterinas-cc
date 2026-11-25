@@ -151,7 +151,7 @@ onBeforeUnmount(() => {
         <div class="brand">
           <div class="brand-row">
             <div class="brand-mark"><SafetyCertificateOutlined /></div>
-            <div class="brand-title">可信网关</div>
+            <div class="brand-title">密态推理客户端</div>
           </div>
           <div class="brand-subtitle">Trusted Network Gateway</div>
         </div>

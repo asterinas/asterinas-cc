@@ -49,7 +49,7 @@ describe("App 品牌区", () => {
     const subtitle = brand.find(".brand-subtitle");
 
     expect(brand.find(".brand-mark").exists()).toBe(true);
-    expect(row.text()).toContain("可信网关");
+    expect(row.text()).toContain("密态推理客户端");
     expect(row.text()).not.toContain("Trusted");
     expect(subtitle.text()).toBe("Trusted Network Gateway");
     expect(subtitle.attributes("style")).toBeUndefined();

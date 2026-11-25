@@ -300,6 +300,35 @@ describe("InferenceView", () => {
     vi.useRealTimers();
   });
 
+  it("opens the isolated security demonstration from the debug tabs", async () => {
+    const wrapper = await mountAndLoadModels(["model-a"]);
+    const tab = wrapper.findAll(".ant-tabs-tab").find((item) => item.text() === "安全验证");
+    expect(tab).toBeDefined();
+    await tab!.trigger("click");
+    await nextTick();
+    expect(wrapper.get('iframe[title="安全推理模拟演示"]').attributes('sandbox')).toBe('allow-scripts');
+    expect(wrapper.find('.proxy-stats').exists()).toBe(false);
+    expect(tauriMocks.sendInferenceStream).not.toHaveBeenCalled();
+    expect(tauriMocks.runAgentMessage).not.toHaveBeenCalled();
+  });
+
+  it("labels security explanation as static without presenting fabricated proof as a current result", async () => {
+    const wrapper = await mountAndLoadModels(["model-a"]);
+    const tab = wrapper.findAll(".ant-tabs-tab").find((item) => item.text() === "安全说明");
+    expect(tab).toBeDefined();
+    await tab!.trigger("click");
+    await nextTick();
+    expect(wrapper.text()).toContain("静态说明，不代表当前请求或环境的实际验证结果");
+    const evidence = wrapper.findAll(".ant-tabs-tab").find((item) => item.text() === "证明信息说明");
+    expect(evidence).toBeDefined();
+    await evidence!.trigger("click");
+    await nextTick();
+    expect(wrapper.text()).toContain("本页不读取实际证明报告");
+    expect(wrapper.text()).not.toContain("RA-260824-7C21");
+    expect(wrapper.text()).not.toContain("policy-prod-2026.08");
+    expect(wrapper.text()).not.toContain("参考值匹配");
+  });
+
   it("disables the dropdown and send button when no models are detected", async () => {
     const wrapper = await mountAndLoadModels([]);
     const select = wrapper.findComponent(Select);
