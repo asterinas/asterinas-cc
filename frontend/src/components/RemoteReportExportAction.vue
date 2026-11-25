@@ -8,7 +8,7 @@ import {
 } from "../tauri";
 import { hasServerAttestation } from "../ingressState";
 
-const props = defineProps<{ report: unknown }>();
+const props = defineProps<{ report: unknown; label?: string }>();
 
 const exporting = ref(false);
 const canExport = computed(() => hasServerAttestation(props.report));
@@ -34,18 +34,19 @@ async function onExport() {
 </script>
 
 <template>
-  <a-tooltip title="导出报告">
+  <a-tooltip :title="label ? undefined : '导出报告'">
     <a-button
-      type="text"
-      size="small"
+      :type="label ? 'default' : 'text'"
+      :size="label ? 'middle' : 'small'"
       :loading="exporting"
       :disabled="!canExport"
-      aria-label="导出远程证明报告"
+      :aria-label="label ?? '导出远程证明报告'"
       @click="onExport"
     >
-      <template #icon>
+      <template v-if="!label" #icon>
         <FileTextOutlined />
       </template>
+      {{ label }}
     </a-button>
   </a-tooltip>
 </template>

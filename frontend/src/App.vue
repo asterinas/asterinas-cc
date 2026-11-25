@@ -5,12 +5,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "ant-design-vue";
 import {
   SafetyCertificateOutlined, DashboardOutlined, ExperimentOutlined, SettingOutlined, FileTextOutlined,
-  FileProtectOutlined,
+  BranchesOutlined, FileProtectOutlined,
 } from "@ant-design/icons-vue";
 import Overview from "./views/Overview.vue";
 import InferenceView from "./views/InferenceView.vue";
 import SettingsView from "./views/SettingsView.vue";
 import CallLogView from "./views/CallLogView.vue";
+import RemoteAttestationReportView from "./views/RemoteAttestationReportView.vue";
 import CertificateManagementView from "./views/CertificateManagementView.vue";
 import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
@@ -25,7 +26,7 @@ import {
 } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
 
-type View = "overview" | "inference" | "call-log" | "certificates" | "settings";
+type View = "overview" | "inference" | "remote-attestation" | "call-log" | "certificates" | "settings";
 const view = ref<View>("overview");
 const settingsReady = ref(false);
 let unlistenClose: (() => void) | undefined;
@@ -44,6 +45,7 @@ const themeConfig = {
 const menuItems = [
   { key: "overview", icon: DashboardOutlined, label: "概览" },
   { key: "inference", icon: ExperimentOutlined, label: "密态推理调试" },
+  { key: "remote-attestation", icon: BranchesOutlined, label: "远程证明报告" },
   { key: "call-log", icon: FileTextOutlined, label: "调用日志" },
   { key: "certificates", icon: FileProtectOutlined, label: "证书管理" },
   { key: "settings", icon: SettingOutlined, label: "设置" },
@@ -55,13 +57,14 @@ let runtimeTimer: number | undefined;
 const views = {
   overview: Overview,
   inference: InferenceView,
+  "remote-attestation": RemoteAttestationReportView,
   "call-log": CallLogView,
   certificates: CertificateManagementView,
   settings: SettingsView,
 } as const;
 const activeView = computed(() => views[view.value]);
 const compactWorkspace = computed(() =>
-  view.value === "call-log" || view.value === "certificates",
+  view.value === "call-log" || view.value === "certificates" || view.value === "remote-attestation",
 );
 
 async function pollRuntime() {
