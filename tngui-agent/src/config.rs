@@ -87,8 +87,8 @@ pub fn build_model(port: u16, model_id: &str) -> Model {
     model.compat = Some(StreamingProtocolCompat::OpenaiCompletions(
         OpenaiCompletionsCompat {
             supports_reasoning_effort: Some(true),
-            // 与对话模式保持一致的请求形状：不发 stream_options。
-            supports_usage_in_streaming: Some(false),
+            // UI 发起的流式调用请求返回用量，供本地代理记录。
+            supports_usage_in_streaming: Some(true),
             ..Default::default()
         },
     ));

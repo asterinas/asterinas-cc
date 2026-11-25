@@ -4,11 +4,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "ant-design-vue";
 import {
-  SafetyCertificateOutlined, DashboardOutlined, ExperimentOutlined, SettingOutlined,
+  SafetyCertificateOutlined, DashboardOutlined, ExperimentOutlined, SettingOutlined, FileTextOutlined,
 } from "@ant-design/icons-vue";
 import Overview from "./views/Overview.vue";
 import InferenceView from "./views/InferenceView.vue";
 import SettingsView from "./views/SettingsView.vue";
+import CallLogView from "./views/CallLogView.vue";
 import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
 import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
@@ -22,7 +23,7 @@ import {
 } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
 
-type View = "overview" | "inference" | "settings";
+type View = "overview" | "inference" | "call-log" | "settings";
 const view = ref<View>("overview");
 const settingsReady = ref(false);
 let unlistenClose: (() => void) | undefined;
@@ -41,6 +42,7 @@ const themeConfig = {
 const menuItems = [
   { key: "overview", icon: DashboardOutlined, label: "概览" },
   { key: "inference", icon: ExperimentOutlined, label: "密态推理调试" },
+  { key: "call-log", icon: FileTextOutlined, label: "调用日志" },
   { key: "settings", icon: SettingOutlined, label: "设置" },
 ];
 
@@ -50,6 +52,7 @@ let runtimeTimer: number | undefined;
 const views = {
   overview: Overview,
   inference: InferenceView,
+  "call-log": CallLogView,
   settings: SettingsView,
 } as const;
 const activeView = computed(() => views[view.value]);
@@ -109,7 +112,10 @@ onMounted(async () => {
         cacheSaltSnapshot(),
       ),
       flushSettingsCache,
-      () => getCurrentWindow().destroy(),
+      async () => {
+        try { await invoke("flush_call_log"); } catch { /* 日志不可用时仍允许关闭。 */ }
+        await getCurrentWindow().destroy();
+      },
     );
   });
 

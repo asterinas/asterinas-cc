@@ -432,19 +432,6 @@ button, input, textarea { font: inherit; }
   padding-inline: 12px;
   font-weight: 550;
 }
-/* 运行模式分段切换：对齐设置页入口配置里本机端口的 127.0.0.1/0.0.0.0 切换控件。 */
-.run-mode-control {
-  flex: 0 0 auto;
-  /* 与发送按钮同高并一起贴住输入栏底部：两者竖向居中对齐，
-     且输入框增高（1→8 行）时控件位置不动。 */
-  align-self: flex-end;
-  height: var(--composer-control-size, 32px);
-  display: flex;
-  align-items: center;
-}
-.run-mode-control .ant-switch {
-  min-width: 96px;
-}
 /* 解密中指示：固定在流式输出光标位置；占位高度与首行文本一致以避免跳变。 */
 .assistant-decrypting {
   display: flex;

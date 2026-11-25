@@ -17,6 +17,15 @@ tngui 自带本机 pre-TNG reverse proxy。对 `POST /v1/chat/completions`、`PO
 
 上述反代行为是 tngui 本地定义；OHTTP/HPKE、远程证明、TNG path rewrite、远端密钥生命周期等语义是外部 TNG 系统行为，tngui 只写本地配置并把观测结果展示给用户，不重新定义这些协议。
 
+
+## 本机调用日志
+
+侧栏的「调用日志」记录客户端界面和外部程序经本地代理发起的模型调用，支持 Chat Completions、Responses、Messages，并可按时间、模型、请求 ID、调用方式和结果查询。直连 TNG 的请求不经过采集。日志保存在客户端应用数据目录的 `calls.sqlite3`，重启后仍可查询；已结束记录保留 30 天，并在启动后及运行期间自动清理；不跨节点汇总，也不按用户或 API Key 统计。
+
+一次 Agent 操作可能包含多次模型调用，每次模型调用各有一条记录，并可通过 Agent 操作 ID 查看关联调用。Agent 框架对同次模型调用的重试合并展示，重试等待时仍为进行中；详情区分是否被本地代理观察到，不推断下游内部重试。客户端与网关分别记录和存储，上游标识和 Token 用量只展示实际获得的值，缺失时显示「未知」。界面的流式对话和 Agent 请求会请求上游返回用量，上游未返回时仍为未知。日志不保存提示词、模型输出或凭据；采集异常不阻断正常转发。
+
+调用日志页也支持查看成功率、首 Token 时延（TTFT）及可计算的 TPS、ITL，并按时间、模型和调用方式查看历史趋势。计时和样本条件见[调用日志使用说明](docs/tngui-ui-guide.md#23-调用日志)。
+
 ## 开发
 
 ```bash
@@ -85,6 +94,7 @@ Agent 模式的行为边界：
 
 ### 已知限制 / 后续
 
+- [ ] **REQ-004 实环境验收**。待 1061 或等价测试环境可用后，用真实模型复核桌面客户端流式调用和日志统计，并通过 TNG 分别验证 Chat Completions、Responses 和 Messages。见[验收任务与本地证据](openspec/changes/archive/2026-11-25-req-004-client-performance/tasks.md)。
 - **Windows ARM64** 未发布——TNG 无官方 win-arm64 产物，列为后续（等上游或单开自编 job）。
 - **macOS 未签名**——首次打开需 Gatekeeper 放行；正式签名/公证待后续。
 - 图标为占位（由 `icons/icon.ico` 放大生成）；建议日后用 `cargo tauri icon <高清源>` 重生一套。

@@ -8,7 +8,7 @@
 //! 通过 tngui 反向代理对外端点发送 OpenAI 兼容的流式 POST 请求。
 //!
 //! `send_inference_stream` 是普通 OpenAI 客户端：仅带 `Authorization: Bearer` + JSON
-//! body（`{model, messages, stream: true, reasoning_effort}`）POST 到
+//! body（`{model, messages, stream: true, stream_options: {include_usage: true}, reasoning_effort}`）POST 到
 //! `127.0.0.1:<port>`——`port` 调用方传的是 tngui 反代对外端口（`launch_tng` 启动反
 //! 代、`proxy_endpoint` 命令暴露）；`body.model` 交给反代解析，并由 pre-TNG proxy
 //! 改写模型 path，此处不改写 path、也绝不注入 `x-model`。流式：POST
@@ -427,6 +427,35 @@ pub async fn send_inference_stream<F>(
     messages: &[InferenceMessage],
     system_prompt: Option<&str>,
     reasoning_effort: InferenceEffort,
+    on_delta: F,
+) -> Result<InferenceStreamOutcome, String>
+where
+    F: FnMut(InferenceDelta),
+{
+    send_inference_stream_tracked(
+        port,
+        model,
+        api_key,
+        messages,
+        system_prompt,
+        reasoning_effort,
+        None,
+        None,
+        on_delta,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn send_inference_stream_tracked<F>(
+    port: u16,
+    model: &str,
+    api_key: &str,
+    messages: &[InferenceMessage],
+    system_prompt: Option<&str>,
+    reasoning_effort: InferenceEffort,
+    log_source: Option<&str>,
+    log_call_id: Option<&str>,
     mut on_delta: F,
 ) -> Result<InferenceStreamOutcome, String>
 where
@@ -437,17 +466,24 @@ where
         "model": model,
         "messages": request_messages,
         "stream": true,
+        "stream_options": { "include_usage": true },
         "reasoning_effort": reasoning_effort,
     })
     .to_string();
 
     let addr = format!("127.0.0.1:{port}");
     let authorization = format!("Bearer {api_key}");
-    let headers = [
+    let mut headers = vec![
         ("Authorization", authorization.as_str()),
         ("Content-Type", "application/json"),
         ("Accept", "text/event-stream"),
     ];
+    if let Some(source) = log_source {
+        headers.push(("X-Tngui-Log-Source", source));
+    }
+    if let Some(id) = log_call_id {
+        headers.push(("X-Tngui-Request-Id", id));
+    }
     let request = build_http_request(&addr, "POST", "/v1/chat/completions", &headers, &body);
 
     let stream =
@@ -687,6 +723,8 @@ fn redact_request_debug(request: &str) -> String {
             };
             if key.trim().eq_ignore_ascii_case("authorization") {
                 format!("{}: Bearer <已隐藏>", key.trim_end())
+            } else if key.trim().eq_ignore_ascii_case("x-tngui-log-source") {
+                format!("{}: <已隐藏>", key.trim_end())
             } else {
                 line.to_string()
             }
@@ -1183,10 +1221,11 @@ mod tests {
             let request = read_request_safely(&mut s).await;
             *seen2.lock().unwrap() = request;
             let body = format!(
-                "{}{}{}{}",
+                "{}{}{}{}{}",
                 chunk_role_and_finish(),
                 chunk_delta("你"),
                 chunk_delta("好"),
+                "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":4,\"completion_tokens\":2}}\n\n",
                 "data: [DONE]\n\n",
             );
             let resp = format!("{}{:x}\r\n{body}\r\n0\r\n\r\n", sse_head(), body.len());
@@ -1236,6 +1275,10 @@ mod tests {
             .unwrap();
         assert_eq!(body["model"], serde_json::json!("gpt-x"));
         assert_eq!(body["stream"], serde_json::json!(true));
+        assert_eq!(
+            body["stream_options"]["include_usage"],
+            serde_json::json!(true)
+        );
         assert_eq!(body["reasoning_effort"], serde_json::json!("medium"));
         assert_eq!(
             body["messages"],
