@@ -22,6 +22,7 @@ import {
 } from "../tauri";
 import ArchitectureFlow from "../components/ArchitectureFlow.vue";
 import ProtectionItem from "../components/ProtectionItem.vue";
+import SecurityDemo from "../components/SecurityDemo.vue";
 import hermesAgentConfigImage from "../assets/hermes-agent-config.png";
 
 defineOptions({ name: "InferenceView" });
@@ -42,7 +43,7 @@ const {
 } = useInferenceConfig();
 const { tngRunning } = useIngressState();
 
-type InferenceChatTab = "request" | "integration" | "security";
+type InferenceChatTab = "request" | "integration" | "security" | "security-demo";
 type RunStatus = "streaming" | "complete" | "failed" | "stopped";
 
 interface UserChatMessage {
@@ -550,6 +551,7 @@ function assistantBubbleClass(status: RunStatus): string {
       <a-tabs v-model:activeKey="activeTab" size="large">
         <template #rightExtra>
           <div
+            v-if="activeTab !== 'security-demo'"
             class="proxy-stats"
             aria-label="代理统计"
             :title="'仅当前 tngui 反代会话的进程内观测，不外发 collector，不代表模型授权或远端健康。'"
@@ -831,6 +833,10 @@ function assistantBubbleClass(status: RunStatus): string {
           </div>
         </a-tab-pane>
 
+        <a-tab-pane key="security-demo" tab="安全验证">
+          <SecurityDemo />
+        </a-tab-pane>
+
         <!-- Tab: 安全说明 -->
         <a-tab-pane key="security" tab="安全说明">
           <div class="tab-intro" style="display:flex;justify-content:space-between;align-items:center">
@@ -839,6 +845,8 @@ function assistantBubbleClass(status: RunStatus): string {
               <span style="color:var(--text-secondary);font-size:13px">从客户本地到云端推理引擎，查看传输中与使用中的保护过程。</span>
             </div>
           </div>
+          <a-alert type="info" showIcon style="margin:0 0 16px"
+            message="静态说明，不代表当前请求或环境的实际验证结果。" />
           <!-- Security Hero -->
           <a-card class="security-hero">
             <a-row align="middle" :gutter="24">
@@ -914,17 +922,17 @@ function assistantBubbleClass(status: RunStatus): string {
                   <b>审计证据</b><span style="color:var(--error)">无</span><span class="rats">证明声明可独立验证</span>
                 </div>
               </a-tab-pane>
-              <a-tab-pane key="evidence" tab="本次可信证据">
+              <a-tab-pane key="evidence" tab="证明信息说明">
+                <a-alert type="info" showIcon style="margin-bottom:12px"
+                  message="本页不读取实际证明报告，具体验证信息以实际报告为准。" />
                 <a-descriptions bordered :column="2">
-                  <a-descriptions-item label="证明 ID"><span class="mono">RA-260824-7C21</span></a-descriptions-item>
-                  <a-descriptions-item label="验证时间">2026-08-24 14:26:08</a-descriptions-item>
-                  <a-descriptions-item label="可信执行环境"><a-tag color="success">远程证明（RA）</a-tag></a-descriptions-item>
-                  <a-descriptions-item label="软件度量"><a-tag color="success">参考值匹配</a-tag></a-descriptions-item>
-                  <a-descriptions-item label="可信策略"><span class="mono">policy-prod-2026.08</span></a-descriptions-item>
-                  <a-descriptions-item label="加密协议">Seg1 OHTTP/HPKE + Seg2 RA-TLS(TLS 1.3)</a-descriptions-item>
+                  <a-descriptions-item label="证明 ID">以实际报告为准</a-descriptions-item>
+                  <a-descriptions-item label="验证时间">以实际报告为准</a-descriptions-item>
+                  <a-descriptions-item label="可信执行环境">以实际报告为准</a-descriptions-item>
+                  <a-descriptions-item label="软件度量">以实际报告为准</a-descriptions-item>
+                  <a-descriptions-item label="可信策略">以实际报告为准</a-descriptions-item>
+                  <a-descriptions-item label="加密协议">方案说明：Seg1 OHTTP/HPKE + Seg2 RA-TLS(TLS 1.3)</a-descriptions-item>
                 </a-descriptions>
-                <a-alert type="success" showIcon style="margin-top:12px"
-                  message="中心控制面只负责服务开通与 API Key 管理，不承载本次请求正文。" />
               </a-tab-pane>
             </a-tabs>
           </a-card>
