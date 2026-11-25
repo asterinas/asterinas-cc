@@ -208,9 +208,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: 'tngui ${{ github.ref_name }}'
+          releaseName: '密态推理客户端 ${{ github.ref_name }}'
           releaseBody: |
-            tngui ${{ github.ref_name }}
+            密态推理客户端 ${{ github.ref_name }}
 
             内含 4 目标安装包，各自内置两套 tng 二进制：
             - 普通版（`tng-nora`/`tng-nora.exe`，远程证明关闭时使用）：取自 TNG 官方 release v${{ steps.tng.outputs.version }}，随 resources 打包。
