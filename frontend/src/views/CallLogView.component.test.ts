@@ -5,10 +5,10 @@ import CallLogView from "./CallLogView.vue";
 const mocks = vi.hoisted(() => ({ listCalls: vi.fn(), listCallModels: vi.fn(), getCall: vi.fn(), getCallCollectionStatus: vi.fn(), getCallPerformance: vi.fn() }));
 vi.mock("../tauri", () => mocks);
 const record = {
-  id: "local-123", source: "client_ui", model: "model-a", protocol: "chat_completions", stream: true,
+  id: "local-123", source: "client_ui", model: "model-a", api_path: "/v1/chat/completions", stream: true,
   started_at_ms: 1730000000000, status: "success", finished_at_ms: 1730000001200,
-  ttft_ms: 120, duration_ms: 1200, http_status: 200, upstream_request_id: null, upstream_response_id: null, input_tokens: 10, output_tokens: null,
-  error_code: null, error_message: null, proxy_seen: true,
+  ttft_ms: 120, duration_ms: 1200, http_status: 200, input_tokens: 10, output_tokens: null,
+  error_code: null, error_message: null,
 };
 describe("本机调用日志", () => {
   beforeEach(() => {
@@ -51,24 +51,46 @@ describe("本机调用日志", () => {
     expect(wrapper.find('input[placeholder="搜索请求 ID / 调用模型"]').exists()).toBe(true);
     wrapper.unmount();
   });
-  it("以真实桶绘制 P50/P95 并通过滑块选择时段", async () => {
+  it("在无样本时段断开 P50/P95 并标记每个有效聚合点", async () => {
     const now = Math.floor(Date.now() / 300_000) * 300_000;
+    const first = now - 1_200_000;
+    const older = now - 900_000;
+    const empty = now - 600_000;
+    const newer = now - 300_000;
     const p1 = { samples: 2, p50: 100, p95: 150 };
     const p2 = { samples: 2, p50: 200, p95: 300 };
     const mk = (start_ms: number, ttft: typeof p1) => ({ start_ms, success: 2, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft, proxy_tps: p1, proxy_itl: p2, rate_excluded: {} });
-    mocks.getCallPerformance.mockResolvedValue({ success: 4, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: p2, proxy_tps: p1, proxy_itl: p2, buckets: [mk(now - 300_000, p1), mk(now, p2)], rate_excluded: {} });
+    mocks.getCallPerformance.mockResolvedValue({ success: 6, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: p2, proxy_tps: p1, proxy_itl: p2, buckets: [mk(first, p1), mk(older, p1), mk(newer, p2)], rate_excluded: {} });
     const wrapper = mount(CallLogView); await flushPromises();
-    expect(wrapper.find('svg path[stroke-dasharray]').exists()).toBe(true);
-    await wrapper.get(`[data-bucket-start="${now - 300_000}"]`).trigger('pointerenter');
+    const chart = wrapper.get('.history-chart');
+    for (const path of [chart.get('path[stroke-linecap]'), chart.get('path[stroke-dasharray]')]) {
+      const commands = (path.attributes('d') ?? '').trim().split(/\s+/);
+      expect(commands.map(command => command[0])).toEqual(['M', 'L', 'M']);
+    }
+    expect(chart.findAll('circle')).toHaveLength(6);
+    const latest = wrapper.get(`[data-bucket-start="${newer}"]`);
+    const highlight = () => chart.get('[data-test="selected-bucket"]');
+    expect(wrapper.get('.period-detail').text()).toContain('P50 200 ms');
+    expect(highlight().attributes('x')).toBe(latest.attributes('x'));
+    expect(highlight().attributes('width')).toBe(latest.attributes('width'));
+    const midpoint = Number(highlight().attributes('x')) + Number(highlight().attributes('width')) / 2;
+    expect(chart.findAll('circle').some(circle => Math.abs(Number(circle.attributes('cx')) - midpoint) < 0.001)).toBe(true);
+    expect(chart.findAll('.history-axis text')).toHaveLength(5);
+    expect(chart.get('.history-axis text').attributes('x')).toBe(chart.get('g line').attributes('x1'));
+    await wrapper.get(`[data-bucket-start="${older}"]`).trigger('pointerenter');
     expect(wrapper.text()).toContain('P50 100 ms');
     expect(wrapper.text()).toContain('P95 150 ms');
     expect(Number(wrapper.get('[data-test="selected-bucket"]').attributes('width'))).toBeGreaterThan(0);
-    expect(wrapper.findAll('.history-axis span')).toHaveLength(5);
     const filter = mocks.getCallPerformance.mock.calls.at(-1)![0];
     const range = wrapper.get('[data-test="period-range"]');
-    expect(Number(range.attributes('data-start'))).toBe(Math.max(now - 300_000, filter.from_ms));
-    expect(Number(range.attributes('data-end'))).toBe(Math.min(now, filter.to_ms));
+    expect(Number(range.attributes('data-start'))).toBe(Math.max(older, filter.from_ms));
+    expect(Number(range.attributes('data-end'))).toBe(Math.min(empty, filter.to_ms));
     expect(range.text()).toMatch(/^\d{2}:\d{2}–\d{2}:\d{2}$/);
+    await wrapper.get(`[data-bucket-start="${empty}"]`).trigger('pointerenter');
+    expect(wrapper.get('.period-detail').text()).toContain('P50 无数据');
+    expect(wrapper.get('.period-detail').text()).toContain('有效样本 0');
+    await chart.trigger('pointerleave');
+    expect(wrapper.get('.period-detail').text()).toContain('P50 200 ms');
     await wrapper.get('input[type="range"]').setValue('0');
     expect(wrapper.get('.period-detail').text()).toContain('有效样本 0');
     await wrapper.get('[data-test="records-tab"]').trigger('click');
@@ -76,6 +98,38 @@ describe("本机调用日志", () => {
     await new Promise((resolve) => setTimeout(resolve, 300)); await flushPromises();
     expect(mocks.listCalls.mock.calls.at(-1)?.[0].list_query).toBe('alpha');
     wrapper.unmount();
+  });
+  it("页面停留时保持查询结果，切换页签后重新分桶并保留选中位置", async () => {
+    const end = new Date(2026, 10, 30, 18, 27).getTime();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(end);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const wrapper = mount(CallLogView);
+    const range = () => wrapper.get('[data-test="period-range"]');
+    try {
+      await flushPromises();
+      expect(wrapper.findAll('[data-bucket-start]')).toHaveLength(12);
+      expect(range().text()).toBe('18:22–18:27');
+      await wrapper.get('input[type="range"]').setValue('0');
+      expect(range().text()).toBe('17:27–17:32');
+      clock.mockReturnValue(end + 15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await flushPromises();
+      expect(mocks.listCalls).toHaveBeenCalledTimes(1);
+      expect(mocks.getCallPerformance).toHaveBeenCalledTimes(1);
+      expect(Number(range().attributes('data-start'))).toBe(end - 3_600_000);
+
+      await wrapper.get('#call-records-tab').trigger('click');
+      await flushPromises();
+      expect(mocks.listCalls).toHaveBeenCalledTimes(2);
+      await wrapper.get('#call-overview-tab').trigger('click');
+      await flushPromises();
+      expect(mocks.getCallPerformance).toHaveBeenCalledTimes(3);
+      expect(Number(range().attributes('data-start'))).toBe(end + 15_000 - 3_600_000);
+    } finally {
+      wrapper.unmount();
+      vi.useRealTimers();
+      clock.mockRestore();
+    }
   });
   it("标明外部程序经本地代理发起的调用", async () => {
     mocks.getCall.mockResolvedValueOnce({ ...record, source: "external_proxy" });
@@ -109,13 +163,16 @@ describe("本机调用日志", () => {
     expect(dialog.findAll('dt').map(item => item.text())).toEqual([
       '采样位置', 'TTFT · 首 Token 时延', 'TPS · 单请求生成速率', 'ITL（均摊估算）', '成功率', '统计与历史',
     ]);
-    expect(dialog.text()).toContain('本地代理完整读取并解析请求');
+    expect(dialog.text()).toContain('本地代理完整接收每次请求后开始计时');
+    expect(dialog.text()).toContain('Agent 重试从该次请求到达代理时起算');
     expect(dialog.text()).toContain('心跳、空块和角色字段');
     expect(dialog.text()).toContain('非流式不适用');
     expect(dialog.text()).toContain('首块按 1 Token 估算');
     expect(dialog.text()).toContain('排除首 Token 等待');
+    expect(dialog.text()).toContain('包含上游计入的思考 Token');
     expect(dialog.text()).toContain('P95 是各请求均摊值的 P95');
     expect(dialog.text()).toContain('响应中断计入失败');
+    expect(dialog.text()).toContain('Agent 的首次请求和每次重试分别计入');
     expect(dialog.text()).toContain('分母为 0 时显示「无数据」');
     expect(dialog.text()).toContain('不平均各时段的分位数');
     await dialog.trigger('keydown', { key: 'Escape' });
@@ -135,6 +192,19 @@ describe("本机调用日志", () => {
     await wrapper.get('[data-test="metric-proxy"]').trigger('click');
     expect(wrapper.get('.history-chart').attributes('aria-label')).toBe('TTFT · 首 Token 时延历史趋势');
     expect(wrapper.text()).toContain('P50 100 ms');
+
+    await wrapper.get('#call-records-tab').trigger('click');
+    await flushPromises();
+    const listFilter = mocks.listCalls.mock.calls.at(-1)![0];
+    const performanceRequests = mocks.getCallPerformance.mock.calls.length;
+    await wrapper.get('select[aria-label="调用结果"]').setValue('running');
+    await flushPromises();
+    expect(mocks.listCalls.mock.calls.at(-1)?.[0]).toEqual({ ...listFilter, status: 'running' });
+    await wrapper.get('input[aria-label="搜索请求 ID 或调用模型"]').setValue('local-123');
+    await wrapper.get('.list-tools').trigger('submit');
+    await flushPromises();
+    expect(mocks.listCalls.mock.calls.at(-1)?.[0]).toEqual({ ...listFilter, status: 'running', list_query: 'local-123' });
+    expect(mocks.getCallPerformance).toHaveBeenCalledTimes(performanceRequests);
     wrapper.unmount();
   });
   it("详情中缺少可靠计时不编造 TTFT", async () => {
@@ -160,16 +230,22 @@ describe("本机调用日志", () => {
     expect(wrapper.text()).toContain('首块按 1 Token 估算');
     wrapper.unmount();
   });
-  it("展示窗口和时段未纳入速率的具体原因", async () => {
+  it("性能概览只展示指标和样本数，具体原因在调用详情查看", async () => {
     const now = Math.floor(Date.now() / 300_000) * 300_000;
     const none = { samples: 0, p50: null, p95: null };
     const bucket = { start_ms: now, success: 1, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: none, proxy_tps: none, proxy_itl: none, rate_excluded: { missing_usage: 1 } };
     mocks.getCallPerformance.mockResolvedValue({ success: 1, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: none, proxy_tps: none, proxy_itl: none, buckets: [bucket], rate_excluded: { missing_usage: 1 } });
+    mocks.getCall.mockResolvedValueOnce({ ...record, rate: { tps: null, itl_ms_per_token: null, reason: 'missing_usage', first_chunk_estimated: false } });
     const wrapper = mount(CallLogView); await flushPromises();
-    expect(wrapper.text()).toContain('未计入速率：不可计算：上游未提供输出 Token 用量 1 次');
     await wrapper.get(`[data-bucket-start="${now}"]`).trigger('click');
     await wrapper.get('[data-test="metric-tps"]').trigger('click');
-    expect(wrapper.text()).toContain('该时段未计入速率：不可计算：上游未提供输出 Token 用量 1 次');
+    expect(wrapper.get('.period-detail').text()).toContain('TPS P50 无数据');
+    expect(wrapper.get('.period-detail').text()).toContain('有效样本 0');
+    expect(wrapper.text()).not.toContain('未计入速率');
+    await wrapper.get('[data-test="records-tab"]').trigger('click');
+    await wrapper.get('[data-test="call-detail"]').trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[role="dialog"]').text()).toContain('不可计算：上游未提供输出 Token 用量');
     wrapper.unmount();
   });
   it("仅有取消或进行中的时段仍可选，空指标不绘制为零", async () => {
@@ -178,7 +254,7 @@ describe("本机调用日志", () => {
     const bucket = { start_ms: now, success: 0, failure: 0, cancelled: 1, running: 2, unknown: 0, success_rate: null, ttft: empty, proxy_tps: empty, proxy_itl: empty };
     mocks.getCallPerformance.mockResolvedValue({ success: 0, failure: 0, cancelled: 1, running: 2, unknown: 0, success_rate: null, ttft: empty, proxy_tps: empty, proxy_itl: empty, buckets: [bucket] });
     const wrapper = mount(CallLogView); await flushPromises();
-    expect(wrapper.text()).toContain('无数据');
+    expect(wrapper.get('[data-test="metric-success"] b').text()).toBe('无数据');
     const timeBucket = wrapper.get(`[data-bucket-start="${now}"]`);
     expect(timeBucket.attributes('aria-label')).toContain('无有效指标');
     await timeBucket.trigger('click');
@@ -187,15 +263,28 @@ describe("本机调用日志", () => {
     expect(wrapper.get('.unit').text()).toBe('Token/s');
     await wrapper.get('[data-test="metric-itl"]').trigger('click');
     expect(wrapper.get('.unit').text()).toBe('ms/Token');
+    mocks.getCallPerformance.mockResolvedValueOnce({ success: 0, failure: 1, cancelled: 0, running: 0, unknown: 0, success_rate: 0, ttft: empty, proxy_tps: empty, proxy_itl: empty, buckets: [] });
+    await wrapper.get('form.filters').trigger('submit');
+    await flushPromises();
+    expect(wrapper.get('[data-test="metric-success"] b').text()).toBe('0.00%');
     wrapper.unmount();
   });
   it("筛选非流式时明确显示性能指标不适用", async () => {
+    const syncCall = { ...record, stream: false, ttft_ms: null, rate: { tps: null, itl_ms_per_token: null, reason: 'not_stream', first_chunk_estimated: false } };
+    mocks.listCalls.mockResolvedValue({ items: [syncCall], total: 1 });
+    mocks.getCall.mockResolvedValueOnce(syncCall);
     const wrapper = mount(CallLogView); await flushPromises();
     const mode = wrapper.findAll('select').find((el) => el.text().includes('非流式'))!;
     await mode.setValue('nonstream');
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises();
     expect(wrapper.text()).toContain('不适用');
     expect(mocks.getCallPerformance.mock.calls.at(-1)?.[0].stream).toBe(false);
+    await wrapper.get('[data-test="records-tab"]').trigger('click');
+    await wrapper.get('[data-test="call-detail"]').trigger('click');
+    await flushPromises();
+    const detail = wrapper.get('[role="dialog"]');
+    expect(detail.findAll('.detail-metrics strong').map(value => value.text())).toEqual(['不适用', '不适用', '不适用']);
+    expect(detail.findAll('.metric-note').map(note => note.text())).toEqual(['非流式调用一次返回完整结果，无法测量流式指标。']);
     wrapper.unmount();
   });
   it("调用结果筛选与原型一致，并把响应中断显示为失败", async () => {
@@ -209,7 +298,7 @@ describe("本机调用日志", () => {
     expect(select.findAll('option').map(option => option.text())).toEqual([
       '全部调用结果', '成功', '失败', '主动取消', '进行中',
     ]);
-    expect(wrapper.findAll('tbody .badge').map(badge => badge.text())).toEqual(['失败', '未知']);
+    expect(wrapper.findAll('tbody .badge').map(badge => badge.text())).toEqual(['失败', '结果未知']);
     expect(wrapper.get('tbody').text()).toContain('响应缺少正常结束事件');
     mocks.listCalls.mockResolvedValueOnce({ items: [interrupted], total: 1 });
     await select.setValue('failure'); await flushPromises();
@@ -223,18 +312,25 @@ describe("本机调用日志", () => {
     await wrapper.get('[data-test="call-detail"]').trigger("click"); await flushPromises();
     expect(wrapper.text()).not.toContain("尝试");
     expect(wrapper.text()).toContain("来源应用");
+    const detail = wrapper.get('[role="dialog"]').text();
+    expect(detail).toContain("API 路径");
+    expect(detail).toContain("/v1/chat/completions");
+    expect(detail).not.toContain("API 类型");
     expect(wrapper.text()).toContain("200");
     wrapper.unmount();
   });
   it("区分无数据与加载失败", async () => {
-    mocks.listCalls.mockResolvedValueOnce({ items: [], total: 0 });
     const empty = mount(CallLogView); await flushPromises();
+    mocks.listCalls.mockResolvedValueOnce({ items: [], total: 0 });
     await empty.get('[data-test="records-tab"]').trigger('click');
+    await flushPromises();
     expect(empty.get('[aria-label="TNG 客户端模型调用日志"] thead').isVisible()).toBe(true);
     expect(empty.text()).toContain("暂无调用记录");
     empty.unmount();
-    mocks.listCalls.mockRejectedValueOnce(new Error("不可用"));
     const failed = mount(CallLogView); await flushPromises();
+    mocks.listCalls.mockRejectedValueOnce(new Error("不可用"));
+    await failed.get('[data-test="records-tab"]').trigger('click');
+    await flushPromises();
     expect(failed.text()).toContain("加载失败"); failed.unmount();
   });
   it("在列表展示请求 ID、失败摘要、窗口统计和条目范围", async () => {
@@ -249,17 +345,54 @@ describe("本机调用日志", () => {
     expect(wrapper.text()).toContain('1–10');
     expect(wrapper.get('tbody').text()).toContain('1.20 s');
     expect(mocks.listCalls.mock.calls[0][0]).toMatchObject({ limit: 10, offset: 0 });
+    mocks.listCalls.mockResolvedValueOnce({ items: [{ ...record, id: 'local-112' }], total: 35 });
     await wrapper.get('[aria-label="下一页调用记录"]').trigger('click');
+    await flushPromises();
     expect(mocks.listCalls.mock.calls.at(-1)?.[0]).toMatchObject({ limit: 10, offset: 10 });
     wrapper.unmount();
   });
-  it("显示真实的输入输出用量来源，缺失显示未知", async () => {
-    mocks.getCall.mockResolvedValueOnce({ ...record, input_token_source: 'upstream_usage', output_token_source: null });
+  it("翻页沿用同一查询窗口，只读取目标页", async () => {
+    const end = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(end);
+    mocks.listCalls.mockResolvedValue({ items: [record], total: 35 });
+    const wrapper = mount(CallLogView);
+    try {
+      await flushPromises();
+      await wrapper.get('[data-test="records-tab"]').trigger('click');
+      await flushPromises();
+      const firstPage = mocks.listCalls.mock.calls.at(-1)![0];
+      const performanceRequests = mocks.getCallPerformance.mock.calls.length;
+
+      clock.mockReturnValue(end + 30_000);
+      await wrapper.get('[aria-label="下一页调用记录"]').trigger('click');
+      await flushPromises();
+      expect(mocks.listCalls.mock.calls.at(-1)?.[0]).toEqual({ ...firstPage, offset: 10 });
+      await wrapper.get('[aria-label="上一页调用记录"]').trigger('click');
+      await flushPromises();
+      expect(mocks.listCalls.mock.calls.at(-1)?.[0]).toEqual(firstPage);
+
+      mocks.listCalls.mockResolvedValueOnce({ items: [], total: 1 });
+      mocks.listCalls.mockResolvedValueOnce({ items: [record], total: 1 });
+      await wrapper.get('[aria-label="下一页调用记录"]').trigger('click');
+      await flushPromises();
+      expect(mocks.listCalls.mock.calls.at(-1)?.[0]).toEqual(firstPage);
+      expect(wrapper.get('.pagination').text()).toContain('1 / 1');
+      expect(mocks.getCallPerformance).toHaveBeenCalledTimes(performanceRequests);
+    } finally {
+      wrapper.unmount();
+      clock.mockRestore();
+    }
+  });
+  it("区分服务端报告的零用量和未知用量", async () => {
+    mocks.getCall.mockResolvedValueOnce({ ...record, input_tokens: 0, output_tokens: null });
     const wrapper = mount(CallLogView); await flushPromises();
     await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
-    expect(wrapper.text()).toContain('输入 / 输出计数来源');
-    expect(wrapper.text()).toContain('上游响应 usage');
-    expect(wrapper.text()).toContain('上游响应 usage / 未知');
+    const detail = wrapper.get('[role="dialog"]');
+    expect(detail.text()).toContain('输入 Token 数0');
+    expect(detail.text()).toContain('输出 Token 数未知');
+    expect(wrapper.get('#call-records').text()).toContain('Token 数来自上游 usage');
+    expect(detail.text()).not.toContain('usage');
+    expect(detail.text()).toContain('不可计算：缺少速率数据');
     wrapper.unmount();
   });
 });

@@ -35,24 +35,20 @@ pub fn ensure_default_max_turns_env() -> bool {
 /// 事件接收端：命令层把它包成 Tauri `Channel`。
 pub type EventSink = Arc<dyn Fn(InferenceEvent) + Send + Sync>;
 
-type SendObserver = dyn Fn(&str) -> Option<String> + Send + Sync;
-type OutcomeObserver = dyn Fn(&'static str) + Send + Sync;
-
 pub struct AgentCallTracking {
     pub source: String,
-    pub on_send: Box<SendObserver>,
-    pub on_outcome: Box<OutcomeObserver>,
-    pub on_retry: Box<dyn Fn() + Send + Sync>,
+    pub on_send: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    pub on_response_end: Box<dyn Fn() + Send + Sync>,
 }
 
 impl ProviderHooks for AgentCallTracking {
     fn before_request(
         &self,
-        model: &Model,
+        _model: &Model,
         _ctx: &Context,
         _opts: &SimpleStreamOptions,
     ) -> Option<SimpleStreamOptionsPatch> {
-        let token = (self.on_send)(&model.id)?;
+        let token = (self.on_send)()?;
         Some(SimpleStreamOptionsPatch {
             headers: Some(
                 [("x-tngui-request-id".into(), Some(token))]
@@ -148,14 +144,10 @@ impl InferenceEventEmitter {
             AgentEvent::MessageEnd {
                 message: rpi_agent::AgentMessage::Assistant(message),
             } => {
-                if let Some(tracking) = &self.tracking {
-                    let status = match message.stop_reason {
-                        StopReason::Error => "failure",
-                        StopReason::Aborted => "cancelled",
-                        StopReason::Stop | StopReason::Length | StopReason::ToolUse => "success",
-                        StopReason::Pending | StopReason::Deferred => "unknown",
-                    };
-                    (tracking.on_outcome)(status);
+                if message.stop_reason != StopReason::Aborted
+                    && let Some(tracking) = &self.tracking
+                {
+                    (tracking.on_response_end)();
                 }
             }
             AgentEvent::ToolExecutionStart {
@@ -195,7 +187,7 @@ impl InferenceEventEmitter {
                 ..
             } => {
                 if let Some(tracking) = &self.tracking {
-                    (tracking.on_retry)();
+                    (tracking.on_response_end)();
                 }
                 self.emit(InferenceEvent::Notice {
                     message: format!("模型请求失败，正在重试（{attempt}/{max_retries}）：{error}"),

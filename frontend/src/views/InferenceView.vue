@@ -37,6 +37,7 @@ const {
   startModelDiscovery,
   failModelDiscovery,
   runMode,
+  selectRunMode,
   appendSessionMessage,
   toRequestMessages,
   newSession,
@@ -105,6 +106,10 @@ const thinkingLevels = [
 ] as const;
 const thinkingLevel = ref(2);
 const thinkingMarks: Record<number, string> = { 0: "关", 1: "低", 2: "中", 3: "高" };
+const agentModeEnabled = computed({
+  get: () => runMode.value === "agent",
+  set: (enabled: boolean) => selectRunMode(enabled ? "agent" : "chat"),
+});
 
 /** 调试页专属身份提示词。文本保持原样，不在渲染或发送前做 trim/格式化。 */
 const DEFAULT_IDENTITY_PROMPT = `你是由蚂蚁密算公司提供的密态推理方案驱动的 AI Agent。
@@ -792,6 +797,14 @@ function assistantBubbleClass(status: RunStatus): string {
             </div>
 
             <div class="chat-composer">
+              <div class="run-mode-control">
+                <a-switch
+                  v-model:checked="agentModeEnabled"
+                  aria-label="运行模式"
+                  checked-children="Agent 模式"
+                  un-checked-children="对话模式"
+                />
+              </div>
               <a-textarea
                 v-model:value="draft"
                 class="prompt-textarea"

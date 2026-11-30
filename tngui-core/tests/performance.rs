@@ -1,5 +1,60 @@
 use std::time::{SystemTime, UNIX_EPOCH};
-use tngui_core::call_log::{CallFilter, CallLog, CallStart, CallUpdate};
+use tngui_core::call_log::{CallFilter, CallLog, CallObservation, CallStart, CallUpdate};
+
+fn start_fixture(log: &CallLog, expected: &str, call: CallStart) -> Result<(), String> {
+    assert_eq!(log.reserve_client(call)?, expected);
+    Ok(())
+}
+
+#[test]
+fn rolling_window_buckets_align_to_the_query_end() {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let width = 300_000;
+    let end = now.div_euclid(width) * width - width + 120_000;
+    let start = end - 2 * width;
+    let path = std::env::temp_dir().join(format!(
+        "tngui-performance-rolling-{}-{now}.sqlite",
+        std::process::id()
+    ));
+    let log = CallLog::open(path).unwrap();
+    for (index, at) in [start - 1, start, end - width - 1, end - width, end - 1, end]
+        .into_iter()
+        .enumerate()
+    {
+        start_fixture(
+            &log,
+            &(index + 1).to_string(),
+            CallStart {
+                model: Some("model-a".into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: at,
+            },
+        )
+        .unwrap();
+    }
+
+    let result = log
+        .performance(
+            &CallFilter {
+                from_ms: Some(start),
+                to_ms: Some(end),
+                ..Default::default()
+            },
+            width,
+        )
+        .unwrap();
+    let buckets = result
+        .buckets
+        .iter()
+        .map(|b| (b.start_ms, b.running))
+        .collect::<Vec<_>>();
+    assert_eq!(result.running, 4);
+    assert_eq!(buckets, vec![(start, 2), (end - width, 2)]);
+}
 
 #[test]
 fn statistics_count_requests_and_do_not_use_list_only_filters() {
@@ -13,14 +68,17 @@ fn statistics_count_requests_and_do_not_use_list_only_filters() {
     ));
     let log = CallLog::open(path).unwrap();
     for i in 0..12 {
-        let id = format!("call-{i}");
-        log.start(CallStart {
-            id: id.clone(),
-            model: Some("model-a".into()),
-            protocol: "chat_completions".into(),
-            stream: true,
-            started_at_ms: now - 3000 + i * 10,
-        })
+        let id = (i + 1).to_string();
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: Some("model-a".into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: now - 3000 + i * 10,
+            },
+        )
         .unwrap();
         if i < 11 {
             log.finish(CallUpdate {
@@ -34,43 +92,27 @@ fn statistics_count_requests_and_do_not_use_list_only_filters() {
                 }
                 .into(),
                 finished_at_ms: now - 1000,
-                duration_ms: 1000,
                 http_status: None,
-                upstream_request_id: None,
-                upstream_response_id: None,
                 input_tokens: None,
-                output_tokens: None,
-                input_token_source: None,
-                output_token_source: None,
+                output_tokens: (i < 3).then_some(101),
                 error_code: None,
                 error_message: None,
+                observation: if i < 3 {
+                    let first = (i + 1) * 100;
+                    CallObservation {
+                        ttft_ms: Some(first),
+                        first_output_ms: Some(first),
+                        last_output_ms: Some(2100),
+                        timing_observed: true,
+                        output_issue: None,
+                    }
+                } else {
+                    CallObservation::default()
+                },
             })
             .unwrap();
         }
     }
-    log.set_output_observation("call-0".into(), Some(100), Some(2100), true, Some(0), None)
-        .unwrap();
-    log.finish(CallUpdate {
-        id: "call-0".into(),
-        status: "success".into(),
-        finished_at_ms: now - 1,
-        duration_ms: 3000,
-        http_status: Some(200),
-        upstream_request_id: None,
-        upstream_response_id: None,
-        input_tokens: None,
-        output_tokens: Some(101),
-        input_token_source: None,
-        output_token_source: Some("upstream_usage".into()),
-        error_code: None,
-        error_message: None,
-    })
-    .unwrap();
-    // A missing or non-zero reasoning breakdown must not be treated as visible-token throughput.
-    log.set_output_observation("call-1".into(), Some(200), Some(2100), true, None, None)
-        .unwrap();
-    log.set_output_observation("call-2".into(), Some(300), Some(2100), true, Some(5), None)
-        .unwrap();
     log.flush().unwrap();
     let result = log
         .performance(
@@ -99,13 +141,13 @@ fn statistics_count_requests_and_do_not_use_list_only_filters() {
     assert_eq!(result.ttft.p95, Some(300.0));
     assert_eq!(result.ttft.samples, 3);
     assert_eq!(
-        log.get("call-0").unwrap().unwrap().ttft_ms,
+        log.get("1").unwrap().unwrap().ttft_ms,
         Some(100),
         "旧单次代理相对时延应继续可用"
     );
-    assert_eq!(result.proxy_tps.p50, Some(50.0));
-    assert_eq!(result.proxy_tps.samples, 1);
-    assert_eq!(result.proxy_itl.p50, Some(20.0));
+    assert_eq!(result.proxy_tps.p50, Some(100_000.0 / 1900.0));
+    assert_eq!(result.proxy_tps.samples, 3);
+    assert_eq!(result.proxy_itl.p50, Some(19.0));
     assert_eq!(result.buckets.iter().map(|b| b.success).sum::<u64>(), 8);
     let empty = log
         .performance(
@@ -131,26 +173,25 @@ fn unknown_outcome_after_process_exit_does_not_inflate_failure_rate() {
         std::process::id()
     ));
     let log = CallLog::open(path).unwrap();
-    log.start(CallStart {
-        id: "unknown".into(),
-        model: None,
-        protocol: "chat_completions".into(),
-        stream: true,
-        started_at_ms: now,
-    })
+    start_fixture(
+        &log,
+        "1",
+        CallStart {
+            model: None,
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: now,
+        },
+    )
     .unwrap();
     log.finish(CallUpdate {
-        id: "unknown".into(),
+        id: "1".into(),
         status: "interrupted".into(),
         finished_at_ms: now,
-        duration_ms: 1,
         http_status: None,
-        upstream_request_id: None,
-        upstream_response_id: None,
         input_tokens: None,
         output_tokens: None,
-        input_token_source: None,
-        output_token_source: None,
+        observation: CallObservation::default(),
         error_code: Some("process_stopped".into()),
         error_message: None,
     })
@@ -183,125 +224,85 @@ fn rate_reports_specific_missing_evidence() {
         "tngui-rate-reasons-{}-{now}.sqlite",
         std::process::id()
     ));
-    let log = CallLog::open(path).unwrap();
-    for (name, tokens, reasoning, first, last, issue, timing_unobserved, stream) in [
+    let log = CallLog::open(&path).unwrap();
+    for (name, tokens, first, last, issue, timing_unobserved, stream) in [
+        ("1", None, Some(10), Some(30), None, false, true),
+        ("2", Some(5), Some(10), Some(30), None, true, true),
         (
-            "usage",
-            None,
-            Some(0),
+            "3",
+            Some(5),
             Some(10),
             Some(30),
-            None,
+            Some("usage_before_last_output"),
             false,
             true,
         ),
+        ("4", Some(5), Some(10), Some(10), None, false, true),
+        ("5", Some(1), Some(10), Some(30), None, false, true),
+        ("6", Some(5), None, None, None, false, true),
         (
-            "unobserved",
+            "7",
             Some(5),
-            Some(0),
-            Some(10),
-            Some(30),
-            None,
-            true,
-            true,
-        ),
-        (
-            "thinking",
-            Some(5),
-            None,
-            Some(10),
-            Some(30),
-            None,
-            false,
-            true,
-        ),
-        (
-            "interval",
-            Some(5),
-            Some(0),
-            Some(10),
-            Some(10),
-            None,
-            false,
-            true,
-        ),
-        (
-            "single",
-            Some(1),
-            Some(0),
-            Some(10),
-            Some(30),
-            None,
-            false,
-            true,
-        ),
-        ("timing", Some(5), Some(0), None, None, None, false, true),
-        (
-            "tool",
-            Some(5),
-            Some(0),
             Some(10),
             Some(30),
             Some("tool_output"),
             false,
             true,
         ),
-        (
-            "nonstream",
-            Some(5),
-            Some(0),
-            Some(10),
-            Some(30),
-            None,
-            false,
-            false,
-        ),
+        ("8", Some(5), Some(10), Some(30), None, false, false),
     ] {
-        log.start(CallStart {
-            id: name.into(),
-            model: None,
-            protocol: "messages".into(),
-            stream,
-            started_at_ms: now - 10,
-        })
+        start_fixture(
+            &log,
+            name,
+            CallStart {
+                model: None,
+                api_path: "/v1/messages".into(),
+                stream,
+                started_at_ms: now - 10,
+            },
+        )
         .unwrap();
         log.finish(CallUpdate {
             id: name.into(),
             status: "success".into(),
             finished_at_ms: now,
-            duration_ms: 10,
             http_status: Some(200),
-            upstream_request_id: None,
-            upstream_response_id: None,
             input_tokens: None,
             output_tokens: tokens,
-            input_token_source: None,
-            output_token_source: tokens.map(|_| "upstream_usage".into()),
             error_code: None,
             error_message: None,
+            observation: CallObservation {
+                ttft_ms: first,
+                first_output_ms: first,
+                last_output_ms: last,
+                timing_observed: !timing_unobserved,
+                output_issue: issue.map(str::to_owned),
+            },
         })
-        .unwrap();
-        log.set_output_observation(
-            name.into(),
-            first,
-            last,
-            !timing_unobserved,
-            reasoning,
-            issue.map(str::to_owned),
-        )
         .unwrap();
     }
     log.flush().unwrap();
+    drop(log);
+    let log = CallLog::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
     for (name, expected) in [
-        ("usage", "missing_usage"),
-        ("unobserved", "output_evidence_missing"),
-        ("thinking", "reasoning_breakdown_missing"),
-        ("interval", "insufficient_output_interval"),
-        ("single", "insufficient_output_tokens"),
-        ("timing", "missing_output_timing"),
-        ("tool", "tool_output"),
-        ("nonstream", "not_stream"),
+        ("1", "missing_usage"),
+        ("2", "output_evidence_missing"),
+        ("3", "usage_before_last_output"),
+        ("4", "insufficient_output_interval"),
+        ("5", "insufficient_output_tokens"),
+        ("6", "missing_output_timing"),
+        ("7", "tool_output"),
+        ("8", "not_stream"),
     ] {
+        let stored: String = db
+            .query_row(
+                "SELECT rate_unavailable_reason FROM calls WHERE id=?1",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, expected, "{name}");
         assert_eq!(
             log.get(name).unwrap().unwrap().rate.reason.as_deref(),
             Some(expected),

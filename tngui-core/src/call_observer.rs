@@ -1,21 +1,36 @@
-//! Bounded passive observation of HTTP inference responses. Never stores content.
+//! Bounded passive observation of HTTP inference responses and error metadata.
 use serde_json::Value;
 use std::time::Instant;
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
 
+pub(crate) enum ClientCallError {
+    TngConnection,
+    ResponseWait,
+    ResponseDelivery,
+    Request,
+}
+
+impl ClientCallError {
+    pub(crate) fn details(self) -> (&'static str, &'static str) {
+        match self {
+            Self::TngConnection => ("client_tng_connection_failed", "无法向本机 TNG 发送请求"),
+            Self::ResponseWait => ("client_response_wait_failed", "等待本机 TNG 响应超时"),
+            Self::ResponseDelivery => ("client_response_delivery_failed", "响应未完整返回"),
+            Self::Request => ("client_request_failed", "未知错误"),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ObservedResponse {
     pub timing_observed: bool,
     pub rate_output_issue: Option<String>,
-    pub output_reasoning_tokens: Option<i64>,
     pub first_output_ms: Option<i64>,
     pub last_output_ms: Option<i64>,
     pub status: String,
     pub http_status: Option<u16>,
-    pub upstream_request_id: Option<String>,
-    pub upstream_response_id: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
     pub error_code: Option<String>,
@@ -37,7 +52,6 @@ pub struct ResponseObserver {
     rate_output_issue: Option<&'static str>,
     responses_output_index: Option<u64>,
     responses_item_id: Option<String>,
-    output_reasoning_tokens: Option<i64>,
     observed_from: Instant,
     first_output_ms: Option<i64>,
     last_output_ms: Option<i64>,
@@ -46,9 +60,6 @@ pub struct ResponseObserver {
     header: Vec<u8>,
     header_done: bool,
     status: Option<u16>,
-    upstream_request_id: Option<String>,
-    upstream_response_id: Option<String>,
-    credentials: Vec<String>,
     chunked: bool,
     content_length: Option<usize>,
     body_seen: usize,
@@ -63,17 +74,11 @@ pub struct ResponseObserver {
     terminal: bool,
     failed_event: bool,
     upstream_error_code: Option<String>,
-    upstream_error_type: Option<String>,
+    upstream_error_message: Option<String>,
     unavailable: bool,
 }
 
 impl ResponseObserver {
-    pub fn protocol_name(&self) -> &str {
-        &self.protocol
-    }
-    pub fn protect_credentials(&mut self, values: Vec<String>) {
-        self.credentials = values;
-    }
     pub fn new(protocol: &str, stream: bool) -> Self {
         Self::new_at(protocol, stream, Instant::now())
     }
@@ -84,7 +89,6 @@ impl ResponseObserver {
             rate_output_issue: None,
             responses_output_index: None,
             responses_item_id: None,
-            output_reasoning_tokens: None,
             observed_from: started_at,
             first_output_ms: None,
             last_output_ms: None,
@@ -93,9 +97,6 @@ impl ResponseObserver {
             header: Vec::new(),
             header_done: false,
             status: None,
-            upstream_request_id: None,
-            upstream_response_id: None,
-            credentials: Vec::new(),
             chunked: false,
             content_length: None,
             body_seen: 0,
@@ -110,11 +111,17 @@ impl ResponseObserver {
             terminal: false,
             failed_event: false,
             upstream_error_code: None,
-            upstream_error_type: None,
+            upstream_error_message: None,
             unavailable: false,
         }
     }
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.feed_wire(bytes, true);
+    }
+    pub(crate) fn feed_undelivered_head(&mut self, bytes: &[u8]) {
+        self.feed_wire(bytes, false);
+    }
+    fn feed_wire(&mut self, bytes: &[u8], forwarded: bool) {
         if self.unavailable {
             return;
         }
@@ -147,7 +154,7 @@ impl ResponseObserver {
                 let rest = self.header.split_off(end + 4);
                 self.header.clear();
                 self.status = None;
-                self.feed(&rest);
+                self.feed_wire(&rest, forwarded);
                 return;
             }
             for line in head.lines().skip(1) {
@@ -161,21 +168,6 @@ impl ResponseObserver {
                     if k.eq_ignore_ascii_case("content-length") {
                         self.content_length = v.trim().parse().ok();
                     }
-                    if k.eq_ignore_ascii_case("x-request-id") {
-                        let id = v.trim();
-                        let safe = !id.is_empty()
-                            && id.len() <= 128
-                            && id
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c));
-                        let leaks_credential = self
-                            .credentials
-                            .iter()
-                            .any(|secret| !secret.is_empty() && id.contains(secret));
-                        if safe && !leaks_credential {
-                            self.upstream_request_id = Some(id.to_string());
-                        }
-                    }
                     if k.eq_ignore_ascii_case("content-encoding")
                         && !v.trim().eq_ignore_ascii_case("identity")
                     {
@@ -186,10 +178,10 @@ impl ResponseObserver {
             self.header_done = true;
             let rest = self.header.split_off(end + 4);
             self.header.clear();
-            if !self.unavailable {
+            if forwarded {
                 self.feed_body_wire(&rest);
             }
-        } else {
+        } else if forwarded {
             self.feed_body_wire(bytes);
         }
     }
@@ -295,6 +287,9 @@ impl ResponseObserver {
                 let Some((i, n)) = end else { break };
                 let event: Vec<u8> = self.event_buffer.drain(..i + n).collect();
                 self.parse_sse(&event[..i]);
+                if self.unavailable {
+                    break;
+                }
             }
         }
     }
@@ -323,18 +318,11 @@ impl ResponseObserver {
         };
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
         let nonempty = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+        // Responses can send reasoning and the following text as separate items.
         if self.protocol == "responses"
-            && matches!(
-                kind,
-                "response.output_text.delta"
-                    | "response.reasoning_text.delta"
-                    | "response.reasoning_summary_text.delta"
-            )
+            && kind == "response.output_text.delta"
             && nonempty(value.get("delta"))
         {
-            if kind != "response.output_text.delta" {
-                self.note_rate_issue("reasoning_unverified");
-            }
             match value.get("output_index").and_then(Value::as_u64) {
                 Some(index) => {
                     if self
@@ -380,12 +368,6 @@ impl ResponseObserver {
                         let has_content = ["content", "reasoning", "reasoning_content"]
                             .iter()
                             .any(|key| nonempty(delta.get(*key)));
-                        if ["reasoning", "reasoning_content"]
-                            .iter()
-                            .any(|key| nonempty(delta.get(*key)))
-                        {
-                            self.note_rate_issue("reasoning_unverified");
-                        }
                         if ["content", "reasoning", "reasoning_content"]
                             .iter()
                             .any(|key| {
@@ -451,21 +433,13 @@ impl ResponseObserver {
                     Some("message" | "reasoning") => {}
                     _ => self.note_rate_issue("unobserved_output"),
                 }
-                if value
-                    .pointer("/item/encrypted_content")
-                    .and_then(Value::as_str)
-                    .is_some_and(|v| !v.is_empty())
-                {
-                    self.note_rate_issue("hidden_reasoning");
-                }
             }
         }
         if self.protocol == "messages" {
             if kind == "content_block_start" {
                 match value.pointer("/content_block/type").and_then(Value::as_str) {
                     Some("tool_use" | "server_tool_use") => self.note_rate_issue("tool_output"),
-                    Some("redacted_thinking") => self.note_rate_issue("hidden_reasoning"),
-                    Some("text" | "thinking") => {}
+                    Some("text" | "thinking" | "redacted_thinking") => {}
                     _ => self.note_rate_issue("unobserved_output"),
                 }
             }
@@ -477,7 +451,6 @@ impl ResponseObserver {
                 }
             }
         }
-        let nonempty = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|s| !s.is_empty());
         let visible = match self.protocol.as_str() {
             "chat_completions" => {
                 value
@@ -522,15 +495,6 @@ impl ResponseObserver {
             self.first_output_ms.get_or_insert(elapsed);
             self.last_output_ms = Some(elapsed);
         }
-        let response_id = match self.protocol.as_str() {
-            "chat_completions" => value.get("id"),
-            "messages" if kind == "message_start" => value.pointer("/message/id"),
-            "responses" => value.pointer("/response/id"),
-            _ => None,
-        };
-        if let Some(id) = response_id.and_then(Value::as_str) {
-            self.capture_response_id(id);
-        }
         if kind == "error"
             || kind == "response.failed"
             || value.get("error").is_some_and(|v| !v.is_null())
@@ -569,7 +533,6 @@ impl ResponseObserver {
     }
     fn note_rate_issue(&mut self, issue: &'static str) {
         let rank = |v: &str| match v {
-            "hidden_reasoning" => 4,
             "tool_output" => 3,
             "multiple_outputs" => 2,
             _ => 1,
@@ -585,74 +548,32 @@ impl ResponseObserver {
         let error = value
             .get("error")
             .filter(|v| v.is_object())
+            .or_else(|| value.pointer("/response/error").filter(|v| v.is_object()))
             .unwrap_or(value);
-        let code = error.get("code").and_then(|v| {
-            v.as_i64()
-                .filter(|n| (0..=999999).contains(n))
-                .map(|n| n.to_string())
-                .or_else(|| {
-                    v.as_str()
-                        .filter(|s| {
-                            !s.is_empty() && s.len() <= 6 && s.bytes().all(|b| b.is_ascii_digit())
-                        })
-                        .map(str::to_owned)
-                })
-        });
-        let kind = error.get("type").and_then(Value::as_str).filter(|s| {
-            matches!(
-                *s,
-                "BadRequestError"
-                    | "AuthenticationError"
-                    | "PermissionDeniedError"
-                    | "RateLimitError"
-                    | "InternalServerError"
-                    | "invalid_request_error"
-                    | "authentication_error"
-                    | "permission_error"
-                    | "rate_limit_error"
-                    | "overloaded_error"
-                    | "api_error"
-                    | "not_found_error"
-                    | "server_error"
-            )
-        });
-        if let Some(code) = code.filter(|v| {
-            !self
-                .credentials
-                .iter()
-                .any(|s| !s.is_empty() && v.contains(s))
-        }) {
+        let code = error
+            .get("code")
+            .or_else(|| value.get("code"))
+            .and_then(|v| {
+                if v.is_i64() || v.is_u64() {
+                    return Some(v.to_string());
+                }
+                v.as_str()
+                    .filter(|code| !code.is_empty())
+                    .map(str::to_owned)
+            });
+        if let Some(code) = code {
             self.upstream_error_code = Some(code);
         }
-        if let Some(kind) = kind.filter(|v| {
-            !self
-                .credentials
-                .iter()
-                .any(|s| !s.is_empty() && v.contains(s))
-        }) {
-            self.upstream_error_type = Some(kind.to_string());
-        }
-    }
-    fn capture_response_id(&mut self, id: &str) {
-        let safe = !id.is_empty()
-            && id.len() <= 128
-            && id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"-_.:".contains(&c));
-        let contains_credential = self
-            .credentials
-            .iter()
-            .any(|secret| !secret.is_empty() && id.contains(secret));
-        if safe && !contains_credential {
-            self.upstream_response_id = Some(id.to_string());
+        if let Some(message) = error
+            .get("message")
+            .or_else(|| value.get("message"))
+            .and_then(Value::as_str)
+            .filter(|message| !message.is_empty())
+        {
+            self.upstream_error_message = Some(message.to_owned());
         }
     }
     fn apply_usage(&mut self, usage: &Value) {
-        let detail_key = match self.protocol.as_str() {
-            "chat_completions" => "completion_tokens_details",
-            "responses" => "output_tokens_details",
-            _ => "",
-        };
         let output_key = match self.protocol.as_str() {
             "chat_completions" => "completion_tokens",
             "responses" | "messages" => "output_tokens",
@@ -661,15 +582,6 @@ impl ResponseObserver {
         if let Some(output) = usage.get(output_key) {
             self.output_tokens = output.as_i64().filter(|n| *n >= 0);
             self.usage_generation = self.output_tokens.map(|_| self.visible_generation);
-            self.output_reasoning_tokens = if self.output_tokens.is_some() {
-                usage
-                    .get(detail_key)
-                    .and_then(|v| v.get("reasoning_tokens"))
-                    .and_then(Value::as_i64)
-                    .filter(|n| *n >= 0)
-            } else {
-                None
-            };
         }
         let val = |key: &str| usage.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
         match self.protocol.as_str() {
@@ -677,22 +589,11 @@ impl ResponseObserver {
                 if let Some(n) = val("prompt_tokens") {
                     self.input_tokens = Some(n);
                 }
-                if let Some(n) = val("completion_tokens") {
-                    self.output_tokens = Some(n);
-                }
             }
-            "messages" => {
-                self.apply_message_input_usage(usage);
-                if let Some(n) = val("output_tokens") {
-                    self.output_tokens = Some(n);
-                }
-            }
+            "messages" => self.apply_message_input_usage(usage),
             "responses" => {
                 if let Some(n) = val("input_tokens") {
                     self.input_tokens = Some(n);
-                }
-                if let Some(n) = val("output_tokens") {
-                    self.output_tokens = Some(n);
                 }
             }
             _ => {}
@@ -734,21 +635,22 @@ impl ResponseObserver {
             self.content_length.is_none_or(|n| self.body_seen == n)
         };
         let http_failure = self.status.is_some_and(|s| !(200..300).contains(&s));
-        if (!self.stream || http_failure) && !self.unavailable && framed {
+        if self.header_done
+            && !self.unavailable
+            && framed
+            && (http_failure || (!self.stream && transport_ok))
+        {
             match serde_json::from_slice::<Value>(&self.event_buffer) {
                 Ok(value) => {
-                    if http_failure {
+                    let failed = value.get("error").is_some_and(|v| !v.is_null())
+                        || value.get("status").and_then(Value::as_str) == Some("failed");
+                    if http_failure || failed {
                         self.capture_error(&value);
-                    }
-                    if let Some(id) = value.get("id").and_then(Value::as_str) {
-                        self.capture_response_id(id);
                     }
                     if let Some(u) = value.get("usage") {
                         self.apply_usage(u);
                     }
-                    if value.get("error").is_some_and(|v| !v.is_null())
-                        || value.get("status").and_then(Value::as_str) == Some("failed")
-                    {
+                    if failed {
                         self.failed_event = true;
                     }
                     let complete = match self.protocol.as_str() {
@@ -783,42 +685,24 @@ impl ResponseObserver {
                 Err(_) => self.unavailable = true,
             }
         }
-        let (status, code, message) = if self.status.is_some_and(|s| !(200..300).contains(&s)) {
+        let (delivery_code, delivery_message) = ClientCallError::ResponseDelivery.details();
+        let (status, code, message) = if http_failure || self.failed_event {
             (
                 "failure",
-                Some(
-                    self.upstream_error_code
-                        .clone()
-                        .unwrap_or_else(|| "http_error".to_string()),
-                ),
-                Some(match &self.upstream_error_type {
-                    Some(kind) => format!("上游返回 HTTP {}（{kind}）", self.status.unwrap()),
-                    None => format!("上游返回 HTTP {}", self.status.unwrap()),
-                }),
-            )
-        } else if self.failed_event {
-            (
-                "failure",
-                Some("protocol_error".into()),
-                Some("响应报告错误".into()),
-            )
-        } else if !transport_ok || !self.header_done {
-            (
-                "interrupted",
-                Some("response_incomplete".into()),
-                Some("响应未完整完成".into()),
+                self.upstream_error_code.take(),
+                self.upstream_error_message.take(),
             )
         } else if self.unavailable {
             (
-                "unknown",
-                Some("response_unobserved".into()),
-                Some("响应无法解析，结果未知".into()),
+                "failure",
+                Some(delivery_code.into()),
+                Some("响应无法解析".into()),
             )
-        } else if !framed || (self.stream && !self.terminal) {
+        } else if !transport_ok || !self.header_done || !framed || (self.stream && !self.terminal) {
             (
                 "interrupted",
-                Some("response_incomplete".into()),
-                Some("响应缺少正常结束事件".into()),
+                Some(delivery_code.into()),
+                Some(delivery_message.into()),
             )
         } else {
             ("success", None, None)
@@ -832,14 +716,11 @@ impl ResponseObserver {
         ObservedResponse {
             timing_observed: self.header_done
                 && (self.status.is_some_and(|s| s >= 400) || !self.unavailable),
-            output_reasoning_tokens: self.output_reasoning_tokens,
             rate_output_issue: self.rate_output_issue.map(str::to_owned),
             first_output_ms: self.first_output_ms,
             last_output_ms: self.last_output_ms,
             status: status.into(),
             http_status: self.status,
-            upstream_request_id: self.upstream_request_id,
-            upstream_response_id: self.upstream_response_id,
             input_tokens: self.input_tokens,
             output_tokens: self.output_tokens,
             error_code: code,

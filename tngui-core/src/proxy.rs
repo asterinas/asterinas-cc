@@ -29,10 +29,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::agent_call_log::ProxySample;
 use crate::cache_salt::{CacheSaltHandle, SaltDecision};
-use crate::call_log::{CallLog, CallStart, CallUpdate};
-use crate::call_observer::{ObservedResponse, ResponseObserver};
+use crate::call_log::{CallLog, CallObservation, CallStart, CallUpdate};
+use crate::call_observer::{ClientCallError, ObservedResponse, ResponseObserver};
 
 /// 对外绑定 host 候选（D1：默认仅本机；0.0.0.0 为用户显式 opt-in）。
 pub const BIND_LOCALHOST: &str = "127.0.0.1";
@@ -265,10 +264,7 @@ async fn start_one(
 struct CallGuard {
     log: CallLog,
     id: String,
-    start: std::time::Instant,
-    parsed_at: Option<std::time::Instant>,
     observer: Option<ResponseObserver>,
-    agent: Option<oneshot::Sender<ProxySample>>,
 }
 fn wall_ms() -> i64 {
     std::time::SystemTime::now()
@@ -279,128 +275,85 @@ fn wall_ms() -> i64 {
 impl CallGuard {
     fn begin(
         log: CallLog,
-        path: &str,
+        call: CallStart,
         from_ui: bool,
         request_id: Option<String>,
-        from_agent: bool,
+        received_at: std::time::Instant,
     ) -> Option<Self> {
-        let id = match request_id {
-            Some(id) => id,
-            None => CallLog::allocate_call_id().ok()?,
-        };
-        let protocol = match path.split('?').next().unwrap_or("") {
+        let protocol = match call.api_path.as_str() {
             "/v1/chat/completions" => "chat_completions",
             "/v1/messages" => "messages",
             "/v1/responses" => "responses",
             _ => return None,
         };
-        let agent = if from_agent {
-            Some(log.agent_sends.claim(&id)?)
-        } else {
-            let start = CallStart {
-                id: id.clone(),
-                model: None,
-                protocol: protocol.into(),
-                stream: false,
-                started_at_ms: wall_ms(),
-            };
-            if from_ui {
-                log.start(start).ok()?;
-                let _ = log.mark_proxy_seen(id.clone());
-            } else {
-                log.start_external(start).ok()?;
-            }
-            None
-        };
+        let observer = ResponseObserver::new_at(protocol, call.stream, received_at);
+        let tracked_send = request_id
+            .as_deref()
+            .and_then(|token| log.client_sends.claim(token));
+        let id = log
+            .reserve(
+                call,
+                if from_ui {
+                    "client_ui"
+                } else {
+                    "external_proxy"
+                },
+            )
+            .ok()?;
+        if let Some(sender) = tracked_send {
+            let _ = sender.send(id.clone());
+        }
         Some(Self {
             log,
             id,
-            start: std::time::Instant::now(),
-            parsed_at: None,
-            observer: Some(ResponseObserver::new(protocol, false)),
-            agent,
+            observer: Some(observer),
         })
-    }
-    fn set_request(&mut self, model: Option<String>, stream: bool, credentials: Vec<String>) {
-        let protocol = self
-            .observer
-            .as_ref()
-            .map(|o| o.protocol_name().to_string())
-            .unwrap_or_default();
-        let started_at = std::time::Instant::now();
-        let mut observer = ResponseObserver::new_at(&protocol, stream, started_at);
-        observer.protect_credentials(credentials);
-        self.observer = Some(observer);
-        self.start = started_at;
-        self.parsed_at = Some(started_at);
-        if self.agent.is_none() {
-            let _ = self
-                .log
-                .set_request(self.id.clone(), model, stream, wall_ms());
-        }
     }
     fn feed(&mut self, bytes: &[u8]) {
         if let Some(observer) = self.observer.as_mut() {
             observer.feed(bytes);
-            if self.agent.is_some() && observer.is_framed_complete() {
-                self.finish(true);
+            if observer.is_framed_complete() {
+                self.complete();
             }
         }
     }
     fn complete(&mut self) {
-        self.finish(true);
+        if let Some(observer) = self.observer.take() {
+            self.record(observer.finish(true));
+        }
     }
-    fn fail(&mut self, http_status: Option<u16>, code: &str, message: &str) {
+    fn fail(&mut self, error: ClientCallError) {
         if let Some(observer) = self.observer.take() {
             let mut observed = observer.finish(false);
-            observed.http_status = http_status.or(observed.http_status);
-            observed.status = "failure".into();
-            observed.error_code = Some(code.into());
-            observed.error_message = Some(message.into());
+            if observed.status != "failure"
+                || (observed.error_code.is_none() && observed.error_message.is_none())
+            {
+                let (code, message) = error.details();
+                observed.status = "failure".into();
+                observed.error_code = Some(code.into());
+                observed.error_message = Some(message.into());
+            }
             self.record(observed);
         }
     }
-    fn finish(&mut self, transport_ok: bool) {
-        if let Some(observer) = self.observer.take() {
-            self.record(observer.finish(transport_ok));
-        }
-    }
     fn record(&mut self, result: ObservedResponse) {
-        if let Some(agent) = self.agent.take() {
-            let _ = agent.send(ProxySample {
-                started: self.parsed_at,
-                response: result,
-            });
-            return;
-        }
-        let _ = self.log.set_output_observation(
-            self.id.clone(),
-            result.first_output_ms,
-            result.last_output_ms,
-            result.timing_observed,
-            result.output_reasoning_tokens,
-            result.rate_output_issue,
-        );
+        let observation = CallObservation::from(&result);
         let _ = self.log.finish(CallUpdate {
             id: self.id.clone(),
             status: result.status,
             finished_at_ms: wall_ms(),
-            duration_ms: self.start.elapsed().as_millis().min(i64::MAX as u128) as i64,
             http_status: result.http_status,
-            upstream_request_id: result.upstream_request_id,
-            upstream_response_id: result.upstream_response_id,
             input_tokens: result.input_tokens,
             output_tokens: result.output_tokens,
-            input_token_source: result.input_tokens.map(|_| "upstream_usage".into()),
-            output_token_source: result.output_tokens.map(|_| "upstream_usage".into()),
             error_code: result.error_code,
             error_message: result.error_message,
+            observation,
         });
     }
 }
 impl Drop for CallGuard {
     fn drop(&mut self) {
-        self.finish(false);
+        self.fail(ClientCallError::Request);
     }
 }
 
@@ -426,30 +379,14 @@ async fn handle_conn(
     let head_str = String::from_utf8_lossy(&buf[..body_off]);
     let (method, path) = parse_request_line(&head_str).unwrap_or_default();
     let mut headers = parse_headers(&head_str);
-    // An internal request ID is accepted only from the desktop process.
+    // A send token is accepted only from the desktop process.
     let source = header_get(&headers, "x-tngui-log-source");
     let from_ui = call_log
         .as_ref()
         .is_some_and(|log| source == Some(log.source_marker()));
-    let from_agent = call_log
-        .as_ref()
-        .is_some_and(|log| source.is_some_and(|value| log.is_agent_source(value)));
     let request_id = header_get(&headers, "x-tngui-request-id")
         .filter(|value| {
-            (from_ui || from_agent)
-                && value.len() == 32
-                && value.bytes().all(|c| c.is_ascii_hexdigit())
-        })
-        .filter(|value| {
-            ["authorization", "x-api-key"].iter().all(|key| {
-                header_get(&headers, key).is_none_or(|secret| {
-                    let token = secret
-                        .split_once(char::is_whitespace)
-                        .map(|(_, token)| token.trim())
-                        .unwrap_or(secret.trim());
-                    token.is_empty() || !value.contains(token)
-                })
-            })
+            from_ui && value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
         })
         .map(str::to_owned);
     headers.retain(|(name, _)| {
@@ -464,13 +401,21 @@ async fn handle_conn(
         .iter()
         .any(|reserved| name.eq_ignore_ascii_case(reserved))
     });
-    let mut call = if is_supported_model_method(&method) && is_supported_model_path(&path) {
-        call_log.and_then(|log| CallGuard::begin(log, &path, from_ui, request_id, from_agent))
-    } else {
-        None
-    };
     let content_length: Option<usize> =
         header_get(&headers, "content-length").and_then(|v| v.trim().parse().ok());
+    if is_supported_model_method(&method) && is_supported_model_path(&path) {
+        let length_count = headers
+            .iter()
+            .filter(|(key, _)| key.eq_ignore_ascii_case("content-length"))
+            .count();
+        if content_length.is_none()
+            || length_count != 1
+            || header_get(&headers, "transfer-encoding").is_some()
+        {
+            diagnostics.increment_identity_rejected();
+            return write_simple_response(&mut client, 400, "Bad Request").await;
+        }
+    }
 
     // 2. 读 body（按 Content-Length；缺失则取已读到的；超限时先丢弃声明长度——
     //    不建立 upstream，也避免关闭套接字时未读数据触发 RST 掩盖 413）
@@ -478,9 +423,6 @@ async fn handle_conn(
     if let Some(n) = content_length {
         if n > BODY_LIMIT {
             diagnostics.increment_payload_rejected();
-            if let Some(c) = call.as_mut() {
-                c.fail(Some(413), "payload_too_large", "请求体超过大小限制");
-            }
             let mut remaining = n.saturating_sub(body.len());
             let mut discard = [0u8; 8192];
             while remaining > 0 {
@@ -497,6 +439,8 @@ async fn handle_conn(
         }
         body.truncate(n);
     }
+    let received_at = std::time::Instant::now();
+    let started_at_ms = wall_ms();
 
     // 3.1 direct capi model discovery exception：精确 GET /v1/models 不进入 tng。
     if is_exact_model_discovery(&method, &path) {
@@ -531,14 +475,12 @@ async fn handle_conn(
 
     // 3. pre-TNG 模型 path：只从 supported endpoint 的原始 body 语义决定 path。
     //    `x-model` 与模型身份解耦，不做读取、覆盖或删除决策。
+    let api_path = path.split('?').next().unwrap_or("").to_owned();
     let (model_override, parsed_object) = resolve_model_path_with_object(&method, &path, &body);
     let path = match model_override {
         ModelOverride::Unsupported => path,
         ModelOverride::Invalid => {
             diagnostics.increment_identity_rejected();
-            if let Some(c) = call.as_mut() {
-                c.fail(Some(400), "invalid_request", "请求体或模型名称无效");
-            }
             return write_simple_response(&mut client, 400, "Bad Request").await;
         }
         ModelOverride::Path(v) => {
@@ -547,7 +489,13 @@ async fn handle_conn(
         }
     };
 
-    if let (Some(c), Some(object)) = (call.as_mut(), parsed_object.as_ref()) {
+    if let Some(object) = parsed_object.as_ref()
+        && let Some(decision) = salt.current()
+    {
+        inject_cache_salt(&mut body, object, &decision);
+    }
+
+    let mut call = if let (Some(log), Some(object)) = (call_log, parsed_object.as_ref()) {
         let model = object
             .get("model")
             .and_then(|v| v.as_str())
@@ -570,17 +518,21 @@ async fn handle_conn(
                 .iter()
                 .any(|secret| !secret.is_empty() && name.contains(secret))
         });
-        c.set_request(model, stream, credentials);
-    }
-
-    // 3.1 缓存盐注入：只在支持端点解析出有效模型身份后发生（此时 body 已是合法顶层 object），
-    //     且在设 Content-Length 与转发之前——早于进入链路加密。忽略模式直接跳过改写；添加模式
-    //     在请求已有盐时不改写。
-    if let Some(object) = parsed_object.as_ref()
-        && let Some(decision) = salt.current()
-    {
-        inject_cache_salt(&mut body, object, &decision);
-    }
+        let start = CallStart {
+            model,
+            api_path,
+            stream,
+            started_at_ms,
+        };
+        tokio::task::spawn_blocking(move || {
+            CallGuard::begin(log, start, from_ui, request_id, received_at)
+        })
+        .await
+        .ok()
+        .flatten()
+    } else {
+        None
+    };
 
     // 4. 剥离 hop-by-hop 头；对 upstream 设 Connection: close。
     //    Host 须为远端目标（mapping 的 out.host / http_proxy 的 domain）：tng 内部 ingress
@@ -608,14 +560,14 @@ async fn handle_conn(
         Ok(Err(error)) => {
             diagnostics.increment_upstream_failure();
             if let Some(c) = call.as_mut() {
-                c.fail(None, "upstream_connection_failed", "连接本机 TNG 失败");
+                c.fail(ClientCallError::TngConnection);
             }
             return Err(error);
         }
         Err(_) => {
             diagnostics.increment_upstream_failure();
             if let Some(c) = call.as_mut() {
-                c.fail(None, "upstream_connection_timeout", "连接本机 TNG 超时");
+                c.fail(ClientCallError::TngConnection);
             }
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
@@ -629,14 +581,14 @@ async fn handle_conn(
     if let Err(error) = up_wr.write_all(&fwd).await {
         diagnostics.increment_upstream_failure();
         if let Some(c) = call.as_mut() {
-            c.fail(None, "upstream_write_failed", "向本机 TNG 发送请求失败");
+            c.fail(ClientCallError::TngConnection);
         }
         return Err(error);
     }
     if let Err(error) = up_wr.flush().await {
         diagnostics.increment_upstream_failure();
         if let Some(c) = call.as_mut() {
-            c.fail(None, "upstream_write_failed", "向本机 TNG 发送请求失败");
+            c.fail(ClientCallError::TngConnection);
         }
         return Err(error);
     }
@@ -650,14 +602,14 @@ async fn handle_conn(
             Ok(Err(error)) => {
                 diagnostics.increment_upstream_failure();
                 if let Some(c) = call.as_mut() {
-                    c.fail(None, "upstream_read_failed", "读取本机 TNG 响应失败");
+                    c.fail(ClientCallError::ResponseDelivery);
                 }
                 return Err(error);
             }
             Err(_) => {
                 diagnostics.increment_upstream_failure();
                 if let Some(c) = call.as_mut() {
-                    c.fail(None, "upstream_read_timeout", "读取本机 TNG 响应超时");
+                    c.fail(ClientCallError::ResponseWait);
                 }
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
@@ -668,12 +620,25 @@ async fn handle_conn(
         if n == 0 {
             break;
         }
-        client.write_all(&pipe[..n]).await?;
+        if let Err(error) = client.write_all(&pipe[..n]).await {
+            if let Some(c) = call.as_mut() {
+                if let Some(observer) = c.observer.as_mut() {
+                    observer.feed_undelivered_head(&pipe[..n]);
+                }
+                c.fail(ClientCallError::ResponseDelivery);
+            }
+            return Err(error);
+        }
         if let Some(c) = call.as_mut() {
             c.feed(&pipe[..n]);
         }
     }
-    client.flush().await?;
+    if let Err(error) = client.flush().await {
+        if let Some(c) = call.as_mut() {
+            c.fail(ClientCallError::ResponseDelivery);
+        }
+        return Err(error);
+    }
     if let Some(c) = call.as_mut() {
         c.complete();
     }

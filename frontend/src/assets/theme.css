@@ -542,6 +542,16 @@ button, input, textarea { font: inherit; }
   border-top: 1px solid var(--split);
 }
 .chat-composer { --composer-control-size: 32px; }
+.run-mode-control {
+  flex: 0 0 auto;
+  align-self: flex-end;
+  height: var(--composer-control-size);
+  display: flex;
+  align-items: center;
+}
+.run-mode-control .ant-switch {
+  min-width: 96px;
+}
 .prompt-textarea {
   min-height: var(--composer-control-size, 32px);
   flex: 1 1 auto;

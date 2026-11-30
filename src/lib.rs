@@ -33,7 +33,7 @@ use tngui_chat::{
     send_inference_stream_tracked as send_chat_inference_stream,
 };
 use tngui_core::call_log::{
-    CallFilter, CallLog, CallPage, CallRecord, CallStart, CollectionStatus, PerformanceSummary,
+    CallFilter, CallLog, CallPage, CallRecord, CollectionStatus, PerformanceSummary,
 };
 use tngui_core::config::apply_entry_cas;
 use tngui_core::entry_ca::{self, ImportedEntryCa};
@@ -932,7 +932,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_failure_before_proxy_is_recorded_without_leaking_source_marker() {
+    async fn chat_failure_before_proxy_has_no_call_record() {
         let path = test_dir("chat-no-proxy").join("calls.sqlite");
         let log = tngui_core::call_log::CallLog::open(&path).unwrap();
         let mut state = command_test_state();
@@ -960,10 +960,7 @@ mod tests {
         let page = log
             .list(&tngui_core::call_log::CallFilter::default())
             .unwrap();
-        assert_eq!(page.total, 1);
-        assert_eq!(page.items[0].status, "failure");
-        assert!(!page.items[0].proxy_seen);
-        assert_eq!(page.items[0].http_status, None);
+        assert_eq!(page.total, 0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -982,9 +979,12 @@ mod tests {
             let _ = read_http_request_safely(&mut stream).await;
             let _ = ready.send(());
             let _ = release_rx.await;
-            let _ = stream
-                .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
-                .await;
+            let body = r#"{"code":"UpstreamUnavailable","message":"Service unavailable"}"#;
+            let response = format!(
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
         });
         let reserve = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = reserve.local_addr().unwrap().port();
@@ -1036,15 +1036,18 @@ mod tests {
         log.flush().unwrap();
         let page = log.list(&CallFilter::default()).unwrap();
         assert_eq!(page.total, 1);
-        assert_eq!(page.items[0].status, "cancelled");
+        let cancelled = &page.items[0];
+        assert_eq!(cancelled.status, "cancelled");
+        assert_eq!(cancelled.error_code, None);
+        assert_eq!(cancelled.error_message, None);
         let _ = release.send(());
         server.await.unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         log.flush().unwrap();
-        assert_eq!(
-            log.list(&CallFilter::default()).unwrap().items[0].status,
-            "cancelled"
-        );
+        let row = log.get(&cancelled.id).unwrap().unwrap();
+        assert_eq!(row.status, "cancelled");
+        assert_eq!(row.finished_at_ms, cancelled.finished_at_ms);
+        assert_eq!((row.error_code, row.error_message), (None, None));
         proxy.stop().await;
     }
 
@@ -1349,28 +1352,7 @@ async fn run_send_inference_stream(
     let cancellation =
         register_inference_cancellation(&state.inference_cancellations, &request_id)?;
     let log = state.call_log.as_ref().ok().cloned();
-    let call_id = log.as_ref().and_then(|log| {
-        let id = CallLog::allocate_call_id().ok()?;
-        let started_at_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .ok()?
-            .as_millis()
-            .min(i64::MAX as u128) as i64;
-        let safe_model = if !api_key.is_empty() && model.contains(&api_key) {
-            None
-        } else {
-            Some(model.chars().take(256).collect())
-        };
-        log.start_client(CallStart {
-            id: id.clone(),
-            model: safe_model,
-            protocol: "chat_completions".into(),
-            stream: true,
-            started_at_ms,
-        })
-        .ok()?;
-        Some(id)
-    });
+    let tracking = log.as_ref().and_then(CallLog::register_client_send);
     let outcome = race_inference_stream_with_cancellation(
         cancellation,
         send_chat_inference_stream(
@@ -1380,8 +1362,8 @@ async fn run_send_inference_stream(
             &messages,
             system_prompt.as_deref(),
             reasoning_effort,
-            state.call_log.as_ref().ok().map(|log| log.source_marker()),
-            call_id.as_deref(),
+            log.as_ref().map(|log| log.source_marker()),
+            tracking.as_ref().map(|send| send.token()),
             |delta| {
                 let _ = on_event.send(chat_event_for_delta(delta));
             },
@@ -1389,16 +1371,10 @@ async fn run_send_inference_stream(
     )
     .await;
     remove_inference_cancellation(&state.inference_cancellations, &request_id);
-    if let (Some(log), Some(id)) = (log, call_id) {
-        let status = match &outcome {
-            Ok(InferenceStreamOutcome::Completed) => "success",
-            Ok(InferenceStreamOutcome::Stopped) => "cancelled",
-            Err(_) => "failure",
-        };
-        if status == "cancelled" {
-            let _ = log.mark_cancelled(id.clone());
-        }
-        let _ = log.finish_unseen(id, status);
+    if matches!(&outcome, Ok(InferenceStreamOutcome::Stopped))
+        && let Some(send) = tracking
+    {
+        send.cancel().await;
     }
     match &outcome {
         Ok(InferenceStreamOutcome::Completed) => {
@@ -1441,7 +1417,7 @@ async fn send_inference_stream(
     .await
 }
 
-/// Connect the Agent runtime to the shared proxy telemetry without logging internal sends.
+/// Give each Agent send a cancellation token for its own proxy record.
 pub async fn run_logged_agent_turn(
     config: AgentRunConfig,
     request: AgentRunRequest,
@@ -1450,29 +1426,28 @@ pub async fn run_logged_agent_turn(
     log: Option<CallLog>,
 ) -> Result<tngui_agent::runner::AgentRunOutcome, String> {
     use tngui_agent::runner::AgentCallTracking;
-    use tngui_core::agent_call_log::AgentRunCallLog;
-
-    let telemetry = log.map(|log| Arc::new(AgentRunCallLog::new(log)));
-    let tracking = telemetry.as_ref().map(|log| {
-        let secret = config.api_key.clone();
-        let on_send = log.clone();
-        let on_outcome = log.clone();
-        let on_retry = log.clone();
+    let active_send = Arc::new(StdMutex::new(None));
+    let tracking = log.map(|log| {
+        let sending = active_send.clone();
+        let completed = active_send.clone();
         Arc::new(AgentCallTracking {
-            source: log.source_marker(),
-            on_send: Box::new(move |model| {
-                let model = (secret.is_empty() || !model.contains(&secret)).then_some(model);
-                on_send.begin_send(model)
+            source: log.source_marker().to_owned(),
+            on_send: Box::new(move || {
+                let mut send = sending.lock().unwrap();
+                *send = log.register_client_send();
+                send.as_ref().map(|send| send.token().to_owned())
             }),
-            on_outcome: Box::new(move |status| on_outcome.note_outcome(status)),
-            on_retry: Box::new(move || on_retry.note_retry()),
+            on_response_end: Box::new(move || drop(completed.lock().unwrap().take())),
         })
     });
     let result =
         tngui_agent::runner::run_agent_turn_tracked(config, request, cancellation, sink, tracking)
             .await;
-    if let Some(log) = telemetry {
-        log.finish(result.as_ref().is_ok_and(|outcome| outcome.stopped));
+    let send = active_send.lock().unwrap().take();
+    if result.as_ref().is_ok_and(|outcome| outcome.stopped)
+        && let Some(send) = send
+    {
+        send.cancel().await;
     }
     result
 }
