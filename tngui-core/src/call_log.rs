@@ -1,28 +1,30 @@
-//! Client-local, bounded and asynchronous call metadata persistence.
+//! Client-local call metadata persistence with a single background writer.
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
     sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
+        Arc, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::{agent_call_log::AgentSends, call_observer::ObservedResponse};
+use crate::call_observer::ObservedResponse;
+use tokio::sync::oneshot;
 
-const QUEUE_SIZE: usize = 1024;
+const NEW_RECORD_QUEUE_LIMIT: usize = 1024;
 const RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH: usize = 500;
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const ESTIMATED_FIRST_CHUNK_TOKENS: i64 = 1;
 
 #[derive(Clone, Debug)]
 pub struct CallStart {
-    pub id: String,
     pub model: Option<String>,
-    pub protocol: String,
+    pub api_path: String,
     pub stream: bool,
     pub started_at_ms: i64,
 }
@@ -32,16 +34,35 @@ pub struct CallUpdate {
     pub id: String,
     pub status: String,
     pub finished_at_ms: i64,
-    pub duration_ms: i64,
     pub http_status: Option<u16>,
-    pub upstream_request_id: Option<String>,
-    pub upstream_response_id: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
-    pub input_token_source: Option<String>,
-    pub output_token_source: Option<String>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
+    pub observation: CallObservation,
+}
+
+/// Evidence used by the writer to settle a call. Only timings and the final
+/// exclusion reason are persisted.
+#[derive(Clone, Debug, Default)]
+pub struct CallObservation {
+    pub ttft_ms: Option<i64>,
+    pub first_output_ms: Option<i64>,
+    pub last_output_ms: Option<i64>,
+    pub timing_observed: bool,
+    pub output_issue: Option<String>,
+}
+
+impl From<&ObservedResponse> for CallObservation {
+    fn from(response: &ObservedResponse) -> Self {
+        Self {
+            ttft_ms: response.first_output_ms,
+            first_output_ms: response.first_output_ms,
+            last_output_ms: response.last_output_ms,
+            timing_observed: response.timing_observed,
+            output_issue: response.rate_output_issue.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -51,22 +72,17 @@ pub struct CallRecord {
     pub id: String,
     pub source: Option<String>,
     pub model: Option<String>,
-    pub protocol: String,
+    pub api_path: String,
     pub stream: bool,
     pub started_at_ms: i64,
     pub status: String,
     pub finished_at_ms: Option<i64>,
     pub duration_ms: Option<i64>,
     pub http_status: Option<u16>,
-    pub upstream_request_id: Option<String>,
-    pub upstream_response_id: Option<String>,
     pub input_tokens: Option<i64>,
     pub output_tokens: Option<i64>,
-    pub input_token_source: Option<String>,
-    pub output_token_source: Option<String>,
     pub error_code: Option<String>,
     pub error_message: Option<String>,
-    pub proxy_seen: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -77,57 +93,75 @@ pub struct RateResult {
     pub first_chunk_estimated: bool,
 }
 
-fn calculate_rate(
-    status: &str,
-    stream: bool,
-    output_issue: Option<&str>,
-    output_evidence: bool,
+fn rate_inputs(
     first: Option<i64>,
     last: Option<i64>,
     tokens: Option<i64>,
-    reasoning: Option<i64>,
-) -> RateResult {
-    let unavailable = |reason: &str| RateResult {
-        tps: None,
-        itl_ms_per_token: None,
-        reason: Some(reason.into()),
-        first_chunk_estimated: false,
-    };
-    if !stream {
-        return unavailable("not_stream");
-    }
-    if status != "success" {
-        return unavailable("not_success");
-    }
-    if let Some(reason) = output_issue {
-        return unavailable(reason);
-    }
-    let Some(tokens) = tokens else {
-        return unavailable("missing_usage");
-    };
-    if !output_evidence {
-        return unavailable("output_evidence_missing");
-    }
-    match reasoning {
-        None => return unavailable("reasoning_breakdown_missing"),
-        Some(0) => {}
-        Some(_) => return unavailable("reasoning_unverified"),
-    }
+) -> Result<(f64, f64), &'static str> {
+    let tokens = tokens.ok_or("missing_usage")?;
     let (Some(first), Some(last)) = (first, last) else {
-        return unavailable("missing_output_timing");
+        return Err("missing_output_timing");
     };
     if first < 0 || last <= first {
-        return unavailable("insufficient_output_interval");
+        return Err("insufficient_output_interval");
     }
-    if tokens <= 1 {
-        return unavailable("insufficient_output_tokens");
+    if tokens <= ESTIMATED_FIRST_CHUNK_TOKENS {
+        return Err("insufficient_output_tokens");
     }
-    let elapsed = (last - first) as f64;
-    RateResult {
-        tps: Some((tokens - 1) as f64 * 1000.0 / elapsed),
-        itl_ms_per_token: Some(elapsed / (tokens - 1) as f64),
-        reason: None,
-        first_chunk_estimated: true,
+    Ok((
+        (last - first) as f64,
+        (tokens - ESTIMATED_FIRST_CHUNK_TOKENS) as f64,
+    ))
+}
+
+fn observed_rate_exclusion(observation: &CallObservation, tokens: Option<i64>) -> Option<&str> {
+    if let Some(issue) = observation.output_issue.as_deref() {
+        return Some(issue);
+    }
+    if tokens.is_none() {
+        return Some("missing_usage");
+    }
+    if !observation.timing_observed {
+        return Some("output_evidence_missing");
+    }
+    rate_inputs(
+        observation.first_output_ms,
+        observation.last_output_ms,
+        tokens,
+    )
+    .err()
+}
+
+fn read_rate(
+    stream: bool,
+    status: &str,
+    stored_exclusion: Option<&str>,
+    first: Option<i64>,
+    last: Option<i64>,
+    tokens: Option<i64>,
+) -> RateResult {
+    let inputs = if !stream {
+        Err("not_stream")
+    } else if status != "success" {
+        Err("not_success")
+    } else if let Some(reason) = stored_exclusion {
+        Err(reason)
+    } else {
+        rate_inputs(first, last, tokens)
+    };
+    match inputs {
+        Ok((elapsed, tokens)) => RateResult {
+            tps: Some(tokens * 1000.0 / elapsed),
+            itl_ms_per_token: Some(elapsed / tokens),
+            reason: None,
+            first_chunk_estimated: true,
+        },
+        Err(reason) => RateResult {
+            tps: None,
+            itl_ms_per_token: None,
+            reason: Some(reason.into()),
+            first_chunk_estimated: false,
+        },
     }
 }
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -216,35 +250,121 @@ pub struct CollectionStatus {
 struct Counters {
     failures: AtomicU64,
     dropped: AtomicU64,
+    queued: AtomicUsize,
 }
 
 enum Command {
-    Start(CallStart, &'static str),
-    StartClient(CallStart),
-    ProxySeen(String),
-    FinishUnseen(String, String, i64),
-    RequestMeta(String, Option<String>, bool, i64),
+    Reserve(
+        CallStart,
+        &'static str,
+        mpsc::Sender<Result<String, String>>,
+    ),
     Cancelled(String, i64),
     Finish(CallUpdate),
-    FinishAgent(CallUpdate, Option<i64>, Option<ObservedResponse>, bool),
-    OutputObservation(
-        String,
-        Option<i64>,
-        Option<i64>,
-        bool,
-        Option<i64>,
-        Option<String>,
-    ),
     Flush(mpsc::Sender<()>),
 }
 
 #[derive(Clone)]
 pub struct CallLog {
     path: PathBuf,
-    tx: SyncSender<Command>,
+    tx: mpsc::Sender<Command>,
     counters: Arc<Counters>,
     source_marker: Arc<str>,
-    pub(crate) agent_sends: Arc<AgentSends>,
+    pub(crate) client_sends: Arc<SendTokens<oneshot::Sender<String>>>,
+}
+
+/// Identifies one UI request so an explicit stop can update its proxy record.
+pub struct ClientSend {
+    log: CallLog,
+    token: String,
+    started: Option<oneshot::Receiver<String>>,
+}
+
+impl ClientSend {
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub async fn cancel(mut self) {
+        let started = self.started.take().unwrap();
+        if self.log.client_sends.release(&self.token)
+            && let Ok(id) = started.await
+        {
+            let _ = self.log.mark_cancelled(id);
+        }
+    }
+}
+
+impl Drop for ClientSend {
+    fn drop(&mut self) {
+        if self.started.is_some() {
+            self.log.client_sends.release(&self.token);
+        }
+    }
+}
+
+// Keep claimed tokens occupied until their sender settles, preventing late reuse.
+pub(crate) struct SendTokens<T>(Mutex<HashMap<String, Option<T>>>);
+
+impl<T> Default for SendTokens<T> {
+    fn default() -> Self {
+        Self(Mutex::new(HashMap::new()))
+    }
+}
+
+impl<T> SendTokens<T> {
+    pub(crate) fn register(&self, value: T) -> Option<String> {
+        self.register_with(value, CallLog::allocate_send_token)
+    }
+
+    fn register_with(
+        &self,
+        value: T,
+        mut next_token: impl FnMut() -> Result<String, String>,
+    ) -> Option<String> {
+        let mut tokens = self.0.lock().unwrap();
+        for _ in 0..4 {
+            let token = next_token().ok()?;
+            if let Entry::Vacant(entry) = tokens.entry(token.clone()) {
+                entry.insert(Some(value));
+                return Some(token);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn claim(&self, token: &str) -> Option<T> {
+        self.0.lock().unwrap().get_mut(token)?.take()
+    }
+
+    pub(crate) fn release(&self, token: &str) -> bool {
+        matches!(self.0.lock().unwrap().remove(token), Some(None))
+    }
+}
+
+#[cfg(test)]
+mod send_token_tests {
+    use super::SendTokens;
+
+    #[test]
+    fn collision_does_not_replace_an_unsettled_token() {
+        let tokens = SendTokens::default();
+        assert_eq!(
+            tokens.register_with(1, || Ok("first".into())).as_deref(),
+            Some("first")
+        );
+        assert_eq!(tokens.claim("first"), Some(1));
+        let mut candidates = ["first", "second"].into_iter();
+        assert_eq!(
+            tokens
+                .register_with(2, || Ok(candidates.next().unwrap().into()))
+                .as_deref(),
+            Some("second")
+        );
+        assert_eq!(tokens.claim("first"), None);
+        assert_eq!(tokens.claim("second"), Some(2));
+        assert!(tokens.release("first"));
+    }
 }
 
 fn connect(path: &Path) -> Result<Connection, String> {
@@ -281,7 +401,7 @@ impl CallLog {
         let conn = connect(&path)?;
         conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
         recover_dead_calls(&conn)?;
-        let (tx, rx) = mpsc::sync_channel(QUEUE_SIZE);
+        let (tx, rx) = mpsc::channel();
         let counters = Arc::new(Counters::default());
         let thread_counters = counters.clone();
         std::thread::Builder::new().name("call-log-writer".into()).spawn(move || {
@@ -303,30 +423,23 @@ impl CallLog {
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
                 };
+                thread_counters.queued.fetch_sub(1, Ordering::Relaxed);
                 let result = match command {
-                    Command::Start(c, source) => conn.execute("INSERT OR IGNORE INTO calls (id,model,protocol,stream,started_at_ms,status,owner_pid,source) VALUES (?1,?2,?3,?4,?5,'running',?6,?7)", params![c.id,c.model,c.protocol,c.stream,c.started_at_ms,std::process::id(),source]).map(|_| ()),
-                    Command::StartClient(c) => conn.execute("INSERT OR IGNORE INTO calls (id,model,protocol,stream,started_at_ms,status,owner_pid,proxy_seen,source) VALUES (?1,?2,?3,?4,?5,'running',?6,0,'client_ui')",params![c.id,c.model,c.protocol,c.stream,c.started_at_ms,std::process::id()]).map(|_| ()),
-                    Command::ProxySeen(id) => conn.execute("UPDATE calls SET proxy_seen=1 WHERE id=?1",[id]).map(|_| ()),
-                    Command::FinishUnseen(id,status,at) => conn.execute("UPDATE calls SET status=?2,finished_at_ms=?3,duration_ms=MAX(0,?3-started_at_ms),error_code=CASE WHEN ?2='failure' THEN 'client_request_failed' ELSE NULL END,error_message=CASE WHEN ?2='failure' THEN '请求未到达本地代理' ELSE NULL END WHERE id=?1 AND proxy_seen=0 AND status='running'",params![id,status,at]).map(|_| ()),
-                    Command::Cancelled(id, at) => conn.execute("UPDATE calls SET status='cancelled',finished_at_ms=?2,duration_ms=MAX(0,?2-started_at_ms),error_code=NULL,error_message=NULL WHERE id=?1 AND status!='cancelled'",params![id,at]).map(|_| ()),
-                    Command::RequestMeta(id,model,stream,started_at_ms) => conn.execute("UPDATE calls SET model=?2, stream=?3, started_at_ms=MIN(started_at_ms,?4) WHERE id=?1",params![id,model,stream,started_at_ms]).and_then(|n| if n == 1 { Ok(()) } else { Err(rusqlite::Error::QueryReturnedNoRows) }),
-                    Command::Finish(c) => conn.execute("UPDATE calls SET status=CASE WHEN status='cancelled' THEN status ELSE ?2 END, finished_at_ms=CASE WHEN status='cancelled' THEN finished_at_ms ELSE ?3 END, duration_ms=CASE WHEN status='cancelled' THEN duration_ms ELSE ?4 END, http_status=?5, input_tokens=?6, output_tokens=?7, error_code=CASE WHEN status='cancelled' THEN NULL ELSE ?8 END, error_message=CASE WHEN status='cancelled' THEN NULL ELSE ?9 END, upstream_request_id=?10, upstream_response_id=?11, input_token_source=?12, output_token_source=?13 WHERE id=?1",params![c.id,c.status,c.finished_at_ms,c.duration_ms,c.http_status,c.input_tokens,c.output_tokens,c.error_code,c.error_message,c.upstream_request_id,c.upstream_response_id,c.input_token_source,c.output_token_source]).and_then(|n| if n == 1 { Ok(()) } else { Err(rusqlite::Error::QueryReturnedNoRows) }),
-                    Command::FinishAgent(call, ttft, observation, prior_output) => {
-                        let first = observation.as_ref().and_then(|response| response.first_output_ms);
-                        let last = observation.as_ref().and_then(|response| response.last_output_ms);
-                        let reasoning = observation.as_ref().and_then(|response| response.output_reasoning_tokens);
-                        let reliable = observation.as_ref().is_some_and(|response| response.timing_observed);
-                        let issue = if prior_output {
-                            Some("prior_output_unverified")
-                        } else {
-                            observation.as_ref().and_then(|response| response.rate_output_issue.as_deref())
-                        };
-                        conn.execute(
-                            "UPDATE calls SET status=?2,finished_at_ms=?3,duration_ms=?4,http_status=?5,input_tokens=?6,output_tokens=?7,error_code=?8,error_message=?9,upstream_request_id=?10,upstream_response_id=?11,input_token_source=?12,output_token_source=?13,ttft_ms=?14,proxy_first_output_ms=?15,proxy_last_output_ms=?16,output_reasoning_tokens=?17,proxy_timing_observed=?18,rate_output_issue=?19 WHERE id=?1",
-                            params![call.id,call.status,call.finished_at_ms,call.duration_ms,call.http_status,call.input_tokens,call.output_tokens,call.error_code,call.error_message,call.upstream_request_id,call.upstream_response_id,call.input_token_source,call.output_token_source,ttft,first,last,reasoning,reliable,issue],
-                        ).and_then(|n| if n == 1 { Ok(()) } else { Err(rusqlite::Error::QueryReturnedNoRows) })
+                    Command::Cancelled(id, at) => conn.execute(
+                        "UPDATE calls SET status='cancelled',finished_at_ms=?2,error_code=NULL,error_message=NULL,
+                         rate_unavailable_reason=CASE WHEN stream=0 THEN 'not_stream' ELSE 'not_success' END
+                         WHERE id=?1 AND status!='cancelled'",
+                        params![id,at],
+                    ).map(|_| ()),
+                    Command::Finish(call) => write_finished_call(&conn, call),
+                    Command::Reserve(call, source, done) => {
+                        let result = reserve_row(&conn, call, source);
+                        if result.is_err() {
+                            thread_counters.failures.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let _ = done.send(result);
+                        Ok(())
                     },
-                    Command::OutputObservation(id,first,last,complete,reasoning,issue) => conn.execute("UPDATE calls SET proxy_first_output_ms=?2, ttft_ms=?2, proxy_last_output_ms=?3, proxy_timing_observed=?4, output_reasoning_tokens=?5, rate_output_issue=?6 WHERE id=?1",params![id,first,last,complete,reasoning,issue]).and_then(|n| if n == 1 { Ok(()) } else { Err(rusqlite::Error::QueryReturnedNoRows) }),
                     Command::Flush(done) => { let _ = done.send(()); Ok(()) },
                 };
                 if result.is_err() { thread_counters.failures.fetch_add(1, Ordering::Relaxed); }
@@ -337,10 +450,10 @@ impl CallLog {
             tx,
             counters,
             source_marker,
-            agent_sends: Arc::new(AgentSends::default()),
+            client_sends: Arc::new(SendTokens::default()),
         })
     }
-    pub fn allocate_call_id() -> Result<String, String> {
+    fn allocate_send_token() -> Result<String, String> {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| "无法生成调用标识".to_string())?;
         Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
@@ -349,69 +462,39 @@ impl CallLog {
     pub fn source_marker(&self) -> &str {
         &self.source_marker
     }
-    pub(crate) fn agent_source_marker(&self) -> String {
-        format!("agent:{}", self.source_marker())
-    }
-
-    pub(crate) fn is_agent_source(&self, source: &str) -> bool {
-        source.strip_prefix("agent:") == Some(self.source_marker())
-    }
-
-    pub(crate) fn finish_agent_round(
-        &self,
-        call: CallUpdate,
-        ttft_ms: Option<i64>,
-        observation: Option<ObservedResponse>,
-        prior_output: bool,
-    ) -> Result<(), String> {
-        self.enqueue(Command::FinishAgent(
-            call,
-            ttft_ms,
-            observation,
-            prior_output,
-        ))
-    }
     fn enqueue(&self, event: Command) -> Result<(), String> {
-        self.tx.try_send(event).map_err(|e| {
+        // Limit new records under pressure. Already recorded calls can still submit
+        // their terminal events in order, ahead of any later flush.
+        let queued = self.counters.queued.fetch_add(1, Ordering::Relaxed);
+        if queued >= NEW_RECORD_QUEUE_LIMIT && matches!(&event, Command::Reserve(..)) {
+            self.counters.queued.fetch_sub(1, Ordering::Relaxed);
             self.counters.dropped.fetch_add(1, Ordering::Relaxed);
-            match e {
-                TrySendError::Full(_) => "日志采集队列已满",
-                TrySendError::Disconnected(_) => "日志写入线程已停止",
-            }
-            .to_string()
+            return Err("日志采集队列已满".into());
+        }
+        self.tx.send(event).map_err(|_| {
+            self.counters.queued.fetch_sub(1, Ordering::Relaxed);
+            self.counters.dropped.fetch_add(1, Ordering::Relaxed);
+            "日志写入线程已停止".to_string()
         })
     }
-    pub fn start(&self, call: CallStart) -> Result<(), String> {
-        self.enqueue(Command::Start(call, "client_ui"))
+    pub(crate) fn reserve(&self, call: CallStart, source: &'static str) -> Result<String, String> {
+        let (done, result) = mpsc::channel();
+        self.enqueue(Command::Reserve(call, source, done))?;
+        result
+            .recv()
+            .map_err(|_| "日志写入线程已停止".to_string())?
     }
-    pub(crate) fn start_external(&self, call: CallStart) -> Result<(), String> {
-        self.enqueue(Command::Start(call, "external_proxy"))
+    pub fn reserve_client(&self, call: CallStart) -> Result<String, String> {
+        self.reserve(call, "client_ui")
     }
-    pub fn start_client(&self, call: CallStart) -> Result<(), String> {
-        self.enqueue(Command::StartClient(call))
-    }
-    pub fn mark_proxy_seen(&self, id: String) -> Result<(), String> {
-        self.enqueue(Command::ProxySeen(id))
-    }
-    pub fn finish_unseen(&self, id: String, status: &str) -> Result<(), String> {
-        if !matches!(status, "success" | "failure" | "cancelled" | "unknown") {
-            return Err("无效的请求状态".into());
-        }
-        let at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_millis()
-            .min(i64::MAX as u128) as i64;
-        self.enqueue(Command::FinishUnseen(id, status.to_string(), at))
-    }
-    pub fn set_request(
-        &self,
-        id: String,
-        model: Option<String>,
-        stream: bool,
-        started_at_ms: i64,
-    ) -> Result<(), String> {
-        self.enqueue(Command::RequestMeta(id, model, stream, started_at_ms))
+
+    pub fn register_client_send(&self) -> Option<ClientSend> {
+        let (tx, rx) = oneshot::channel();
+        Some(ClientSend {
+            log: self.clone(),
+            token: self.client_sends.register(tx)?,
+            started: Some(rx),
+        })
     }
     pub fn mark_cancelled(&self, id: String) -> Result<(), String> {
         let at = SystemTime::now()
@@ -424,24 +507,9 @@ impl CallLog {
     pub fn finish(&self, call: CallUpdate) -> Result<(), String> {
         self.enqueue(Command::Finish(call))
     }
-    pub fn set_output_observation(
-        &self,
-        id: String,
-        first: Option<i64>,
-        last: Option<i64>,
-        complete: bool,
-        reasoning: Option<i64>,
-        issue: Option<String>,
-    ) -> Result<(), String> {
-        self.enqueue(Command::OutputObservation(
-            id, first, last, complete, reasoning, issue,
-        ))
-    }
     pub fn flush(&self) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
-        self.tx
-            .try_send(Command::Flush(tx))
-            .map_err(|_| "日志写入队列繁忙或线程已停止".to_string())?;
+        self.enqueue(Command::Flush(tx))?;
         rx.recv_timeout(Duration::from_secs(5))
             .map_err(|_| "等待日志写入超时".to_string())
     }
@@ -502,6 +570,7 @@ impl CallLog {
             .query_map(params_from_iter(values.iter()), read_row)
             .map_err(|e| e.to_string())?;
         let width = bucket_ms.clamp(60_000, 7 * 24 * 60 * 60 * 1000);
+        let alignment = filter.to_ms.unwrap_or(0).rem_euclid(width);
         let mut buckets = std::collections::BTreeMap::<
             i64,
             (PerformanceBucket, Vec<f64>, Vec<f64>, Vec<f64>),
@@ -512,7 +581,8 @@ impl CallLog {
         let mut result = PerformanceSummary::default();
         for row in rows {
             let row = row.map_err(|e| e.to_string())?;
-            let key = row.started_at_ms.div_euclid(width) * width;
+            let offset = (row.started_at_ms.rem_euclid(width) - alignment).rem_euclid(width);
+            let key = row.started_at_ms.saturating_sub(offset);
             let (bucket, times, tps, itl) = buckets.entry(key).or_insert_with(|| {
                 (
                     PerformanceBucket {
@@ -683,63 +753,115 @@ impl CallLog {
         })
     }
 }
+fn reserve_row(conn: &Connection, call: CallStart, source: &str) -> Result<String, String> {
+    conn.execute(
+        "INSERT INTO calls (model,api_path,stream,started_at_ms,status,owner_pid,source)
+         VALUES (?1,?2,?3,?4,'running',?5,?6)",
+        params![
+            call.model,
+            call.api_path,
+            call.stream,
+            call.started_at_ms,
+            std::process::id(),
+            source
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(conn.last_insert_rowid().to_string())
+}
+
+fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<()> {
+    let observation = &call.observation;
+    let reason = observed_rate_exclusion(observation, call.output_tokens);
+    let updated = conn.execute(
+        "UPDATE calls SET
+            status=CASE WHEN status='cancelled' THEN status ELSE ?2 END,
+            finished_at_ms=CASE WHEN status='cancelled' THEN finished_at_ms ELSE ?3 END,
+            http_status=?4, input_tokens=?5, output_tokens=?6,
+            error_code=CASE WHEN status='cancelled' OR ?2='cancelled' THEN NULL ELSE ?7 END,
+            error_message=CASE WHEN status='cancelled' OR ?2='cancelled' THEN NULL ELSE ?8 END,
+            ttft_ms=?9, proxy_first_output_ms=?10, proxy_last_output_ms=?11,
+            rate_unavailable_reason=CASE
+                WHEN stream=0 THEN 'not_stream'
+                WHEN status='cancelled' OR ?2!='success' THEN 'not_success'
+                ELSE ?12
+            END
+         WHERE id=?1",
+        params![
+            call.id,
+            call.status,
+            call.finished_at_ms,
+            call.http_status,
+            call.input_tokens,
+            call.output_tokens,
+            call.error_code,
+            call.error_message,
+            observation.ttft_ms,
+            observation.first_output_ms,
+            observation.last_output_ms,
+            reason,
+        ],
+    )?;
+    if updated == 1 {
+        Ok(())
+    } else {
+        Err(rusqlite::Error::QueryReturnedNoRows)
+    }
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS calls (
-    id TEXT PRIMARY KEY NOT NULL, model TEXT, protocol TEXT NOT NULL, stream INTEGER NOT NULL,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, model TEXT, api_path TEXT NOT NULL, stream INTEGER NOT NULL,
     started_at_ms INTEGER NOT NULL, status TEXT NOT NULL, finished_at_ms INTEGER,
-    duration_ms INTEGER, http_status INTEGER, input_tokens INTEGER, output_tokens INTEGER,
-    error_code TEXT, error_message TEXT, owner_pid INTEGER, upstream_request_id TEXT,
-    upstream_response_id TEXT, proxy_seen INTEGER NOT NULL DEFAULT 1, source TEXT,
-    input_token_source TEXT, output_token_source TEXT,
-    proxy_first_output_ms INTEGER, proxy_last_output_ms INTEGER, output_reasoning_tokens INTEGER,
-    proxy_timing_observed INTEGER, rate_output_issue TEXT, ttft_ms INTEGER
+    http_status INTEGER, input_tokens INTEGER, output_tokens INTEGER,
+    error_code TEXT, error_message TEXT, owner_pid INTEGER,
+    source TEXT,
+    proxy_first_output_ms INTEGER, proxy_last_output_ms INTEGER,
+    rate_unavailable_reason TEXT, ttft_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS request_time_idx ON calls(started_at_ms DESC);
 CREATE INDEX IF NOT EXISTS request_model_time_idx ON calls(model, started_at_ms DESC);
 CREATE INDEX IF NOT EXISTS request_status_time_idx ON calls(status, started_at_ms DESC);
 ";
 
-const COLUMNS: &str = "id,model,protocol,stream,started_at_ms,status,finished_at_ms,duration_ms,http_status,input_tokens,output_tokens,error_code,error_message,upstream_request_id,upstream_response_id,source,input_token_source,output_token_source,proxy_first_output_ms,proxy_last_output_ms,output_reasoning_tokens,proxy_timing_observed,rate_output_issue,proxy_seen,owner_pid,ttft_ms";
+const COLUMNS: &str = "id,model,api_path,stream,started_at_ms,status,finished_at_ms,http_status,input_tokens,output_tokens,error_code,error_message,source,proxy_first_output_ms,proxy_last_output_ms,rate_unavailable_reason,ttft_ms";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CallRecord> {
     let status: String = row.get(5)?;
     let stream: bool = row.get(3)?;
-    let first: Option<i64> = row.get(18)?;
-    let issue: Option<String> = row.get(22)?;
-    let rate = calculate_rate(
-        &status,
+    let reason: Option<String> = row.get(15)?;
+    let rate = read_rate(
         stream,
-        issue.as_deref(),
-        row.get::<_, Option<bool>>(21)?.unwrap_or(false),
-        first,
-        row.get(19)?,
-        row.get(10)?,
-        row.get(20)?,
+        &status,
+        reason.as_deref(),
+        row.get(13)?,
+        row.get(14)?,
+        row.get(9)?,
     );
+    let started_at_ms: i64 = row.get(4)?;
+    let finished_at_ms: Option<i64> = row.get(6)?;
+    let duration_ms = finished_at_ms
+        .and_then(|finished| finished.checked_sub(started_at_ms))
+        .filter(|duration| *duration >= 0);
     Ok(CallRecord {
         rate,
         ttft_ms: row
-            .get::<_, Option<i64>>(25)?
+            .get::<_, Option<i64>>(16)?
             .filter(|value| stream && *value >= 0),
-        id: row.get(0)?,
-        source: row.get(15)?,
+        id: row.get::<_, i64>(0)?.to_string(),
+        source: row.get(12)?,
         model: row.get(1)?,
-        protocol: row.get(2)?,
+        api_path: row.get(2)?,
         stream,
-        started_at_ms: row.get(4)?,
+        started_at_ms,
         status,
-        finished_at_ms: row.get(6)?,
-        duration_ms: row.get(7)?,
-        http_status: row.get(8)?,
-        input_tokens: row.get(9)?,
-        output_tokens: row.get(10)?,
-        input_token_source: row.get(16)?,
-        output_token_source: row.get(17)?,
-        error_code: row.get(11)?,
-        error_message: row.get(12)?,
-        upstream_request_id: row.get(13)?,
-        upstream_response_id: row.get(14)?,
-        proxy_seen: row.get(23)?,
+        finished_at_ms,
+        duration_ms,
+        http_status: row.get(7)?,
+        input_tokens: row.get(8)?,
+        output_tokens: row.get(9)?,
+        error_code: row.get(10)?,
+        error_message: row.get(11)?,
     })
 }
 
@@ -768,7 +890,12 @@ fn recover_dead_calls(conn: &Connection) -> Result<(), String> {
     };
     for pid in owners {
         if process_is_definitely_dead(pid) {
-            conn.execute("UPDATE calls SET status='interrupted',error_code='process_stopped',error_message='客户端进程结束，结果未知' WHERE status='running' AND owner_pid=?1",[pid]).map_err(|e|e.to_string())?;
+            conn.execute(
+                "UPDATE calls SET status='unknown',error_code=NULL,error_message='客户端进程结束，结果未知',
+                 rate_unavailable_reason=CASE WHEN stream=0 THEN 'not_stream' ELSE 'not_success' END
+                 WHERE status='running' AND owner_pid=?1",
+                [pid],
+            ).map_err(|e|e.to_string())?;
         }
     }
     Ok(())

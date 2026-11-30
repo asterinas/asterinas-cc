@@ -1,6 +1,11 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tngui_core::call_log::{CallFilter, CallLog, CallStart, CallUpdate};
+use tngui_core::call_log::{CallFilter, CallLog, CallObservation, CallStart, CallUpdate};
+
+fn start_fixture(log: &CallLog, expected: &str, call: CallStart) -> Result<(), String> {
+    assert_eq!(log.reserve_client(call)?, expected);
+    Ok(())
+}
 
 fn temporary_db() -> std::path::PathBuf {
     static NEXT_DB_ID: AtomicU64 = AtomicU64::new(0);
@@ -18,14 +23,17 @@ fn temporary_db() -> std::path::PathBuf {
 #[test]
 fn historical_models_are_local_distinct_and_exact_filter_does_not_mix_names() {
     let log = CallLog::open(temporary_db()).unwrap();
-    for (id, model) in [("a", "model-a"), ("b", "model-ab"), ("c", "model-a")] {
-        log.start(CallStart {
-            id: id.into(),
-            model: Some(model.into()),
-            protocol: "chat_completions".into(),
-            stream: true,
-            started_at_ms: 1,
-        })
+    for (id, model) in [("1", "model-a"), ("2", "model-ab"), ("3", "model-a")] {
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: Some(model.into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: 1,
+            },
+        )
         .unwrap();
     }
     log.flush().unwrap();
@@ -39,23 +47,22 @@ fn historical_models_are_local_distinct_and_exact_filter_does_not_mix_names() {
 #[test]
 fn list_query_matches_id_or_model_before_pagination() {
     let log = CallLog::open(temporary_db()).unwrap();
-    for (id, model) in [
-        ("id-alpha", "other"),
-        ("id-beta", "alpha-model"),
-        ("id-gamma", "other"),
-    ] {
-        log.start(CallStart {
-            id: id.into(),
-            model: Some(model.into()),
-            protocol: "chat_completions".into(),
-            stream: true,
-            started_at_ms: 1,
-        })
+    for (id, model) in [("1", "other"), ("2", "model-1"), ("3", "other")] {
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: Some(model.into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: 1,
+            },
+        )
         .unwrap();
     }
     log.flush().unwrap();
     let filter: CallFilter =
-        serde_json::from_value(serde_json::json!({"list_query":"alpha","limit":1})).unwrap();
+        serde_json::from_value(serde_json::json!({"list_query":"1","limit":1})).unwrap();
     let page = log.list(&filter).unwrap();
     assert_eq!(page.total, 2);
     assert_eq!(page.items.len(), 1);
@@ -81,31 +88,30 @@ fn window_counts_ignore_list_filters() {
         .unwrap()
         .as_millis() as i64;
     for (id, status) in [
-        ("one", "success"),
-        ("two", "failure"),
-        ("three", "cancelled"),
-        ("four", "interrupted"),
+        ("1", "success"),
+        ("2", "failure"),
+        ("3", "cancelled"),
+        ("4", "interrupted"),
     ] {
-        log.start(CallStart {
-            id: id.into(),
-            model: Some("model-a".into()),
-            protocol: "chat_completions".into(),
-            stream: true,
-            started_at_ms: now,
-        })
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: Some("model-a".into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: now,
+            },
+        )
         .unwrap();
         log.finish(CallUpdate {
+            observation: CallObservation::default(),
             id: id.into(),
             status: status.into(),
             finished_at_ms: now + 1,
-            duration_ms: 1,
             http_status: None,
-            upstream_request_id: None,
-            upstream_response_id: None,
             input_tokens: None,
             output_tokens: None,
-            input_token_source: None,
-            output_token_source: None,
             error_code: None,
             error_message: None,
         })
@@ -116,7 +122,7 @@ fn window_counts_ignore_list_filters() {
         .list(&CallFilter {
             model: Some("model-a".into()),
             status: Some("failure".into()),
-            request_id: Some("two".into()),
+            request_id: Some("2".into()),
             ..Default::default()
         })
         .unwrap();
@@ -135,41 +141,42 @@ fn window_counts_ignore_list_filters() {
 }
 
 #[test]
-fn token_sources_come_from_observed_usage() {
+fn token_usage_preserves_zero_and_unknown_without_source_fields() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    log.start(CallStart {
-        id: "one".into(),
-        model: None,
-        protocol: "chat_completions".into(),
-        stream: true,
-        started_at_ms: now,
-    })
+    start_fixture(
+        &log,
+        "1",
+        CallStart {
+            model: None,
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: now,
+        },
+    )
     .unwrap();
     log.finish(CallUpdate {
-        id: "one".into(),
+        observation: CallObservation::default(),
+        id: "1".into(),
         status: "success".into(),
         finished_at_ms: now + 1,
-        duration_ms: 1,
         http_status: Some(200),
-        upstream_request_id: None,
-        upstream_response_id: None,
-        input_tokens: Some(10),
+        input_tokens: Some(0),
         output_tokens: None,
-        input_token_source: Some("upstream_usage".into()),
-        output_token_source: None,
         error_code: None,
         error_message: None,
     })
     .unwrap();
     log.flush().unwrap();
-    let value = serde_json::to_value(log.get("one").unwrap().unwrap()).unwrap();
-    assert_eq!(value["input_token_source"], "upstream_usage");
-    assert!(value["output_token_source"].is_null());
+    let value = serde_json::to_value(log.get("1").unwrap().unwrap()).unwrap();
+    assert_eq!(value["input_tokens"], 0);
+    assert!(value["output_tokens"].is_null());
+    assert!(value.get("input_token_source").is_none());
+    assert!(value.get("output_token_source").is_none());
 }
 
 #[test]
@@ -186,30 +193,38 @@ fn persists_a_call_across_reopen_without_storing_request_content() {
         .unwrap();
     assert!(!schema.contains("attempt_number"));
     assert!(!schema.contains("logical_call_id"));
+    assert!(!schema.contains("duration_ms"));
+    assert!(!schema.contains("upstream_response_id"));
+    assert!(!schema.contains("upstream_request_id"));
+    assert!(!schema.contains("input_token_source"));
+    assert!(!schema.contains("output_token_source"));
+    assert!(!schema.contains("output_reasoning_tokens"));
+    assert!(!schema.contains("proxy_timing_observed"));
+    assert!(!schema.contains("rate_output_issue"));
+    assert!(schema.contains("rate_unavailable_reason"));
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    log.start(CallStart {
-        id: "local-1".into(),
-        model: Some("model-a".into()),
-        protocol: "chat_completions".into(),
-        stream: true,
-        started_at_ms: now - 800,
-    })
+    start_fixture(
+        &log,
+        "1",
+        CallStart {
+            model: Some("model-a".into()),
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: now - 800,
+        },
+    )
     .unwrap();
     log.finish(CallUpdate {
-        id: "local-1".into(),
+        observation: CallObservation::default(),
+        id: "1".into(),
         status: "success".into(),
         finished_at_ms: now,
-        duration_ms: 800,
         http_status: Some(200),
-        upstream_request_id: None,
-        upstream_response_id: None,
         input_tokens: Some(12),
         output_tokens: Some(5),
-        input_token_source: Some("upstream_usage".into()),
-        output_token_source: Some("upstream_usage".into()),
         error_code: None,
         error_message: None,
     })
@@ -220,43 +235,149 @@ fn persists_a_call_across_reopen_without_storing_request_content() {
     let page = reopened.list(&CallFilter::default()).unwrap();
     assert_eq!(page.total, 1);
     let row = &page.items[0];
-    assert_eq!(row.id, "local-1");
+    assert_eq!(row.id, "1");
     assert_eq!(row.model.as_deref(), Some("model-a"));
     assert_eq!(row.status, "success");
     assert_eq!(row.http_status, Some(200));
     assert_eq!(row.input_tokens, Some(12));
     assert_eq!(row.output_tokens, Some(5));
     assert_eq!(row.duration_ms, Some(800));
+    assert_eq!(
+        reopened.get(&row.id).unwrap().unwrap().duration_ms,
+        Some(800)
+    );
     drop(reopened);
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn queue_pressure_preserves_finish_and_cancel_for_existing_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calls.sqlite3");
+    let log = CallLog::open(&path).unwrap();
+    let call = CallStart {
+        model: Some("model-a".into()),
+        api_path: "/v1/chat/completions".into(),
+        stream: true,
+        started_at_ms: 1000,
+    };
+    let filler = log.reserve_client(call.clone()).unwrap();
+    let finished_id = log.reserve_client(call.clone()).unwrap();
+    let cancelled_id = log.reserve_client(call.clone()).unwrap();
+    let completion = CallUpdate {
+        id: filler,
+        status: "success".into(),
+        finished_at_ms: 1200,
+        http_status: Some(200),
+        input_tokens: Some(3),
+        output_tokens: Some(7),
+        error_code: None,
+        error_message: None,
+        observation: CallObservation::default(),
+    };
+
+    let mut db = rusqlite::Connection::open(&path).unwrap();
+    let write_lock = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .unwrap();
+    for _ in 0..1100 {
+        let _ = log.finish(completion.clone());
+    }
+    let finish = log.finish(CallUpdate {
+        id: finished_id.clone(),
+        ..completion
+    });
+    let cancel = log.mark_cancelled(cancelled_id.clone());
+    let reserve = log.reserve_client(call);
+    write_lock.rollback().unwrap();
+
+    assert_eq!(finish, Ok(()));
+    assert_eq!(cancel, Ok(()));
+    assert_eq!(reserve.unwrap_err(), "日志采集队列已满");
+    log.flush().unwrap();
+
+    let finished = log.get(&finished_id).unwrap().unwrap();
+    assert_eq!(finished.status, "success");
+    assert_eq!(finished.output_tokens, Some(7));
+    assert_eq!(finished.finished_at_ms, Some(1200));
+    assert_eq!(log.get(&cancelled_id).unwrap().unwrap().status, "cancelled");
+    let collection = log.status();
+    assert_eq!(
+        (collection.write_failures, collection.dropped_events),
+        (0, 1)
+    );
+}
+
+#[test]
+fn cancelled_call_clears_error_fields_even_when_the_proxy_finishes_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = CallLog::open(dir.path().join("calls.sqlite3")).unwrap();
+    let id = log
+        .reserve_client(CallStart {
+            model: Some("model-a".into()),
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: 1000,
+        })
+        .unwrap();
+    let cancelled = CallUpdate {
+        id: id.clone(),
+        status: "cancelled".into(),
+        finished_at_ms: 2000,
+        http_status: Some(502),
+        input_tokens: None,
+        output_tokens: None,
+        error_code: Some("HttpCipherTextBadResponse".into()),
+        error_message: Some("Upstream returned 401 Unauthorized".into()),
+        observation: CallObservation::default(),
+    };
+    log.finish(cancelled.clone()).unwrap();
+    log.flush().unwrap();
+    let row = log.get(&id).unwrap().unwrap();
+    assert_eq!(row.status, "cancelled");
+    assert_eq!((row.error_code, row.error_message), (None, None));
+
+    log.finish(CallUpdate {
+        status: "failure".into(),
+        finished_at_ms: 3000,
+        ..cancelled
+    })
+    .unwrap();
+    log.flush().unwrap();
+    let row = log.get(&id).unwrap().unwrap();
+    assert_eq!(row.status, "cancelled");
+    assert_eq!(row.finished_at_ms, Some(2000));
+    assert_eq!((row.error_code, row.error_message), (None, None));
+    let perf = log.performance(&CallFilter::default(), 60_000).unwrap();
+    assert_eq!((perf.success, perf.failure, perf.cancelled), (0, 0, 1));
+    assert_eq!(perf.success_rate, None);
 }
 
 #[test]
 fn filters_records_without_treating_missing_tokens_as_zero() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();
-    for (id, model) in [("a", "model-a"), ("b", "model-b")] {
-        log.start(CallStart {
-            id: id.into(),
-            model: Some(model.into()),
-            protocol: "messages".into(),
-            stream: false,
-            started_at_ms: 1000,
-        })
+    for (id, model) in [("1", "model-a"), ("2", "model-b")] {
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: Some(model.into()),
+                api_path: "/v1/messages".into(),
+                stream: false,
+                started_at_ms: 1000,
+            },
+        )
         .unwrap();
     }
     log.finish(CallUpdate {
-        id: "a".into(),
+        observation: CallObservation::default(),
+        id: "1".into(),
         status: "failure".into(),
         finished_at_ms: 2000,
-        duration_ms: 1000,
         http_status: Some(503),
-        upstream_request_id: None,
-        upstream_response_id: None,
         input_tokens: None,
         output_tokens: None,
-        input_token_source: None,
-        output_token_source: None,
         error_code: Some("http_error".into()),
         error_message: Some("上游返回错误".into()),
     })
@@ -272,44 +393,43 @@ fn filters_records_without_treating_missing_tokens_as_zero() {
     assert_eq!(page.total, 1);
     assert_eq!(page.items[0].input_tokens, None);
     assert_eq!(page.items[0].output_tokens, None);
-    assert_eq!(log.get("b").unwrap().unwrap().status, "running");
+    assert_eq!(log.get("2").unwrap().unwrap().status, "running");
     drop(log);
     let _ = std::fs::remove_file(path);
 }
 
 #[cfg(unix)]
 #[test]
-fn reopens_dead_process_calls_as_interrupted_without_touching_live_calls() {
+fn reopens_dead_process_calls_with_unknown_result_without_touching_live_calls() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as i64;
-    for id in ["stale", "live"] {
-        log.start(CallStart {
-            id: id.into(),
-            model: None,
-            protocol: "responses".into(),
-            stream: true,
-            started_at_ms: now,
-        })
+    for id in ["1", "2"] {
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: None,
+                api_path: "/v1/responses".into(),
+                stream: true,
+                started_at_ms: now,
+            },
+        )
         .unwrap();
     }
     log.flush().unwrap();
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute(
-        "UPDATE calls SET owner_pid = 2147483647 WHERE id='stale'",
-        [],
-    )
-    .unwrap();
+    conn.execute("UPDATE calls SET owner_pid = 2147483647 WHERE id='1'", [])
+        .unwrap();
     drop(conn);
     let reopened = CallLog::open(&path).unwrap();
-    assert_eq!(
-        reopened.get("stale").unwrap().unwrap().status,
-        "interrupted"
-    );
-    assert_eq!(reopened.get("live").unwrap().unwrap().status, "running");
+    let recovered = reopened.get("1").unwrap().unwrap();
+    assert_eq!(recovered.status, "unknown");
+    assert_eq!(recovered.error_code, None);
+    assert_eq!(reopened.get("2").unwrap().unwrap().status, "running");
 }
 
 #[test]
@@ -321,35 +441,28 @@ fn cleans_expired_finished_calls_on_startup_but_keeps_running_and_recent() {
         .unwrap()
         .as_millis() as i64;
     let day = 24 * 60 * 60 * 1000;
-    for id in [
-        "old",
-        "recent",
-        "long-running",
-        "recently-finished",
-        "interrupted",
-    ] {
-        log.start(CallStart {
-            id: id.into(),
-            model: None,
-            protocol: "messages".into(),
-            stream: false,
-            started_at_ms: now,
-        })
+    for id in ["1", "2", "3", "4", "5"] {
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: None,
+                api_path: "/v1/messages".into(),
+                stream: false,
+                started_at_ms: now,
+            },
+        )
         .unwrap();
     }
-    for id in ["old", "recent", "recently-finished"] {
+    for id in ["1", "2", "4"] {
         log.finish(CallUpdate {
+            observation: CallObservation::default(),
             id: id.into(),
             status: "success".into(),
             finished_at_ms: now,
-            duration_ms: 0,
             http_status: Some(200),
-            upstream_request_id: None,
-            upstream_response_id: None,
             input_tokens: None,
             output_tokens: None,
-            input_token_source: None,
-            output_token_source: None,
             error_code: None,
             error_message: None,
         })
@@ -358,27 +471,31 @@ fn cleans_expired_finished_calls_on_startup_but_keeps_running_and_recent() {
     log.flush().unwrap();
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1, finished_at_ms=?1 WHERE id='old'",
+        "UPDATE calls SET started_at_ms=?1, finished_at_ms=?1 WHERE id='1'",
         [now - 31 * day],
     )
     .unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1, finished_at_ms=?1 WHERE id='recent'",
+        "UPDATE calls SET started_at_ms=?1, finished_at_ms=?1 WHERE id='2'",
         [now - 29 * day],
     )
     .unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1 WHERE id IN ('long-running', 'recently-finished')",
+        "UPDATE calls SET started_at_ms=?1 WHERE id IN ('3', '4')",
         [now - 31 * day],
     )
     .unwrap();
-    conn.execute("UPDATE calls SET started_at_ms=?1,status='interrupted',finished_at_ms=NULL WHERE id='interrupted'", [now-31*day]).unwrap();
+    conn.execute(
+        "UPDATE calls SET started_at_ms=?1,status='5',finished_at_ms=NULL WHERE id='5'",
+        [now - 31 * day],
+    )
+    .unwrap();
     drop(conn);
     let reopened = CallLog::open(&path).unwrap();
     reopened.flush().unwrap();
-    assert!(reopened.get("old").unwrap().is_none());
-    assert!(reopened.get("interrupted").unwrap().is_none());
-    for id in ["recent", "long-running", "recently-finished"] {
+    assert!(reopened.get("1").unwrap().is_none());
+    assert!(reopened.get("5").unwrap().is_none());
+    for id in ["2", "3", "4"] {
         assert!(reopened.get(id).unwrap().is_some(), "{id} should remain");
     }
 }
@@ -390,8 +507,8 @@ fn expired_records_are_removed_in_multiple_background_batches() {
     log.flush().unwrap();
     let mut conn = rusqlite::Connection::open(&path).unwrap();
     let tx = conn.transaction().unwrap();
-    for n in 0..505 {
-        tx.execute("INSERT INTO calls (id,protocol,stream,started_at_ms,status,finished_at_ms) VALUES (?1,'messages',0,0,'success',0)", [format!("old-{n}")]).unwrap();
+    for _ in 0..505 {
+        tx.execute("INSERT INTO calls (api_path,stream,started_at_ms,status,finished_at_ms) VALUES ('/v1/messages',0,0,'success',0)", []).unwrap();
     }
     tx.commit().unwrap();
     drop(conn);
@@ -413,23 +530,89 @@ fn expired_records_are_removed_in_multiple_background_batches() {
 fn persists_proxy_output_timing_and_preserves_missing_values() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();
-    for id in ["with-output", "without-output"] {
-        log.start(CallStart {
-            id: id.into(),
-            model: Some("model".into()),
-            protocol: "chat_completions".into(),
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    for id in ["1", "2"] {
+        start_fixture(
+            &log,
+            &id,
+            CallStart {
+                model: Some("model".into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: now - 500,
+            },
+        )
+        .unwrap();
+    }
+    log.finish(CallUpdate {
+        id: "1".into(),
+        status: "success".into(),
+        finished_at_ms: now,
+        http_status: Some(200),
+        input_tokens: None,
+        output_tokens: None,
+        error_code: None,
+        error_message: None,
+        observation: CallObservation {
+            ttft_ms: Some(123),
+            first_output_ms: Some(123),
+            last_output_ms: Some(456),
+            timing_observed: true,
+            ..CallObservation::default()
+        },
+    })
+    .unwrap();
+    log.flush().unwrap();
+    drop(log);
+    let log = CallLog::open(&path).unwrap();
+    let stored = log.get("1").unwrap().unwrap();
+    assert_eq!(stored.ttft_ms, Some(123));
+    let without_output = log.get("2").unwrap().unwrap();
+    assert_eq!(without_output.ttft_ms, None);
+}
+#[test]
+fn sqlite_allocates_ids_without_reusing_deleted_ids() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calls.sqlite3");
+    let log = CallLog::open(&path).unwrap();
+    let call = CallStart {
+        model: Some("model".into()),
+        api_path: "/v1/chat/completions".into(),
+        stream: true,
+        started_at_ms: 0,
+    };
+    let first = log.reserve_client(call.clone()).unwrap();
+    assert_eq!(first, "1");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("DELETE FROM calls", []).unwrap();
+    let second = log.reserve_client(call).unwrap();
+    assert_eq!(second, "2");
+    assert!(log.get(&first).unwrap().is_none());
+    assert_eq!(log.get(&second).unwrap().unwrap().id, "2");
+}
+
+#[test]
+fn duration_is_unknown_without_ordered_timestamps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("calls.sqlite3");
+    let log = CallLog::open(&path).unwrap();
+    let id = log
+        .reserve_client(CallStart {
+            model: None,
+            api_path: "/v1/chat/completions".into(),
             stream: true,
             started_at_ms: 1000,
         })
         .unwrap();
-    }
-    log.set_output_observation("with-output".into(), Some(123), Some(456), true, None, None)
-        .unwrap();
-    log.flush().unwrap();
-    drop(log);
-    let log = CallLog::open(&path).unwrap();
-    let stored = log.get("with-output").unwrap().unwrap();
-    assert_eq!(stored.ttft_ms, Some(123));
-    let without_output = log.get("without-output").unwrap().unwrap();
-    assert_eq!(without_output.ttft_ms, None);
+    assert_eq!(log.get(&id).unwrap().unwrap().duration_ms, None);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute(
+        "UPDATE calls SET status='success', finished_at_ms=999 WHERE id=?1",
+        [&id],
+    )
+    .unwrap();
+    assert_eq!(log.get(&id).unwrap().unwrap().duration_ms, None);
 }

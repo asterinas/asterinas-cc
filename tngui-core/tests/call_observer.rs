@@ -37,6 +37,11 @@ fn truncated_stream_is_not_success_even_with_http_200() {
     assert_eq!(got.http_status, Some(200));
     assert_eq!(got.status, "interrupted");
     assert_eq!(got.output_tokens, None);
+    assert_eq!(
+        got.error_code.as_deref(),
+        Some("client_response_delivery_failed")
+    );
+    assert_eq!(got.error_message.as_deref(), Some("响应未完整返回"));
 }
 #[test]
 fn normal_json_response_and_http_error_are_classified() {
@@ -78,74 +83,30 @@ fn incomplete_or_non_json_non_stream_is_not_success() {
 
 #[test]
 fn protocol_error_event_does_not_count_as_success_even_with_terminal_marker() {
-    let data = "event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"private content\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    let data = "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"provider_unavailable\",\"message\":\"private content\"}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let got = observe("messages", &chunked(data));
     assert_eq!(got.status, "failure");
-    assert!(!got.error_message.unwrap().contains("private content"));
+    assert_eq!(got.error_code.as_deref(), Some("provider_unavailable"));
+    assert_eq!(got.error_message.as_deref(), Some("private content"));
+
+    let responses = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"ServerError\",\"message\":\"private content\"}}}\n\n";
+    let got = observe("responses", &chunked(responses));
+    assert_eq!(got.status, "failure");
+    assert_eq!(got.error_code.as_deref(), Some("ServerError"));
+    assert_eq!(got.error_message.as_deref(), Some("private content"));
 }
 
 #[test]
-fn keeps_safe_upstream_request_id_without_copying_untrusted_header_text() {
-    let mut o = ResponseObserver::new("chat_completions", false);
-    let body = r#"{"choices":[{"finish_reason":"stop"}]}"#;
-    let wire = format!(
-        "HTTP/1.1 200 OK\r\nX-Request-Id: req-abc_123\r\nContent-Length: {}\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    o.feed(wire.as_bytes());
-    assert_eq!(
-        o.finish(true).upstream_request_id.as_deref(),
-        Some("req-abc_123")
-    );
-    let mut o = ResponseObserver::new("chat_completions", false);
-    let wire = format!(
-        "HTTP/1.1 200 OK\r\nX-Request-Id: secret with spaces\r\nContent-Length: {}\r\n\r\n{}",
-        body.len(),
-        body
-    );
-    o.feed(wire.as_bytes());
-    assert_eq!(o.finish(true).upstream_request_id, None);
-}
-
-#[test]
-fn compressed_or_oversized_response_is_reported_as_unknown() {
+fn unsupported_response_encoding_reports_a_local_failure() {
     let mut o = ResponseObserver::new("chat_completions", false);
     o.feed(b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 4\r\n\r\ndata");
-    assert_eq!(o.finish(true).status, "unknown");
-}
-
-#[test]
-fn upstream_request_id_never_echoes_a_request_credential() {
-    let mut o = ResponseObserver::new("chat_completions", false);
-    o.protect_credentials(vec!["sk-secret-123".into()]);
-    let body = r#"{"choices":[{"finish_reason":"stop"}]}"#;
-    let wire = format!(
-        "HTTP/1.1 200 OK\r\nX-Request-Id: sk-secret-123\r\nContent-Length: {}\r\n\r\n{}",
-        body.len(),
-        body
+    let got = o.finish(true);
+    assert_eq!(got.status, "failure");
+    assert_eq!(
+        got.error_code.as_deref(),
+        Some("client_response_delivery_failed")
     );
-    o.feed(wire.as_bytes());
-    assert_eq!(o.finish(true).upstream_request_id, None);
-}
-
-#[test]
-fn records_response_ids_from_all_three_stream_protocols() {
-    let chat = "data: {\"id\":\"chatcmpl-123\",\"choices\":[{\"delta\":{}}]}\n\ndata: [DONE]\n\n";
-    let messages = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-123\",\"usage\":{\"input_tokens\":4,\"output_tokens\":0}}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
-    let responses = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-123\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n";
-    for (protocol, data, expected) in [
-        ("chat_completions", chat, "chatcmpl-123"),
-        ("messages", messages, "msg-123"),
-        ("responses", responses, "resp-123"),
-    ] {
-        assert_eq!(
-            observe(protocol, &chunked(data))
-                .upstream_response_id
-                .as_deref(),
-            Some(expected)
-        );
-    }
+    assert_eq!(got.error_message.as_deref(), Some("响应无法解析"));
 }
 
 #[test]
@@ -158,8 +119,9 @@ fn messages_start_zero_is_not_actual_output_usage_when_interrupted() {
 }
 
 #[test]
-fn captures_safe_structured_error_from_json_when_stream_was_requested() {
-    let body = r#"{"error":{"type":"BadRequestError","code":400,"message":"private prompt must not be stored"}}"#;
+fn captures_structured_error_from_json_when_stream_was_requested() {
+    let body =
+        r#"{"error":{"type":"BadRequestError","code":400,"message":"Invalid request options"}}"#;
     let wire = format!(
         "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
         body.len(),
@@ -172,9 +134,77 @@ fn captures_safe_structured_error_from_json_when_stream_was_requested() {
     let got = o.finish(true);
     assert_eq!(got.status, "failure");
     assert_eq!(got.error_code.as_deref(), Some("400"));
-    let message = got.error_message.unwrap();
-    assert!(message.contains("BadRequestError"));
-    assert!(!message.contains("private prompt"));
+    assert_eq!(
+        got.error_message.as_deref(),
+        Some("Invalid request options")
+    );
+}
+
+#[test]
+fn keeps_error_codes_as_received_for_all_protocols() {
+    let cases = [
+        (
+            r#"{"code":"HttpCipherTextBadResponse","message":"upstream detail (401 Unauthorized): private content"}"#,
+            Some("HttpCipherTextBadResponse"),
+        ),
+        (
+            r#"{"code":"NewGatewayError","message":"private content"}"#,
+            Some("NewGatewayError"),
+        ),
+        (
+            r#"{"error":{"code":"invalid_api_key","message":"private content"}}"#,
+            Some("invalid_api_key"),
+        ),
+        (
+            r#"{"error":{"code":"模型不可用 / 1061"}}"#,
+            Some("模型不可用 / 1061"),
+        ),
+        (r#"{"error":{"code":""}}"#, None),
+        (r#"{"message":"private content"}"#, None),
+    ];
+    for protocol in ["chat_completions", "responses", "messages"] {
+        for (body, expected) in cases {
+            let wire = format!(
+                "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            let mut observer = ResponseObserver::new(protocol, true);
+            for chunk in wire.as_bytes().chunks(7) {
+                observer.feed(chunk);
+            }
+            let got = observer.finish(true);
+            assert_eq!(got.http_status, Some(502));
+            assert_eq!(got.status, "failure");
+            assert_eq!(got.error_code.as_deref(), expected);
+            let expected_message = serde_json::from_str::<serde_json::Value>(body).unwrap();
+            assert_eq!(
+                got.error_message.as_deref(),
+                expected_message
+                    .pointer("/error/message")
+                    .or_else(|| expected_message.get("message"))
+                    .and_then(|v| v.as_str())
+            );
+        }
+    }
+}
+
+#[test]
+fn error_message_preserves_line_breaks_and_full_text() {
+    let message = format!(
+        "  Validation rejected\n{}  ",
+        "Diagnostic detail. ".repeat(40)
+    );
+    let body = serde_json::json!({"code": "InvalidRequest", "message": message});
+    let body = body.to_string();
+    let wire = format!(
+        "HTTP/1.1 401 Unauthorized\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut observer = ResponseObserver::new("chat_completions", true);
+    observer.feed(wire.as_bytes());
+    let result = observer.finish(true);
+    assert_eq!(result.error_code.as_deref(), Some("InvalidRequest"));
+    assert_eq!(result.error_message.as_deref(), Some(message.as_str()));
 }
 
 #[test]
@@ -279,26 +309,9 @@ fn records_only_real_stream_text_or_reasoning_as_proxy_output() {
 }
 
 #[test]
-fn captures_explicit_reasoning_usage_without_inventing_missing_values() {
-    let known = observe(
-        "chat_completions",
-        &chunked(
-            "data: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
-        ),
-    );
-    assert_eq!(known.output_reasoning_tokens, Some(0));
-    let absent = observe(
-        "chat_completions",
-        &chunked("data: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n"),
-    );
-    assert_eq!(absent.output_reasoning_tokens, None);
-}
-
-#[test]
 fn tool_output_cannot_be_counted_as_visible_text_throughput() {
     let events = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"abc\"}}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":10,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n";
     let got = observe("chat_completions", &chunked(events));
-    assert_eq!(got.output_reasoning_tokens, Some(0));
     assert_eq!(got.rate_output_issue.as_deref(), Some("tool_output"));
 }
 
@@ -335,7 +348,6 @@ fn detects_effective_output_for_responses_and_messages_without_counting_metadata
 fn responses_multiple_output_items_do_not_mix_token_speed() {
     let events = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"a\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"b\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n";
     let got = observe("responses", &chunked(events));
-    assert_eq!(got.output_reasoning_tokens, Some(0));
     assert_eq!(got.rate_output_issue.as_deref(), Some("multiple_outputs"));
 }
 
@@ -368,20 +380,18 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
     let chat = observe(
         "chat_completions",
         &chunked(
-            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"thought\",\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":2}}}\n\ndata: [DONE]\n\n",
         ),
     );
     assert_eq!(chat.output_tokens, Some(3));
-    assert_eq!(chat.output_reasoning_tokens, Some(0));
     assert_eq!(chat.rate_output_issue, None);
     let responses = observe(
         "responses",
         &chunked(
-            "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"hi\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n",
+            "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"reasoning\",\"encrypted_content\":\"opaque\"}}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"hi\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":2}}}}\n\n",
         ),
     );
     assert_eq!(responses.output_tokens, Some(3));
-    assert_eq!(responses.output_reasoning_tokens, Some(0));
     assert_eq!(responses.rate_output_issue, None);
     let messages = observe(
         "messages",
@@ -390,7 +400,6 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
         ),
     );
     assert_eq!(messages.output_tokens, Some(3));
-    assert_eq!(messages.output_reasoning_tokens, None);
     assert_eq!(messages.rate_output_issue, None);
     let tool = observe(
         "chat_completions",
@@ -398,7 +407,6 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
         ),
     );
-    assert_eq!(tool.output_reasoning_tokens, Some(0));
     assert_eq!(tool.rate_output_issue.as_deref(), Some("tool_output"));
     let audio = observe(
         "chat_completions",
@@ -416,14 +424,12 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
             "data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
         ),
     );
-    assert_eq!(
-        redacted.rate_output_issue.as_deref(),
-        Some("hidden_reasoning")
-    );
+    assert_eq!(redacted.output_tokens, Some(3));
+    assert_eq!(redacted.rate_output_issue, None);
 }
 
 #[test]
-fn unverifiable_choice_and_reasoning_shapes_are_never_treated_as_text_only() {
+fn unverifiable_choice_and_content_shapes_are_reported() {
     let cases = [
         (
             "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
@@ -432,10 +438,6 @@ fn unverifiable_choice_and_reasoning_shapes_are_never_treated_as_text_only() {
         (
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}]}\n\n",
             "unobserved_output",
-        ),
-        (
-            "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"thinking\"}}]}\n\n",
-            "reasoning_unverified",
         ),
     ];
     for (event, expected) in cases {
@@ -460,14 +462,10 @@ fn response_item_identity_change_cannot_be_mixed_even_with_same_index() {
 }
 
 #[test]
-fn reasoning_breakdown_must_match_the_same_output_usage_update() {
+fn latest_output_total_is_kept_when_reasoning_details_disappear() {
     let events = "data: {\"choices\":[],\"usage\":{\"completion_tokens\":2,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":5,\"completion_tokens_details\":null}}\n\ndata: [DONE]\n\n";
     let result = observe("chat_completions", &chunked(events));
     assert_eq!(result.output_tokens, Some(5));
-    assert_eq!(
-        result.output_reasoning_tokens, None,
-        "上一个用量帧的明细不能证明后一个累计值"
-    );
 }
 
 #[test]
@@ -475,7 +473,6 @@ fn output_usage_before_last_visible_delta_cannot_prove_final_coverage() {
     let events = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"b\"}}]}\n\ndata: [DONE]\n\n";
     let result = observe("chat_completions", &chunked(events));
     assert_eq!(result.output_tokens, Some(3));
-    assert_eq!(result.output_reasoning_tokens, Some(0));
     assert_eq!(
         result.rate_output_issue.as_deref(),
         Some("usage_before_last_output")

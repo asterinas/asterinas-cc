@@ -99,6 +99,8 @@ async fn ui_chat_usage_is_recorded_from_the_stream_by_the_proxy() {
         log.flush().unwrap();
         let page = log.list(&CallFilter::default()).unwrap();
         if let Some(row) = page.items.first().filter(|row| row.status == "success") {
+            assert_eq!(row.id, "1");
+            assert_eq!(row.api_path, "/v1/chat/completions");
             assert_eq!((row.input_tokens, row.output_tokens), (Some(12), Some(5)));
             break;
         }

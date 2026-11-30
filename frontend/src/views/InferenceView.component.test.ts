@@ -232,7 +232,7 @@ async function completeChatTurn(wrapper: VueWrapper, text: string, answer = "回
   await nextTick();
 }
 
-/** 通过进程内状态覆盖暂时隐藏的 Agent 路径。 */
+/** 为只验证 Agent 后续行为的用例预选模式。 */
 async function switchToAgentMode(): Promise<void> {
   useInferenceConfig().selectRunMode("agent");
   await nextTick();
@@ -1071,7 +1071,7 @@ describe("InferenceView", () => {
     expect(second.text()).toContain("发送一条消息，开始多轮密态推理验证");
   });
 
-  it("renders 新会话 left of the model dropdown and hides the built-in Agent entry", async () => {
+  it("renders 新会话 left of the model dropdown and shows the run mode switch", async () => {
     const wrapper = await mountAndLoadModels(["layout-model"]);
     const toolbar = wrapper.get(".chat-toolbar");
     const children = Array.from(toolbar.element.children);
@@ -1082,7 +1082,7 @@ describe("InferenceView", () => {
 
     const composer = wrapper.get(".chat-composer");
     expect(composer.find(".reset-button").exists()).toBe(false);
-    expect(composer.find('[aria-label="运行模式"]').exists()).toBe(false);
+    expect(composer.get('button[aria-label="运行模式"]').attributes("aria-checked")).toBe("false");
     expect(useInferenceConfig().runMode.value).toBe("chat");
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
@@ -1110,7 +1110,8 @@ describe("InferenceView", () => {
     const composer = wrapper.get(".chat-composer");
     expect(composer.find("button.send-button").exists()).toBe(true);
     const children = Array.from(composer.element.children);
-    expect(children[0].classList.contains("prompt-textarea")).toBe(true);
+    expect(children[0].classList.contains("run-mode-control")).toBe(true);
+    expect(children[1].classList.contains("prompt-textarea")).toBe(true);
     expect(children[children.length - 1].classList.contains("send-button")).toBe(true);
   });
 
@@ -1202,7 +1203,9 @@ describe("InferenceView", () => {
     await completeChatTurn(wrapper, "第一轮", "第一轮回答");
 
     expect(useInferenceConfig().runMode.value).toBe("chat");
-    await switchToAgentMode();
+    const modeSwitch = wrapper.get('button[aria-label="运行模式"]');
+    await modeSwitch.trigger("click");
+    expect(modeSwitch.attributes("aria-checked")).toBe("true");
     expect(useInferenceConfig().runMode.value).toBe("agent");
     // 切换模式不清空上下文。
     expect(useInferenceConfig().toRequestMessages()).toEqual([
@@ -1230,6 +1233,9 @@ describe("InferenceView", () => {
     capture.resolveAgent({ stopped: false, messages: [{ role: "assistant", content: "Agent 回答" }] });
     await flushPromises();
     await nextTick();
+    await modeSwitch.trigger("click");
+    expect(modeSwitch.attributes("aria-checked")).toBe("false");
+    expect(useInferenceConfig().runMode.value).toBe("chat");
     expect(useInferenceConfig().toRequestMessages()).toEqual([
       { role: "user", content: "第一轮" },
       { role: "assistant", content: "第一轮回答" },

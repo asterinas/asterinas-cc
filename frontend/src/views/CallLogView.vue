@@ -28,7 +28,8 @@ const windowStart = ref(0);
 const windowEnd = ref(0);
 const appliedBucketMs = ref(60 * 60_000);
 const appliedStream = ref<boolean | undefined>(undefined);
-const selectedBucket = ref<number | null>(null);
+const selectedBucketIndex = ref<number | null>(null);
+const hoveredBucketIndex = ref<number | null>(null);
 const loading = ref(false);
 const error = ref("");
 const collectionWarning = ref("");
@@ -47,10 +48,11 @@ const status = ref("");
 const mode = ref("");
 const page = ref(1);
 const pageSize = 10;
-let timer: number | undefined;
 let searchTimer: number | undefined;
 let chartObserver: ResizeObserver | undefined;
 let sequence = 0;
+let listSequence = 0;
+let activeListFilter: CallFilter | undefined;
 let previousWindowTotal: number | null = null;
 const chartElement = ref<SVGElement | null>(null);
 const shellElement = ref<HTMLElement | null>(null);
@@ -75,26 +77,29 @@ const timeline = computed<Bucket[]>(() => {
   if (!performance.value || windowStart.value >= windowEnd.value) return [];
   const interval = appliedBucketMs.value;
   const occupied = new Map(performance.value.buckets.map((bucket) => [bucket.start_ms, bucket]));
-  const first = Math.floor(windowStart.value / interval) * interval;
+  const anchor = performance.value.buckets[0]?.start_ms ?? windowEnd.value;
+  const first = anchor + Math.floor((windowStart.value - anchor) / interval) * interval;
   const buckets: Bucket[] = [];
   for (let start = first; start < windowEnd.value; start += interval) {
     buckets.push(occupied.get(start) ?? {
       start_ms: start, success: 0, failure: 0, cancelled: 0, running: 0, unknown: 0,
       success_rate: null, ttft: emptyPercentiles, proxy_tps: emptyPercentiles,
-      proxy_itl: emptyPercentiles, rate_excluded: {},
+      proxy_itl: emptyPercentiles,
     });
   }
   return buckets;
 });
-const selectedPeriod = computed(() => timeline.value.find((b) => b.start_ms === selectedBucket.value) ?? timeline.value.at(-1));
+const selectedPeriod = computed(() => {
+  const active = hoveredBucketIndex.value ?? selectedBucketIndex.value;
+  return (active === null ? undefined : timeline.value[active])
+    ?? timeline.value.filter((bucket) => (metric.value === "success" ? bucket.success_rate : bucketStats(bucket).p50) !== null).at(-1)
+    ?? timeline.value.at(-1);
+});
 const selectedIndex = computed(() => Math.max(0, timeline.value.findIndex((b) => b.start_ms === selectedPeriod.value?.start_ms)));
-const selectedRange = computed(() => selectedPeriod.value ? {
-  start: Math.max(windowStart.value, selectedPeriod.value.start_ms),
-  end: Math.min(windowEnd.value, selectedPeriod.value.start_ms + appliedBucketMs.value),
-} : null);
+const selectedRange = computed(() => chartPoints.value[selectedIndex.value] ?? null);
 const axisTicks = computed(() => Array.from({ length: 5 }, (_, i) => {
   const at = windowStart.value + (windowEnd.value - windowStart.value) * i / 4;
-  return rangeHours.value === "168" ? shortDate.format(at) : clock.format(at);
+  return { x: chartX(at), label: rangeHours.value === "168" ? shortDate.format(at) : clock.format(at) };
 }));
 function chartX(at: number) {
   const range = Math.max(1, windowEnd.value - windowStart.value);
@@ -105,32 +110,29 @@ const selectedHighlight = computed(() => {
   const { start, end } = selectedRange.value;
   return { x: chartX(start), width: Math.max(0, chartX(end) - chartX(start)) };
 });
-function selectBucketIndex(index: number) { selectedBucket.value = timeline.value[index]?.start_ms ?? null; }
+function selectBucketIndex(index: number) {
+  hoveredBucketIndex.value = null;
+  selectedBucketIndex.value = timeline.value[index] ? index : null;
+}
 const rateReasons: Record<string, string> = {
-  not_stream: "不适用：非流式调用",
   not_success: "不可计算：调用未完整成功",
   tool_output: "不可计算：输出包含工具调用",
   multiple_outputs: "不可计算：存在多个输出通道",
   output_identity_unverified: "不可计算：输出通道标识缺失",
   unobserved_output: "不可计算：存在未计时的输出类型",
-  hidden_reasoning: "不可计算：存在不可见的思考内容",
   prior_output_unverified: "不可计算：无法确认全部有效输出来自同一响应",
   missing_usage: "不可计算：上游未提供输出 Token 用量",
   usage_before_last_output: "不可计算：用量早于最后一次有效输出",
   output_evidence_missing: "不可计算：缺少完整输出类型观察记录",
-  reasoning_breakdown_missing: "不可计算：上游未提供思考 Token 明细",
-  reasoning_unverified: "不可计算：思考 Token 与可见输出无法确认一致",
   missing_output_timing: "不可计算：缺少首末有效输出时间",
   insufficient_output_interval: "不可计算：有效输出间隔不足",
   insufficient_output_tokens: "不可计算：输出 Token 数不足",
 };
-function rateExclusions(counts: Record<string, number> | undefined) {
-  return Object.entries(counts ?? {}).map(([reason, count]) => `${rateReasons[reason] ?? '速率资格未知'} ${count} 次`).join('；');
-}
 const selectedRate = computed(() => {
   const rate = selected.value?.rate;
-  if (!rate) return { reason: "不可计算：缺少后端速率资格结果" };
-  if (rate.reason) return { reason: rateReasons[rate.reason] ?? "不可计算：速率资格未知" };
+  if (!rate || rate.reason) {
+    return { reason: rateReasons[rate?.reason ?? ""] ?? "不可计算：缺少速率数据" };
+  }
   return { tps: rate.tps, itl: rate.itl_ms_per_token, estimated: rate.first_chunk_estimated };
 });
 const bucketMs = computed(() => rangeHours.value === "1" ? 5 * 60_000 : rangeHours.value === "24" ? 60 * 60_000 : 6 * 60 * 60_000);
@@ -178,12 +180,11 @@ function seriesPath(series: "y" | "y95") {
 const chartHasValues = computed(() => chartPoints.value.some(point => point.y !== null || point.y95 !== null));
 const metricName = computed(() => metricTitles[metric.value]);
 const metricUnit = computed(() => units[metric.value]);
-const labels: Record<string, string> = { running: "进行中", success: "成功", failure: "失败", interrupted: "中断", cancelled: "主动取消", unknown: "未知" };
+const labels: Record<string, string> = { running: "进行中", success: "成功", failure: "失败", interrupted: "中断", cancelled: "主动取消", unknown: "结果未知" };
 function callResult(record: CallRecord): CallRecord["status"] {
   if (record.status !== "interrupted") return record.status;
   return record.error_code === "process_stopped" ? "unknown" : "failure";
 }
-const paths: Record<string, string> = { chat_completions: "/v1/chat/completions", responses: "/v1/responses", messages: "/v1/messages" };
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 const clockWithSeconds = new Intl.DateTimeFormat("zh-CN", {
   hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
@@ -196,61 +197,87 @@ const aggregation = computed(() => rangeHours.value === "1" ? "5 分钟" : range
 function time(value: number | null) { return value == null ? "—" : new Date(value).toLocaleString("zh-CN", { hour12: false }); }
 function recordTime(value: number) { return `${shortDate.format(value)} ${clockWithSeconds.format(value)}`; }
 function token(value: number | null) { return value == null ? "未知" : value.toLocaleString("zh-CN"); }
-function tokenSource(value: string | null) { return value === 'upstream_usage' ? '上游响应 usage' : '未知'; }
 function duration(value: number | null) {
   if (value == null) return "—";
   return value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`;
+}
+function totalDuration(call: CallRecord) {
+  if (call.duration_ms != null) return duration(call.duration_ms);
+  return call.status === "running" ? "尚未结束" : "未知";
 }
 function metricValue(value: number | null, kind: Metric) {
   if (value == null) return "无数据";
   if (kind === "proxy") return duration(value);
   return kind === "success" ? `${value.toFixed(2)}%` : `${value.toFixed(1)} ${units[kind]}`;
 }
-function filter(): CallFilter {
+function filter(end: number): CallFilter {
   return {
-    from_ms: Date.now() - Number(rangeHours.value) * 60 * 60 * 1000,
+    from_ms: end - Number(rangeHours.value) * 60 * 60 * 1000,
+    to_ms: end,
     model: model.value.trim() || undefined,
     model_exact: model.value ? true : undefined,
+    stream: mode.value === "" ? undefined : mode.value === "stream",
+  };
+}
+function withListFilters(currentFilter: CallFilter): CallFilter {
+  return {
+    ...currentFilter,
     list_query: listQuery.value.trim() || undefined,
     status: status.value || undefined,
-    stream: mode.value === "" ? undefined : mode.value === "stream",
-    offset: (page.value - 1) * pageSize,
+    offset: 0,
     limit: pageSize,
   };
 }
-async function refresh(showLoading = true) {
-  const current = ++sequence;
-  const currentFilter = filter();
-  const currentBucketMs = bucketMs.value;
-  const end = Date.now();
-  currentFilter.to_ms = end;
-  windowStart.value = currentFilter.from_ms ?? end;
-  windowEnd.value = end;
-  appliedBucketMs.value = currentBucketMs;
-  appliedStream.value = currentFilter.stream;
-  if (showLoading) loading.value = true;
+async function loadList(currentFilter: CallFilter, targetPage: number) {
+  const current = ++listSequence;
+  loading.value = true;
   try {
-    const result = await listCalls(currentFilter);
-    if (current !== sequence) return;
-    items.value = result.items; total.value = result.total;
-    if (previousWindowTotal !== null && previousWindowTotal !== result.window_total) void refreshModels();
-    previousWindowTotal = result.window_total;
-    windowTotal.value = result.window_total; windowSuccess.value = result.window_success; windowFailure.value = result.window_failure; error.value = "";
+    let result = await listCalls(currentFilter);
+    if (current !== listSequence) return;
+    if (targetPage > 1 && result.total <= (currentFilter.offset ?? 0)) {
+      result = await listCalls({ ...currentFilter, offset: 0 });
+      if (current !== listSequence) return;
+      targetPage = 1;
+    }
+    items.value = result.items;
+    total.value = result.total;
+    page.value = targetPage;
+    error.value = "";
+    return result;
   } catch (e) {
-    if (current !== sequence) return;
+    if (current !== listSequence) return;
     error.value = `加载失败：${String(e)}`;
   } finally {
-    if (current === sequence) loading.value = false;
+    if (current === listSequence) loading.value = false;
+  }
+}
+async function refresh() {
+  const current = ++sequence;
+  const end = Date.now();
+  const currentFilter = filter(end);
+  const currentBucketMs = bucketMs.value;
+  activeListFilter = withListFilters(currentFilter);
+  const result = await loadList(activeListFilter, 1);
+  if (current !== sequence) return;
+  if (result) {
+    if (previousWindowTotal !== null && previousWindowTotal !== result.window_total) void refreshModels();
+    previousWindowTotal = result.window_total;
+    windowTotal.value = result.window_total;
+    windowSuccess.value = result.window_success;
+    windowFailure.value = result.window_failure;
   }
   try {
     const value = await getCallPerformance(currentFilter, currentBucketMs);
     if (current !== sequence) return;
+    windowStart.value = currentFilter.from_ms ?? end;
+    windowEnd.value = end;
+    appliedBucketMs.value = currentBucketMs;
+    appliedStream.value = currentFilter.stream;
     performance.value = value;
     windowSuccess.value = value.success;
     windowFailure.value = value.failure;
     windowTotal.value = value.success + value.failure + value.cancelled + value.running + value.unknown;
     performanceError.value = "";
-    if (selectedBucket.value !== null && !timeline.value.some((b) => b.start_ms === selectedBucket.value)) selectedBucket.value = null;
   } catch (e) {
     if (current !== sequence) return;
     performance.value = null;
@@ -262,14 +289,31 @@ async function refresh(showLoading = true) {
       ? `日志可能不完整：写入失败 ${state.write_failures} 次，采集事件丢失 ${state.dropped_events} 次。` : "";
   } catch { collectionWarning.value = "日志采集状态不可用。"; }
 }
-function search() { if (searchTimer) window.clearTimeout(searchTimer); page.value = 1; void refresh(); }
-function changeRange() { selectedBucket.value = null; search(); }
-function scheduleSearch() { if (searchTimer) window.clearTimeout(searchTimer); searchTimer = window.setTimeout(search, 250); }
+function search() { if (searchTimer) window.clearTimeout(searchTimer); void refresh(); }
+function changeRange() { hoveredBucketIndex.value = null; selectedBucketIndex.value = null; search(); }
+function searchRecords() {
+  if (searchTimer) window.clearTimeout(searchTimer);
+  if (!activeListFilter) return;
+  activeListFilter = withListFilters(activeListFilter);
+  void loadList(activeListFilter, 1);
+}
+function scheduleSearch() { if (searchTimer) window.clearTimeout(searchTimer); searchTimer = window.setTimeout(searchRecords, 250); }
 async function refreshModels() {
   try { historicalModels.value = await listCallModels(); modelsError.value = ''; }
   catch { modelsError.value = '历史模型加载失败'; }
 }
-function move(delta: number) { page.value = Math.min(pages.value, Math.max(1, page.value + delta)); void refresh(); }
+async function move(delta: number) {
+  if (loading.value || error.value || !activeListFilter) return;
+  const targetPage = Math.min(pages.value, Math.max(1, page.value + delta));
+  if (targetPage === page.value) return;
+  const offset = (targetPage - 1) * pageSize;
+  await loadList({ ...activeListFilter, offset }, targetPage);
+}
+function switchTab(tab: typeof activeTab.value) {
+  if (activeTab.value === tab) return;
+  activeTab.value = tab;
+  search();
+}
 function closeDialog() {
   const trigger = returnFocus;
   selected.value = null;
@@ -300,8 +344,8 @@ async function openDetail(id: string, event: MouseEvent) {
   }
   catch (e) { detailError.value = `详情加载失败：${String(e)}`; }
 }
-onMounted(() => { void refresh(); void refreshModels(); timer = window.setInterval(() => { void refresh(false); }, 5000); });
-onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer) window.clearTimeout(searchTimer); chartObserver?.disconnect(); sequence++; });
+onMounted(() => { void refresh(); void refreshModels(); });
+onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chartObserver?.disconnect(); sequence++; listSequence++; });
 </script>
 
 <template>
@@ -336,8 +380,8 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
         <span v-if="modelsError" class="model-error" role="status">{{ modelsError }}</span>
       </form>
       <div class="tabs" role="tablist" aria-label="调用信息视图">
-        <button id="call-overview-tab" role="tab" type="button" aria-controls="call-overview" :aria-selected="activeTab === 'overview'" @click="activeTab = 'overview'">性能概览</button>
-        <button id="call-records-tab" role="tab" type="button" data-test="records-tab" aria-controls="call-records" :aria-selected="activeTab === 'records'" @click="activeTab = 'records'">调用记录</button>
+        <button id="call-overview-tab" role="tab" type="button" aria-controls="call-overview" :aria-selected="activeTab === 'overview'" @click="switchTab('overview')">性能概览</button>
+        <button id="call-records-tab" role="tab" type="button" data-test="records-tab" aria-controls="call-records" :aria-selected="activeTab === 'records'" @click="switchTab('records')">调用记录</button>
         <span>窗口内 {{ token(windowTotal) }} 次调用 · {{ token(windowSuccess) }} 成功 / {{ token(windowFailure) }} 失败</span>
       </div>
       <section v-show="activeTab === 'overview'" id="call-overview" role="tabpanel" class="metrics" aria-labelledby="call-overview-tab">
@@ -376,7 +420,7 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
               :aria-pressed="metric === 'success'" aria-label="查看成功率历史趋势" @click="metric = 'success'"
             >
               <span>成功率<small>调用完整完成</small></span>
-              <b>{{ performance.success_rate?.toFixed(2) ?? '—' }}<small>%</small></b>
+              <b>{{ performance.success_rate?.toFixed(2) ?? '无数据' }}<small v-if="performance.success_rate != null">%</small></b>
               <small>{{ token(performance.success) }} / {{ token(performance.success + performance.failure) }} 次计入统计</small>
               <small>
                 另 {{ token(performance.cancelled) }} 次主动取消 / {{ token(performance.running) }} 次进行中
@@ -397,6 +441,7 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
               <svg
                 ref="chartElement" :viewBox="'0 0 ' + chartWidth + ' 208'" preserveAspectRatio="none"
                 class="history-chart" role="img" :aria-label="metricName + '历史趋势'"
+                @pointerleave="hoveredBucketIndex = null"
               >
                 <rect
                   v-if="selectedHighlight" data-test="selected-bucket" :x="selectedHighlight.x"
@@ -413,24 +458,32 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
                 <path v-if="hasP95" :d="seriesPath('y95')" fill="none" stroke="#69bfc7" stroke-width="1.5" stroke-dasharray="5 4" />
                 <template v-for="(point, i) in chartPoints" :key="timeline[i].start_ms">
                   <circle
-                    v-if="point.y !== null && (i === selectedIndex || (chartPoints[i-1]?.y == null && chartPoints[i+1]?.y == null))"
-                    :cx="point.x" :cy="point.y" r="3.5" fill="#4c96f3" stroke="#fff" stroke-width="1.5"
+                    v-if="point.y !== null"
+                    :cx="point.x" :cy="point.y" :r="i === selectedIndex ? 4 : 3" fill="#4c96f3" stroke="#fff" stroke-width="1.5"
                   />
                   <circle
-                    v-if="point.y95 !== null && (i === selectedIndex || (chartPoints[i-1]?.y95 == null && chartPoints[i+1]?.y95 == null))"
-                    :cx="point.x" :cy="point.y95" r="3" fill="#69bfc7" stroke="#fff" stroke-width="1.5"
+                    v-if="point.y95 !== null && point.y95 !== point.y"
+                    :cx="point.x" :cy="point.y95" :r="i === selectedIndex ? 3.5 : 3" fill="#69bfc7" stroke="#fff" stroke-width="1.5"
                   />
                   <rect
                     :x="chartX(point.start)" :y="plotTop" :width="chartX(point.end) - chartX(point.start)"
                     :height="plotBottom - plotTop" fill="transparent" :data-bucket-start="timeline[i].start_ms"
                     :aria-label="'查看 ' + time(point.start) + ' 时段' + (point.y === null ? '，无有效指标' : '')"
-                    @pointerenter="selectBucketIndex(i)" @click="selectBucketIndex(i)"
+                    @pointerenter="hoveredBucketIndex = i" @click="selectBucketIndex(i)"
                   />
                 </template>
+                <g class="history-axis" aria-hidden="true">
+                  <path
+                    v-if="selectedHighlight"
+                    :d="`M${selectedHighlight.x},${plotBottom} v4 h${selectedHighlight.width} v-4`"
+                    fill="none" stroke="#76a8e8" stroke-width="1.5"
+                  />
+                  <text
+                    v-for="(tick, i) in axisTicks" :key="i" :x="tick.x" y="201"
+                    :text-anchor="i === 0 ? 'start' : i === axisTicks.length - 1 ? 'end' : 'middle'"
+                  >{{ tick.label }}</text>
+                </g>
               </svg>
-              <div class="history-axis" aria-hidden="true">
-                <span v-for="(tick, i) in axisTicks" :key="i" :style="{ left: i * 25 + '%' }">{{ tick }}</span>
-              </div>
               <p v-if="!chartHasValues" class="chart-empty">
                 {{ appliedStream === false && metric !== 'success' ? '非流式没有此项流式计量值，可查看成功率及调用总耗时。' : '当前筛选条件没有有效性能样本。' }}
               </p>
@@ -446,7 +499,6 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
                 <template v-if="selectedPeriod.unknown"> / 未知 {{ token(selectedPeriod.unknown) }}</template>
               </span>
             </div>
-            <p v-if="selectedPeriod && rateExclusions(selectedPeriod.rate_excluded)" class="metric-note">该时段未计入速率：{{ rateExclusions(selectedPeriod.rate_excluded) }}</p>
             <label class="bucket-slider">
               查看时段
               <input
@@ -460,18 +512,17 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
           </section>
           <p class="metric-note">
             性能分位数只统计成功、完整且满足计量条件的流式请求。成功率分母为成功与失败。
-            ITL 为按 Token 数均摊的估算值，P95 是请求均摊值的分位数。时段无有效样本时留空。
+            ITL 为按 Token 数均摊的估算值，P95 是请求均摊值的分位数。空时段显示无数据，曲线在该时段断开。
           </p>
-          <p v-if="rateExclusions(performance.rate_excluded)" class="metric-note">未计入速率：{{ rateExclusions(performance.rate_excluded) }}</p>
         </template>
       </section>
       <section v-show="activeTab === 'records'" id="call-records" role="tabpanel" class="table-card" aria-labelledby="call-records-tab">
-        <form class="list-tools" @submit.prevent="search">
+        <form class="list-tools" @submit.prevent="searchRecords">
           <input
             v-model="listQuery" type="search" placeholder="搜索请求 ID / 调用模型"
             aria-label="搜索请求 ID 或调用模型" @input="scheduleSearch"
           />
-          <select v-model="status" aria-label="调用结果" @change="search">
+          <select v-model="status" aria-label="调用结果" @change="searchRecords">
             <option value="">全部调用结果</option>
             <option value="success">成功</option>
             <option value="failure">失败</option>
@@ -490,23 +541,23 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
                 <td>{{ token(item.input_tokens) }}</td><td>{{ token(item.output_tokens) }}</td>
                 <td>
                   <span class="badge" :class="callResult(item)">{{ labels[callResult(item)] ?? item.status }}</span>
-                  <small v-if="callResult(item) === 'failure' || (callResult(item) === 'unknown' && item.error_message)">{{ item.error_message ?? '失败原因未知' }}</small>
+                  <small v-if="callResult(item) === 'failure' || (callResult(item) === 'unknown' && item.error_message)">{{ item.error_message ?? '未知错误' }}</small>
                 </td>
-                <td>{{ duration(item.duration_ms) }}</td>
+                <td>{{ totalDuration(item) }}</td>
                 <td><button data-test="call-detail" class="link" type="button" @click="openDetail(item.id, $event)">详情</button></td>
               </tr>
             </tbody>
           </table>
-          <p v-if="error" class="state error" role="alert">{{ error }} <button type="button" class="link" @click="refresh()">重试</button></p>
+          <p v-if="error" class="state error" role="alert">{{ error }} <button type="button" class="link" @click="searchRecords">重试</button></p>
           <p v-else-if="loading && !items.length" class="state" role="status">正在加载调用记录…</p>
           <p v-else-if="!items.length" class="state">暂无调用记录</p>
         </div>
         <footer class="pagination">
           <span>{{ token(total) }} 条记录 · 第 {{ total ? (page - 1) * pageSize + 1 : 0 }}–{{ Math.min(page * pageSize, total) }} 条</span>
           <div>
-            <button type="button" aria-label="上一页调用记录" :disabled="page <= 1" @click="move(-1)"><LeftOutlined aria-hidden="true" /></button>
+            <button type="button" aria-label="上一页调用记录" :disabled="loading || !!error || page <= 1" @click="move(-1)"><LeftOutlined aria-hidden="true" /></button>
             <span>{{ page }} / {{ pages }}</span>
-            <button type="button" aria-label="下一页调用记录" :disabled="page >= pages" @click="move(1)"><RightOutlined aria-hidden="true" /></button>
+            <button type="button" aria-label="下一页调用记录" :disabled="loading || !!error || page >= pages" @click="move(1)"><RightOutlined aria-hidden="true" /></button>
           </div>
         </footer>
         <p class="metric-note">Token 数来自上游 usage，缺失时显示未知。仅记录调用元数据。</p>
@@ -524,40 +575,31 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
             <div><small>输入 Token 数</small><strong>{{ token(selected.input_tokens) }}</strong></div>
             <div><small>输出 Token 数</small><strong>{{ token(selected.output_tokens) }}</strong></div>
             <div><small>调用结果</small><strong><span class="badge" :class="callResult(selected)">{{ labels[callResult(selected)] ?? selected.status }}</span></strong></div>
-            <div><small>总耗时</small><strong>{{ duration(selected.duration_ms) }}</strong></div>
+            <div><small>总耗时</small><strong>{{ totalDuration(selected) }}</strong></div>
             <div><small>HTTP 状态</small><strong>{{ selected.http_status ?? '未取得' }}</strong></div>
             <div><small>错误码</small><strong>{{ selected.error_code ?? '—' }}</strong></div>
-            <div><small>API 路径</small><strong class="mono">{{ paths[selected.protocol] ?? '未知' }}</strong></div>
+            <div><small>API 路径</small><strong class="mono">{{ selected.api_path }}</strong></div>
             <div>
               <small>来源应用</small>
               <strong>{{ callSourceLabels[selected.source ?? ""] ?? "未知" }}</strong>
             </div>
-            <div class="wide"><small>输入 / 输出计数来源</small><strong>{{ tokenSource(selected.input_token_source) }} / {{ tokenSource(selected.output_token_source) }}</strong></div>
           </div>
           <div class="detail-metrics">
-            <div><small>TTFT</small><strong>{{ selected.stream ? duration(selected.ttft_ms) : '—' }}</strong></div>
-            <div><small>TPS</small><strong>{{ selectedRate.reason || selectedRate.tps == null ? '—' : metricValue(selectedRate.tps, 'tps') }}</strong></div>
-            <div><small>ITL（均摊）</small><strong>{{ selectedRate.reason || selectedRate.itl == null ? '—' : metricValue(selectedRate.itl, 'itl') }}</strong></div>
+            <div><small>TTFT</small><strong>{{ selected.stream ? duration(selected.ttft_ms) : '不适用' }}</strong></div>
+            <div><small>TPS</small><strong>{{ !selected.stream ? '不适用' : selectedRate.tps == null ? '—' : metricValue(selectedRate.tps, 'tps') }}</strong></div>
+            <div><small>ITL（均摊）</small><strong>{{ !selected.stream ? '不适用' : selectedRate.itl == null ? '—' : metricValue(selectedRate.itl, 'itl') }}</strong></div>
           </div>
           <div class="detail-grid">
-            <div><small>接到调用</small><strong :title="time(selected.started_at_ms)">{{ clockWithSeconds.format(selected.started_at_ms) }}</strong></div>
+            <div><small>本地代理接收时间</small><strong :title="time(selected.started_at_ms)">{{ clockWithSeconds.format(selected.started_at_ms) }}</strong></div>
             <div><small>调用结束 / 终止</small><strong :title="time(selected.finished_at_ms)">{{ selected.finished_at_ms == null ? (selected.status === 'running' ? '尚未结束' : '未知') : clockWithSeconds.format(selected.finished_at_ms) }}</strong></div>
           </div>
-          <p v-if="!selected.stream" class="metric-note">非流式调用只记录总耗时，流式性能指标不适用。</p>
-          <p v-else-if="selected.ttft_ms == null" class="metric-note">TTFT 未知：缺少可靠的代理计时或有效输出。</p>
-          <p v-if="selectedRate.reason" class="metric-note">{{ selectedRate.reason }}</p>
-          <p v-else-if="selectedRate.estimated" class="metric-note">首块按 1 Token 估算，生成阶段从首个有效输出开始。</p>
-          <p v-if="selected.error_message" class="metric-note">错误摘要 · {{ selected.error_message }}</p>
-          <p v-if="!selected.proxy_seen && selected.status !== 'running'" class="metric-note">请求未被本地代理观测到。</p>
-          <details v-if="selected.upstream_request_id || selected.upstream_response_id" class="request-extras">
-            <summary>上游请求标识</summary>
-            <div class="detail-grid">
-              <div class="wide">
-                <small>上游请求 ID / 响应 ID</small>
-                <strong class="mono">{{ selected.upstream_request_id ?? '未知' }} / {{ selected.upstream_response_id ?? '未知' }}</strong>
-              </div>
-            </div>
-          </details>
+          <p v-if="!selected.stream" class="metric-note">非流式调用一次返回完整结果，无法测量流式指标。</p>
+          <template v-else>
+            <p v-if="selected.ttft_ms == null" class="metric-note">TTFT 未知：缺少可靠的代理计时或有效输出。</p>
+            <p v-if="selectedRate.reason" class="metric-note">{{ selectedRate.reason }}</p>
+            <p v-else-if="selectedRate.estimated" class="metric-note">首块按 1 Token 估算。</p>
+          </template>
+          <p v-if="selected.error_message || callResult(selected) === 'failure'" class="metric-note">错误摘要 · {{ selected.error_message ?? '未知错误' }}</p>
         </div>
         <footer><button class="secondary" type="button" @click="closeDialog()">关闭</button></footer>
       </section>
@@ -568,30 +610,30 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); if (searchTimer)
         <dl class="detail-body">
           <div>
             <dt>采样位置</dt>
-            <dd>本地代理完整读取并解析请求后开始计时，在向本地调用方转发有效内容时记录输出时刻。使用本机单调时钟，计时包含之后的本地处理、网络和服务端等待。</dd>
+            <dd>本地代理完整接收每次请求后开始计时，在向调用方转发该次请求的首个有效正文或思考增量时记录首 Token 时延。</dd>
             <dd>统计客户端通过本地代理发送的实际推理请求，包括对话、内置 Agent 和外部程序的调用。</dd>
           </div>
           <div>
             <dt>TTFT · 首 Token 时延</dt><dd><code>首个有效输出时刻 − 请求开始时刻</code></dd>
-            <dd>单位 ms。正文和思考增量算有效输出，心跳、空块和角色字段不计。非流式不适用。同一轮推理在首次有效输出前的等待计入 TTFT。时点不可靠时显示未知。</dd>
+            <dd>单位 ms。正文和思考增量算有效输出，心跳、空块和角色字段不计。Agent 重试从该次请求到达代理时起算。非流式不适用，时点不可靠时显示未知。</dd>
           </div>
           <div>
-            <dt>TPS · 单请求生成速率</dt><dd><code>（输出 Token 数 − 1）÷ 首末有效输出间隔（秒）</code></dd>
-            <dd>单位 Token/s。表示单次调用开始输出后的平均速率，排除首 Token 等待。首块按 1 Token 估算。</dd>
+            <dt>TPS · 单请求生成速率</dt><dd><code>（上游输出 Token 总量 − 1）÷ 首末有效输出间隔（秒）</code></dd>
+            <dd>单位 Token/s。排除首 Token 等待。按上游最终用量估算，包含上游计入的思考 Token。首块按 1 Token 估算。</dd>
           </div>
           <div>
-            <dt>ITL（均摊估算）</dt><dd><code>首末有效输出间隔（毫秒）÷（输出 Token 数 − 1）</code></dd>
+            <dt>ITL（均摊估算）</dt><dd><code>首末有效输出间隔（毫秒）÷（上游输出 Token 总量 − 1）</code></dd>
             <dd>单位 ms/Token。流式分块可能包含多个 Token，ITL 按每次请求的间隔和用量均摊，P95 是各请求均摊值的 P95。</dd>
-            <dd>TPS 和 ITL 仅统计完整成功的流式请求，要求单一文本输出、可靠的首末计时，以及上游明确报告至少 2 个输出 Token 且无思考 Token。条件不足时，详情显示不可计算的原因。</dd>
+            <dd>TPS 和 ITL 仅统计完整成功的流式请求，要求单路正文或思考输出、可靠的首末计时，以及上游最终报告至少 2 个输出 Token。条件不足时，详情显示不可计算的原因。</dd>
           </div>
           <div>
             <dt>成功率</dt><dd><code>成功数 ÷（成功数 + 失败数）</code></dd>
-            <dd>响应中断计入失败。主动取消、进行中和结果未知排除在分母外，分母为 0 时显示「无数据」。每轮推理按最终结果计一次。</dd>
+            <dd>响应中断计入失败。主动取消、进行中和结果未知排除在分母外，分母为 0 时显示「无数据」。Agent 的首次请求和每次重试分别计入。</dd>
           </div>
           <div>
             <dt>统计与历史</dt>
             <dd>TTFT、TPS 和 ITL 的卡片与曲线仅纳入各自符合条件的成功流式调用。P50 / P95 按筛选范围内的原始样本计算，不平均各时段的分位数。</dd>
-            <dd>无有效样本的时段留空。上游未提供 Token 用量时显示未知，详情保留已获取的数据并说明缺失原因。</dd>
+            <dd>无有效样本的时段显示无数据，曲线在该时段断开。上游未提供 Token 用量时显示未知，详情保留已获取的数据并说明缺失原因。</dd>
           </div>
         </dl>
         <footer><button class="secondary" type="button" @click="closeDialog()">关闭</button></footer>
@@ -833,7 +875,7 @@ button:focus-visible, input:focus-visible, select:focus-visible {
   font-weight: 500;
 }
 
-.history-header small,.legend,.unit,.history-axis,.metric-note,.bucket-slider {
+.history-header small,.legend,.unit,.metric-note,.bucket-slider {
   font-size: 10px;
   color: #91a9c6;
 }
@@ -888,26 +930,12 @@ button:focus-visible, input:focus-visible, select:focus-visible {
 }
 
 .history-axis {
-  position: absolute;
-  left: 58px;
-  right: 15px;
-  bottom: 0;
-  height: 18px;
   pointer-events: none;
 }
 
-.history-axis span {
-  position: absolute;
-  white-space: nowrap;
-  transform: translateX(-50%);
-}
-
-.history-axis span:first-child {
-  transform: none;
-}
-
-.history-axis span:last-child {
-  transform: translateX(-100%);
+.history-axis text {
+  fill: #91a9c6;
+  font-size: 10px;
 }
 
 .period-detail {
@@ -1262,15 +1290,7 @@ td code {
   border-top: 1px solid #e6edf7;
 }
 
-.request-extras {
-  margin-top: 12px;
-  font-size: 11px;
-}
 
-.request-extras summary {
-  color: #527ead;
-  cursor: pointer;
-}
 
 
 .definitions dl {

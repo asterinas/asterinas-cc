@@ -32,6 +32,5 @@ pub use process::{ManagedChild, TngSupervisor, kill_group, spawn_managed};
 pub use proxy::{ProxyDiagnostics, ProxyDiagnosticsSnapshot, ProxyHandle, ProxyRoute, start_proxy};
 pub use status::{StatusReport, fetch_status};
 
-pub mod agent_call_log;
 pub mod call_log;
 pub mod call_observer;

@@ -328,22 +328,17 @@ export interface CallRecord {
   ttft_ms: number | null;
   source: string | null;
   model: string | null;
-  protocol: string;
+  api_path: string;
   stream: boolean;
   started_at_ms: number;
   status: "running" | "success" | "failure" | "interrupted" | "cancelled" | "unknown";
   finished_at_ms: number | null;
   duration_ms: number | null;
   http_status: number | null;
-  upstream_request_id: string | null;
-  upstream_response_id: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
-  input_token_source: string | null;
-  output_token_source: string | null;
   error_code: string | null;
   error_message: string | null;
-  proxy_seen: boolean;
 }
 export interface CallFilter {
   from_ms?: number;
