@@ -1,13 +1,16 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tngui_core::call_log::{CallFilter, CallLog, CallStart, CallUpdate};
 
 fn temporary_db() -> std::path::PathBuf {
+    static NEXT_DB_ID: AtomicU64 = AtomicU64::new(0);
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
+    let id = NEXT_DB_ID.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "tngui-call-log-{}-{nonce}.sqlite",
+        "tngui-call-log-{}-{nonce}-{id}.sqlite",
         std::process::id()
     ))
 }
