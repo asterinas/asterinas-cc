@@ -96,5 +96,5 @@ Agent 模式的行为边界：
 
 - [ ] **REQ-004 实环境验收**。待 1061 或等价测试环境可用后，用真实模型复核桌面客户端流式调用和日志统计，并通过 TNG 分别验证 Chat Completions、Responses 和 Messages。见[验收任务与本地证据](openspec/changes/archive/2026-11-25-req-004-client-performance/tasks.md)。
 - **Windows ARM64** 未发布——TNG 无官方 win-arm64 产物，列为后续（等上游或单开自编 job）。
-- **macOS 未签名**——首次打开需 Gatekeeper 放行；正式签名/公证待后续。
+- **macOS 采用 ad-hoc 签名**。首次打开可能需要在「系统设置 → 隐私与安全性」选择「仍要打开」。
 - 图标为占位（由 `icons/icon.ico` 放大生成）；建议日后用 `cargo tauri icon <高清源>` 重生一套。
