@@ -35,6 +35,7 @@ use tngui_chat::{
 use tngui_core::call_log::{
     CallFilter, CallLog, CallPage, CallRecord, CollectionStatus, PerformanceSummary,
 };
+use tngui_core::certificates::CertificateStore;
 use tngui_core::config::apply_entry_cas;
 use tngui_core::entry_ca::{self, ImportedEntryCa};
 use tngui_core::proxy::start_proxy_with_log;
@@ -171,6 +172,15 @@ async fn launch_tng(
     //    RA 判定（任一 ingress 开远程证明即须 RA 版二进制）
     let (prepared, routes, ra_required) =
         prepare_launch(&validated.to_string(), ctrl, &internal_ports).map_err(|e| e.to_string())?;
+    let evidence_ca = if ra_required {
+        let store = CertificateStore::new(&dir);
+        tokio::task::spawn_blocking(move || store.original_path())
+            .await
+            .map_err(|e| format!("无法读取外部 CFCA: {e}"))?
+            .map_err(|e| format!("外部 CFCA 不可用: {e}"))?
+    } else {
+        None
+    };
 
     // 3. 写盘和启动使用同一份配置。锁序：supervisor 先、proxy 后。
     let mut sup = state.supervisor.lock().await;
@@ -187,13 +197,24 @@ async fn launch_tng(
             old.stop().await;
         }
     }
+    *state.port.lock().unwrap() = None;
 
     // 5. spawn tng（不传 --log-file，tng 日志走 stdout 由 GUI 捕获展示）；supervisor 内
     //    会再次按判定选 bin（RA 开而 RA 版缺失时报错不回退，与预检文案一致）。
     let pid = sup
-        .launch(&runtime, ra_required, Some(&rvs_url))
+        .launch(
+            &runtime,
+            ra_required,
+            Some(&rvs_url),
+            evidence_ca.as_deref(),
+        )
         .await
         .map_err(|e| format!("启动 tng 失败: {e}"))?;
+    if evidence_ca.is_some() {
+        sup.wait_for_ready(ctrl)
+            .await
+            .map_err(|e| format!("启动 TNG 失败: {e}"))?;
+    }
 
     // 6. 起反代：按各 ingress 对外绑定绑 (out_host,out_port)、转发其内部 ingress 端口。
     //    任一绑定失败即整批失败（fail-fast）→ 停 tng 并报错（不留 tng 在跑却缺对外入口）。
@@ -206,7 +227,9 @@ async fn launch_tng(
     {
         Ok(h) => h,
         Err(e) => {
-            sup.kill_current().await;
+            if let Err(stop) = sup.kill_current().await {
+                return Err(format!("启动反代失败: {e}\n停止 TNG 失败: {stop}"));
+            }
             return Err(format!("启动反代失败: {e}"));
         }
     };
@@ -278,11 +301,15 @@ async fn flush_call_log(state: State<'_, AppState>) -> Result<(), String> {
 /// 停止当前 tng 子进程及其反代。
 #[tauri::command]
 async fn stop_tng(state: State<'_, AppState>) -> Result<(), String> {
-    state.supervisor.lock().await.kill_current().await;
+    let mut sup = state.supervisor.lock().await;
     let mut pguard = state.proxy.lock().await;
     if let Some((handle, _)) = pguard.take() {
         handle.stop().await;
     }
+    sup.kill_current()
+        .await
+        .map_err(|error| format!("停止 TNG 失败: {error}"))?;
+    *state.port.lock().unwrap() = None;
     Ok(())
 }
 
@@ -1623,6 +1650,7 @@ pub fn run() {
             certificates::list_certificates,
             certificates::save_certificate,
             certificates::get_certificate_content,
+            certificates::remove_certificate,
             launch_tng,
             stop_tng,
             proxy_endpoint,

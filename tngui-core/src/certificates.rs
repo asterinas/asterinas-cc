@@ -14,6 +14,9 @@ const ORIGINAL: &str = "original";
 const RECORD: &str = "record.json";
 const PEM_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const PEM_END: &str = "-----END CERTIFICATE-----";
+const BAD_RECORD: &str = "证书导入记录不完整，请重新导入。";
+const MISSING_ORIGINAL: &str = "证书文件缺失或不可读取，请重新导入。";
+const CHANGED_ORIGINAL: &str = "证书内容已变更，请重新导入。";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +36,7 @@ pub struct CertificatePreview {
 #[derive(Debug)]
 pub enum CertificateError {
     Invalid(&'static str),
+    Damaged(&'static str),
     Duplicate,
     Storage(io::Error),
 }
@@ -40,6 +44,10 @@ pub enum CertificateError {
 impl CertificateError {
     pub fn is_duplicate(&self) -> bool {
         matches!(self, Self::Duplicate)
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        matches!(self, Self::Damaged(_))
     }
 }
 
@@ -52,11 +60,8 @@ impl From<io::Error> for CertificateError {
 impl std::fmt::Display for CertificateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Invalid(message) => f.write_str(message),
+            Self::Invalid(message) | Self::Damaged(message) => f.write_str(message),
             Self::Duplicate => f.write_str("该证书已导入。"),
-            Self::Storage(error) if error.kind() == io::ErrorKind::NotFound => {
-                f.write_str("本地证书文件或记录不存在。")
-            }
             Self::Storage(error) => write!(f, "无法访问本地证书存储（{error}）。"),
         }
     }
@@ -75,141 +80,150 @@ impl CertificateStore {
         }
     }
 
-    pub fn list(&self) -> Result<Vec<CertificateRecord>, CertificateError> {
-        let entries = match fs::read_dir(&self.root) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        let mut records = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            let name = entry.file_name();
-            let Some(id) = name.to_str().filter(|id| valid_id(id)) else {
-                continue;
-            };
-            if entry.file_type()?.is_dir() {
-                records.push(read_record(&entry.path(), id)?);
-            }
-        }
-        records.sort_by(|a, b| b.imported_at.cmp(&a.imported_at).then(a.id.cmp(&b.id)));
-        Ok(records)
+    fn slot(&self) -> PathBuf {
+        self.root.join("cfca")
     }
 
-    pub fn save(
-        &self,
-        name: &str,
-        bytes: &[u8],
-        imported_at: Option<i64>,
-    ) -> Result<CertificateRecord, CertificateError> {
-        let format = inspect_certificate(name, bytes)?;
-        let id = certificate_id(bytes);
-        let destination = self.root.join(&id);
+    fn lock(&self) -> io::Result<File> {
         fs::create_dir_all(&self.root)?;
-        let write_lock = fs::OpenOptions::new()
+        let lock = fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.root.join(".write.lock"))?;
-        write_lock.lock()?;
+        lock.lock()?;
+        Ok(lock)
+    }
 
-        if destination.is_dir() {
-            return self.existing_record(&id);
+    fn current(&self) -> Result<Option<(CertificateRecord, Vec<u8>)>, CertificateError> {
+        let slot = self.slot();
+        match fs::symlink_metadata(&slot) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(CertificateError::Damaged(BAD_RECORD)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
         }
-        // Legacy migration supplies the original timestamp to preserve existing records.
-        if imported_at.is_none() && !self.list()?.is_empty() {
-            return Err(CertificateError::Invalid("本机已导入证书，只能导入一份。"));
-        }
-
-        let mut staging = tempfile::Builder::new();
-        staging.prefix(".incoming-");
-        #[cfg(unix)]
+        let original = read_slot_file(
+            &slot.join(ORIGINAL),
+            MAX_CERTIFICATE_BYTES,
+            MISSING_ORIGINAL,
+            CHANGED_ORIGINAL,
+        )?;
+        let metadata = read_slot_file(&slot.join(RECORD), 64 * 1024, BAD_RECORD, BAD_RECORD)?;
+        let record: CertificateRecord =
+            serde_json::from_slice(&metadata).map_err(|_| CertificateError::Damaged(BAD_RECORD))?;
+        if !is_certificate_id(&record.id)
+            || record.format.trim().is_empty()
+            || record.name.trim().is_empty()
+            || record.imported_at < 0
         {
-            use std::os::unix::fs::PermissionsExt;
-            staging.permissions(fs::Permissions::from_mode(0o700));
+            return Err(CertificateError::Damaged(BAD_RECORD));
         }
-        let staged = staging.tempdir_in(&self.root)?;
+        if original.is_empty() || fingerprint(&original) != record.id {
+            return Err(CertificateError::Damaged(CHANGED_ORIGINAL));
+        }
+        Ok(Some((record, original)))
+    }
+
+    pub fn list(&self) -> Result<Vec<CertificateRecord>, CertificateError> {
+        let _lock = self.lock()?;
+        Ok(self
+            .current()?
+            .map(|(record, _)| record)
+            .into_iter()
+            .collect())
+    }
+
+    pub fn save(&self, name: &str, bytes: &[u8]) -> Result<CertificateRecord, CertificateError> {
+        if name.trim().is_empty() || name.len() > 1024 {
+            return Err(CertificateError::Invalid("证书文件名无效，请重新选择。"));
+        }
+        let format = inspect_certificate(name, bytes)?;
+        let _lock = self.lock()?;
+        let damaged = match self.current() {
+            Ok(Some((_, existing))) if certificate_id(&existing) == certificate_id(bytes) => {
+                return Err(CertificateError::Duplicate);
+            }
+            Ok(Some(_)) => {
+                return Err(CertificateError::Invalid(
+                    "本机已导入证书，请先移除当前证书。",
+                ));
+            }
+            Ok(None) => false,
+            Err(error) if error.is_damaged() => true,
+            Err(error) => return Err(error),
+        };
         let record = CertificateRecord {
-            id,
+            id: fingerprint(bytes),
             name: name.to_owned(),
             format,
-            imported_at: imported_at.unwrap_or_else(|| {
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as i64
-            }),
+            imported_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64,
         };
+
+        let staged = tempfile::Builder::new()
+            .prefix(".incoming-")
+            .tempdir_in(&self.root)?;
         write_synced(&staged.path().join(ORIGINAL), bytes)?;
-        let metadata = serde_json::to_vec(&record)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let metadata = serde_json::to_vec(&record).map_err(io::Error::other)?;
         write_synced(&staged.path().join(RECORD), &metadata)?;
         sync_directory(staged.path())?;
-        // Publishing the populated directory commits both files. A concurrent copy of the
-        // same content cannot replace a populated destination.
-        match fs::rename(staged.path(), &destination) {
-            Ok(()) => {
-                let _ = staged.keep();
-                self.sync_root()?;
-                Ok(record)
+
+        let slot = self.slot();
+        if damaged {
+            let retired = tempfile::Builder::new()
+                .prefix(".retired-")
+                .tempdir_in(&self.root)?;
+            let previous = retired.path().join("cfca");
+            fs::rename(&slot, &previous)?;
+            if let Err(error) = fs::rename(staged.path(), &slot) {
+                if let Err(restore) = fs::rename(&previous, &slot) {
+                    let _ = retired.keep();
+                    return Err(io::Error::other(format!(
+                        "发布证书失败（{error}），恢复旧记录失败（{restore}）"
+                    ))
+                    .into());
+                }
+                return Err(error.into());
             }
-            Err(_) if destination.is_dir() => self.existing_record(&record.id),
-            Err(error) => Err(error.into()),
+        } else {
+            fs::rename(staged.path(), &slot)?;
         }
-    }
-
-    fn existing_record(&self, id: &str) -> Result<CertificateRecord, CertificateError> {
-        read_record(&self.root.join(id), id)?;
-        if certificate_id(&self.read(id)?) != id {
-            return Err(CertificateError::Invalid("本地证书内容与记录不一致。"));
-        }
-        self.sync_root()?;
-        Err(CertificateError::Duplicate)
-    }
-
-    fn sync_root(&self) -> io::Result<()> {
+        let _ = staged.keep();
         sync_directory(&self.root)?;
-        if let Some(parent) = self
-            .root
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-        {
-            sync_directory(parent)?;
-        }
+        Ok(record)
+    }
+
+    pub fn remove(&self, id: &str) -> Result<(), CertificateError> {
+        let _lock = self.lock()?;
+        self.selected(id)?;
+        let retired = tempfile::Builder::new()
+            .prefix(".retired-")
+            .tempdir_in(&self.root)?;
+        fs::rename(self.slot(), retired.path().join("cfca"))?;
+        sync_directory(&self.root)?;
         Ok(())
     }
 
-    pub fn read(&self, id: &str) -> Result<Vec<u8>, CertificateError> {
-        if !valid_id(id) {
-            return Err(CertificateError::Invalid("证书记录标识无效。"));
+    pub fn original_path(&self) -> Result<Option<PathBuf>, CertificateError> {
+        let _lock = self.lock()?;
+        if self.current()?.is_none() {
+            return Ok(None);
         }
-        let entry = self.root.join(id);
-        let original = entry.join(ORIGINAL);
-        if !fs::symlink_metadata(&entry)?.is_dir() || !fs::symlink_metadata(&original)?.is_file() {
-            return Err(CertificateError::Invalid("证书文件路径无效。"));
-        }
-        let mut bytes = Vec::new();
-        File::open(original)?
-            .take(MAX_CERTIFICATE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        validate_size(&bytes)?;
-        Ok(bytes)
+        Ok(Some(self.slot().join(ORIGINAL).canonicalize()?))
     }
 
     pub fn preview(&self, id: &str) -> Result<CertificatePreview, CertificateError> {
-        let bytes = self.read(id)?;
+        let _lock = self.lock()?;
+        let bytes = self.selected(id)?;
         if is_der_certificate(&bytes) {
-            let encoded = STANDARD.encode(&bytes);
-            let mut text = format!("{PEM_BEGIN}\n");
-            for line in encoded.as_bytes().chunks(64) {
-                text.push_str(std::str::from_utf8(line).expect("base64 is ASCII"));
-                text.push('\n');
-            }
-            text.push_str(PEM_END);
-            text.push('\n');
+            let mut pem = Vec::new();
+            append_pem(&mut pem, &bytes);
             return Ok(CertificatePreview {
                 encoding: "pem",
-                text,
+                text: String::from_utf8(pem).expect("PEM is ASCII"),
             });
         }
         Ok(match decode_text(&bytes) {
@@ -219,54 +233,59 @@ impl CertificateStore {
             },
             None => CertificatePreview {
                 encoding: "base64",
-                text: STANDARD.encode(&bytes),
+                text: STANDARD.encode(bytes),
             },
         })
     }
+
+    fn selected(&self, id: &str) -> Result<Vec<u8>, CertificateError> {
+        self.current()?
+            .filter(|(record, _)| record.id == id)
+            .map(|(_, pem)| pem)
+            .ok_or(CertificateError::Invalid(
+                "当前证书记录已变化，请重新打开页面。",
+            ))
+    }
 }
 
-fn read_record(directory: &Path, id: &str) -> Result<CertificateRecord, CertificateError> {
-    let path = directory.join(RECORD);
-    if !fs::symlink_metadata(&path)?.is_file() {
-        return Err(CertificateError::Invalid("证书记录路径无效。"));
+fn read_slot_file(
+    path: &Path,
+    limit: usize,
+    missing: &'static str,
+    damaged: &'static str,
+) -> Result<Vec<u8>, CertificateError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => {}
+        Ok(_) => return Err(CertificateError::Damaged(damaged)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(CertificateError::Damaged(missing));
+        }
+        Err(error) => return Err(error.into()),
     }
-    let record: CertificateRecord = serde_json::from_reader(File::open(path)?)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-    if record.id != id {
-        return Err(CertificateError::Invalid("本地证书记录标识不一致。"));
+    let mut bytes = Vec::new();
+    File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(CertificateError::Damaged(damaged));
     }
-    Ok(record)
+    Ok(bytes)
+}
+
+fn is_certificate_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn fingerprint(pem: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(pem))
 }
 
 fn certificate_id(bytes: &[u8]) -> String {
     let canonical = decode_text(bytes).as_deref().and_then(der_from_pem);
-    format!(
-        "{:x}",
-        Sha256::digest(canonical.as_deref().unwrap_or(bytes))
-    )
-}
-
-#[cfg(unix)]
-fn sync_directory(path: &Path) -> io::Result<()> {
-    File::open(path)?.sync_all()
-}
-
-#[cfg(not(unix))]
-fn sync_directory(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = File::create_new(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-fn valid_id(id: &str) -> bool {
-    id.len() == 64
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+    fingerprint(canonical.as_deref().unwrap_or(bytes))
 }
 
 fn validate_size(bytes: &[u8]) -> Result<(), CertificateError> {
@@ -359,6 +378,33 @@ fn der_from_pem(text: &str) -> Option<Vec<u8>> {
         .or_else(|_| STANDARD_NO_PAD.decode(&joined))
         .ok()?;
     is_der_certificate(&decoded).then_some(decoded)
+}
+
+fn append_pem(pem: &mut Vec<u8>, der: &[u8]) {
+    pem.extend_from_slice(PEM_BEGIN.as_bytes());
+    pem.push(b'\n');
+    for line in STANDARD.encode(der).as_bytes().chunks(64) {
+        pem.extend_from_slice(line);
+        pem.push(b'\n');
+    }
+    pem.extend_from_slice(PEM_END.as_bytes());
+    pem.push(b'\n');
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
 
 // This identifies the same X.509 envelope as the previous UI. Trust validation belongs to TNG.

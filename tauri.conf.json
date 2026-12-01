@@ -19,6 +19,7 @@
     "windows": [
       {
         "title": "密态推理客户端",
+        "dragDropEnabled": false,
         "width": 1440,
         "height": 960,
         "resizable": true,

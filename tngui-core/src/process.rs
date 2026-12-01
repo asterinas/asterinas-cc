@@ -8,6 +8,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command as TokioCommand};
@@ -37,6 +38,7 @@ pub struct ManagedChild {
     pub child: Child,
     pub pid: u32,
     pub pgid: i32,
+    log_tasks: Vec<tokio::task::JoinHandle<()>>,
     /// Windows: tng 所在的 Job Object 句柄（KILL_ON_JOB_CLOSE）。句柄随 ManagedChild 存活，
     /// drop（重启替换 / 进程退出 / 崩溃）时关闭句柄 → 内核自动杀整组 tng。建失败则 None。
     #[cfg(windows)]
@@ -66,17 +68,18 @@ pub async fn spawn_managed(
     let mut child = command.spawn()?;
     let pid = child.id().ok_or_else(|| io::Error::other("子进程无 pid"))?;
 
+    let mut log_tasks = Vec::with_capacity(2);
     if let Some(stdout) = child.stdout.take() {
         let log = log.clone();
-        tokio::spawn(async move {
+        log_tasks.push(tokio::spawn(async move {
             read_lines(stdout, log).await;
-        });
+        }));
     }
     if let Some(stderr) = child.stderr.take() {
         let log = log.clone();
-        tokio::spawn(async move {
+        log_tasks.push(tokio::spawn(async move {
             read_lines(stderr, log).await;
-        });
+        }));
     }
 
     // Windows: 把 tng 指派进 Job Object（KILL_ON_JOB_CLOSE），使其随 tngui 同步退出（含崩溃）。
@@ -87,6 +90,7 @@ pub async fn spawn_managed(
         child,
         pid,
         pgid: pid as i32,
+        log_tasks,
         #[cfg(windows)]
         job,
     })
@@ -194,6 +198,7 @@ pub struct TngSupervisor {
     bin_ra: Option<String>,
     rust_log: String,
     log: Arc<Mutex<BoundedLog>>,
+    log_cap: usize,
     managed: Option<ManagedChild>,
 }
 
@@ -204,6 +209,7 @@ impl TngSupervisor {
             bin_ra,
             rust_log: "info".to_string(),
             log: Arc::new(Mutex::new(BoundedLog::new(log_cap))),
+            log_cap,
             managed: None,
         }
     }
@@ -229,13 +235,6 @@ impl TngSupervisor {
     /// 共享日志的快照（前端只读输出区）。
     pub fn log_snapshot(&self) -> Vec<String> {
         self.log.lock().map(|g| g.snapshot()).unwrap_or_default()
-    }
-
-    /// 清空日志（每次启动前清一遍，便于看本次输出）。
-    pub fn clear_log(&self) {
-        if let Ok(mut g) = self.log.lock() {
-            g.clear();
-        }
     }
 
     /// spawn 前确保 `bin` 可执行：无 owner 执行位则尝试补上；失败（如缺 chmod 权限）则忽略，
@@ -270,15 +269,21 @@ impl TngSupervisor {
         config_file: &Path,
         ra_required: bool,
         rvs_url: Option<&str>,
+        evidence_ca: Option<&Path>,
     ) -> std::process::Command {
         let mut c = std::process::Command::new(bin);
         c.arg("launch")
             .arg("-c")
             .arg(config_file)
-            .env("RUST_LOG", &self.rust_log);
+            .env("RUST_LOG", &self.rust_log)
+            .env_remove("TEE_USER_SDK_EVIDENCE_CA_FILE")
+            .env_remove("TEE_USER_SDK_EVIDENCE_CA_PEM");
         if ra_required {
             let rvs_url = rvs_url.expect("launch 已保证 RA 启动携带 RVS 地址");
             c.env("RATS_TEE_VERIFIER_URL", rvs_url);
+            if let Some(path) = evidence_ca {
+                c.env("TEE_USER_SDK_EVIDENCE_CA_FILE", path);
+            }
         }
         c
     }
@@ -291,6 +296,7 @@ impl TngSupervisor {
         config_file: &Path,
         ra_required: bool,
         rvs_url: Option<&str>,
+        evidence_ca: Option<&Path>,
     ) -> io::Result<u32> {
         // 选定 bin 必须先于 kill：RA 开而 RA 版缺失时报错返回、不误杀现有会话。
         // `to_owned` 解除 self 借用，随后 `kill_current` 可取 &mut self。
@@ -309,28 +315,71 @@ impl TngSupervisor {
                 ));
             }
         }
-        self.kill_current().await;
-        self.clear_log();
+        self.kill_current().await?;
+        // Readers can still drain logs from the previous child after it exits.
+        self.log = Arc::new(Mutex::new(BoundedLog::new(self.log_cap)));
         self.ensure_executable(&bin);
-        let command = self.build_command(&bin, config_file, ra_required, rvs_url);
-        let cmd = TokioCommand::from(command);
+        let cmd = TokioCommand::from(self.build_command(
+            &bin,
+            config_file,
+            ra_required,
+            rvs_url,
+            evidence_ca,
+        ));
         let m = spawn_managed(cmd, self.log.clone()).await?;
         let pid = m.pid;
         self.managed = Some(m);
         Ok(pid)
     }
 
-    /// 终止当前子进程的整个进程组，并 reap。无子进程返回 false。
-    pub async fn kill_current(&mut self) -> bool {
-        let Some(m) = self.managed.take() else {
-            return false;
+    /// 外部 CFCA 在启动期加载。确认就绪后再对外提供代理端口。
+    pub async fn wait_for_ready(&mut self, control_port: u16) -> io::Result<()> {
+        let ready = tokio::time::timeout(Duration::from_secs(10), async {
+            while self.is_running() {
+                if crate::status::probe_ready(control_port).await {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            false
+        })
+        .await;
+        let cause = match ready {
+            Ok(true) => return Ok(()),
+            Ok(false) => "TNG 启动时退出",
+            Err(_) => "等待 TNG 就绪超时",
         };
-        // 先整组/整树终止，再对 leader 强杀兜底
+
+        let stopped = self.kill_current().await;
+        let mut message = cause.to_owned();
+        if let Some(detail) = self.log_snapshot().last() {
+            message.push_str(&format!("\n{detail}"));
+        }
+        if let Err(error) = stopped {
+            message.push_str(&format!("\n停止 TNG 失败: {error}"));
+        }
+        Err(io::Error::other(message))
+    }
+
+    /// 停止整个进程组并确认 TNG 已退出。失败时保留句柄供后续重试。
+    pub async fn kill_current(&mut self) -> io::Result<()> {
+        let Some(m) = self.managed.as_mut() else {
+            return Ok(());
+        };
         let _ = kill_group(m.pgid);
-        let mut child = m.child;
-        let _ = child.start_kill();
-        let _ = child.wait().await; // reap，避免僵尸
-        true
+        let _ = m.child.start_kill();
+        tokio::time::timeout(Duration::from_secs(5), m.child.wait())
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "等待 TNG 退出超时"))??;
+        // Keep messages written immediately before the child exited.
+        let _ = tokio::time::timeout(Duration::from_millis(200), async {
+            for task in m.log_tasks.drain(..) {
+                let _ = task.await;
+            }
+        })
+        .await;
+        self.managed = None;
+        Ok(())
     }
 
     /// 子进程是否仍在运行。
@@ -424,7 +473,13 @@ mod tests {
     #[test]
     fn build_command_args_are_correct() {
         let sup = TngSupervisor::new("tng-nora", None, 64);
-        let cmd = sup.build_command("tng-nora", Path::new("/tmp/tng-runtime.json"), false, None);
+        let cmd = sup.build_command(
+            "tng-nora",
+            Path::new("/tmp/tng-runtime.json"),
+            false,
+            None,
+            None,
+        );
         assert_eq!(cmd.get_program(), OsStr::new("tng-nora"));
         assert_eq!(
             cmd.get_args().collect::<Vec<_>>(),
@@ -447,6 +502,7 @@ mod tests {
             Path::new("/tmp/tng-runtime.json"),
             true,
             Some(RVS_URL),
+            None,
         );
         let ra_value = ra_cmd
             .get_envs()
@@ -459,6 +515,7 @@ mod tests {
             Path::new("/tmp/tng-runtime.json"),
             false,
             Some(RVS_URL),
+            None,
         );
         assert!(
             nora_cmd
@@ -468,17 +525,65 @@ mod tests {
         );
     }
 
+    #[test]
+    fn build_command_passes_managed_evidence_ca_only_to_ra_child() {
+        let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
+        let config = Path::new("runtime.json");
+        let path = Path::new("/Application Support/certificates/cfca/original");
+        let rvs = Some("https://rvs.example.com");
+        for (ra_required, managed, expected) in [
+            (true, Some(path), Some(path.as_os_str())),
+            (false, Some(path), None),
+            (true, None, None),
+        ] {
+            let cmd = sup.build_command("tng", config, ra_required, rvs, managed);
+            let actual = cmd
+                .get_envs()
+                .find(|(key, _)| *key == OsStr::new("TEE_USER_SDK_EVIDENCE_CA_FILE"))
+                .map(|(_, value)| value);
+            assert_eq!(actual, Some(expected));
+            assert!(cmd.get_envs().any(|(key, value)| {
+                key == OsStr::new("TEE_USER_SDK_EVIDENCE_CA_PEM") && value.is_none()
+            }));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn startup_failure_reports_tng_certificate_error_before_proxy_can_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("tng-ra");
+        std::fs::write(
+            &binary,
+            "#!/bin/sh\necho 'invalid evidence CA' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let mut sup = TngSupervisor::new("tng-nora", Some(binary.to_str().unwrap().into()), 64);
+        sup.launch(
+            Path::new("runtime.json"),
+            true,
+            Some("https://rvs.example.com"),
+            Some(&dir.path().join("external CA")),
+        )
+        .await
+        .unwrap();
+        let control = crate::config::pick_free_port().unwrap();
+        let error = sup.wait_for_ready(control).await.unwrap_err();
+        assert!(error.to_string().contains("invalid evidence CA"));
+        assert!(!sup.is_running());
+    }
+
     #[tokio::test]
     async fn launch_rejects_missing_or_empty_rvs_url_for_ra() {
         let mut sup = TngSupervisor::new("tng-nora", Some("true".into()), 64);
         let missing = sup
-            .launch(Path::new("/tmp/tng-runtime.json"), true, None)
+            .launch(Path::new("/tmp/tng-runtime.json"), true, None, None)
             .await
             .unwrap_err();
         assert!(missing.to_string().contains("RVS 地址"));
 
         let empty = sup
-            .launch(Path::new("/tmp/tng-runtime.json"), true, Some("  "))
+            .launch(Path::new("/tmp/tng-runtime.json"), true, Some("  "), None)
             .await
             .unwrap_err();
         assert!(empty.to_string().contains("不能为空"));
@@ -499,6 +604,7 @@ mod tests {
                 Path::new("/tmp/tng-runtime.json"),
                 true,
                 Some("https://rvs.tsk.com:9443"),
+                None,
             )
             .await
             .unwrap_err();
@@ -517,6 +623,7 @@ mod tests {
             Path::new("/tmp/tng-runtime.json"),
             true,
             Some("https://private-rvs.example.com:8443"),
+            None,
         )
         .await
         .expect("ra_required 时应使用 RA 版二进制启动");
@@ -527,7 +634,7 @@ mod tests {
     async fn launch_selects_nora_bin_when_ra_not_required() {
         // RA bin 缺失也不影响 RA 关时的启动：普通版仍可 launch。
         let mut sup = TngSupervisor::new("true", None, 64);
-        sup.launch(Path::new("/tmp/tng-runtime.json"), false, None)
+        sup.launch(Path::new("/tmp/tng-runtime.json"), false, None, None)
             .await
             .expect("RA 关时应使用普通版二进制启动");
         assert!(sup.is_running() || !sup.is_running()); // true 立即退出，仅确认无 panic

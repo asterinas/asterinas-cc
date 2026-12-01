@@ -5,9 +5,9 @@ import CertificateManagementView from "./CertificateManagementView.vue";
 
 const storage = vi.hoisted(() => ({
   listCertificates: vi.fn(),
-  migrateLegacyCertificates: vi.fn(),
   prepareCertificate: vi.fn(),
   saveCertificate: vi.fn(),
+  removeCertificate: vi.fn(),
   getCertificateContent: vi.fn(),
 }));
 vi.mock("../certificates", () => storage);
@@ -19,7 +19,6 @@ describe("证书管理", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     storage.listCertificates.mockResolvedValue([]);
-    storage.migrateLegacyCertificates.mockResolvedValue(undefined);
     storage.prepareCertificate.mockResolvedValue(draft);
     storage.saveCertificate.mockResolvedValue(record);
   });
@@ -42,9 +41,12 @@ describe("证书管理", () => {
     view.unmount();
   });
 
-  it("保存失败保留弹框，显式重试成功后才增加记录", async () => {
+  it("运行时导入成功提示手动重启，保存失败可重试", async () => {
     storage.saveCertificate.mockRejectedValueOnce(new Error("本地存储已满"));
-    const view = mount(CertificateManagementView, { attachTo: document.body });
+    const view = mount(CertificateManagementView, {
+      attachTo: document.body,
+      props: { tngRunning: true },
+    });
     await flushPromises();
     await view.get("[data-test=import-certificate]").trigger("click");
     const picker = view.get("input[type=file]");
@@ -60,23 +62,7 @@ describe("证书管理", () => {
     expect(view.get("tbody tr").text()).toContain("已导入");
     expect(view.get<HTMLButtonElement>("[data-test=import-certificate]").element.disabled).toBe(true);
     expect(view.find("dialog").exists()).toBe(false);
-    view.unmount();
-  });
-
-  it("旧证书迁移完成前保持禁用，迁入已有证书后仍不可导入", async () => {
-    let finishMigration!: () => void;
-    storage.migrateLegacyCertificates.mockReturnValue(new Promise<void>(resolve => {
-      finishMigration = resolve;
-    }));
-    storage.listCertificates.mockResolvedValueOnce([]).mockResolvedValueOnce([record]);
-    const view = mount(CertificateManagementView, { attachTo: document.body });
-    await flushPromises();
-    const upload = view.get<HTMLButtonElement>("[data-test=import-certificate]");
-    expect(upload.element.disabled).toBe(true);
-    finishMigration();
-    await flushPromises();
-    expect(upload.element.disabled).toBe(true);
-    expect(view.get("tbody tr").text()).toContain(record.name);
+    expect(view.get(".notice[role=status]").text()).toBe("证书已导入。请手动重启 TNG 使变更生效。");
     view.unmount();
   });
 
@@ -101,4 +87,59 @@ describe("证书管理", () => {
     expect(view.get("tbody tr").text()).toContain(record.name);
     view.unmount();
   });
+
+  it("把拖入的文件交给同一个导入流程，确认前不保存", async () => {
+    const view = mount(CertificateManagementView, { attachTo: document.body });
+    await flushPromises();
+    await view.get("[data-test=import-certificate]").trigger("click");
+    const file = new File(["certificate"], "example.cer");
+    await view.get(".file-picker").trigger("drop", { dataTransfer: { files: [file] } });
+    await flushPromises();
+    expect(storage.prepareCertificate).toHaveBeenCalledWith(file);
+    expect(storage.saveCertificate).not.toHaveBeenCalled();
+    await view.get("[data-test=save-certificate]").trigger("submit");
+    await flushPromises();
+    expect(storage.saveCertificate).toHaveBeenCalledWith(draft);
+    view.unmount();
+  });
+
+  it("确认移除后恢复导入，移除失败时保留记录", async () => {
+    storage.listCertificates.mockResolvedValue([record]);
+    storage.removeCertificate.mockRejectedValueOnce(new Error("本地文件移除失败")).mockResolvedValue(undefined);
+    const view = mount(CertificateManagementView, { attachTo: document.body });
+    await flushPromises();
+    await view.get("[data-test=remove-certificate]").trigger("click");
+    expect(storage.removeCertificate).not.toHaveBeenCalled();
+    expect(view.get("[data-test=confirm-remove-certificate]").text()).toContain("移除后可重新导入");
+    await view.get("[data-test=confirm-remove-certificate]").trigger("submit");
+    await flushPromises();
+    expect(view.text()).toContain("本地文件移除失败");
+    expect(view.get("tbody tr").text()).toContain(record.name);
+    await view.get("[data-test=confirm-remove-certificate]").trigger("submit");
+    await flushPromises();
+    expect(storage.removeCertificate).toHaveBeenCalledWith(record.id);
+    expect(view.get(".notice[role=status]").text()).toBe("证书已移除。变更将在下次启动 TNG 时生效。");
+    expect(view.find("tbody tr").exists()).toBe(false);
+    expect(view.get<HTMLButtonElement>("[data-test=import-certificate]").element.disabled).toBe(false);
+    view.unmount();
+  });
+
+  it("证书损坏时显示原因并允许重新导入", async () => {
+    storage.listCertificates.mockRejectedValueOnce(Object.assign(new Error("证书文件缺失，请重新导入。"), { code: "damaged" }));
+    const view = mount(CertificateManagementView, { attachTo: document.body });
+    await flushPromises();
+    expect(view.text()).toContain("证书文件缺失");
+    const upload = view.get<HTMLButtonElement>("[data-test=import-certificate]");
+    expect(upload.element.disabled).toBe(false);
+    await upload.trigger("click");
+    await view.get(".file-picker").trigger("drop", { dataTransfer: { files: [new File(["cert"], "cert.pem")] } });
+    await flushPromises();
+    await view.get("[data-test=save-certificate]").trigger("submit");
+    await flushPromises();
+    expect(view.text()).not.toContain("证书文件缺失");
+    expect(view.get("tbody tr").text()).toContain("已导入");
+    view.unmount();
+  });
+
+
 });

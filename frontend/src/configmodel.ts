@@ -217,6 +217,7 @@ export function parse(json: string): ParseResult {
   delete topExtra.add_ingress;
   delete topExtra.add_egress;
   delete topExtra[TNGUI_RVS_URL_FIELD];
+  delete topExtra.tngui_evidence_ca_id;
 
   return {
     model: { control_interface_extra, ingress, rvsUrl, extra: topExtra },

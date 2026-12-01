@@ -1,7 +1,7 @@
 use std::fs;
 use std::thread;
 
-use tngui_core::certificates::{CertificateStore, MAX_CERTIFICATE_BYTES, inspect_certificate};
+use tngui_core::certificates::CertificateStore;
 
 const DER: &[u8] = &[
     0x30, 0x18, 0x30, 0x0d, 0x02, 0x01, 0x01, 0x30, 0x00, 0x30, 0x00, 0x30, 0x00, 0x30, 0x00, 0x30,
@@ -10,138 +10,163 @@ const DER: &[u8] = &[
 const PEM: &str = "-----BEGIN CERTIFICATE-----\r\nMBgwDQIBATAAMAAwADAAMAAwAwYBKgMCAAE=\r\n-----END CERTIFICATE-----\r\n";
 
 #[test]
-fn retains_bytes_and_metadata_across_store_instances() {
+fn saves_the_original_and_metadata_and_previews_der_as_pem() {
     let profile = tempfile::tempdir().unwrap();
     let store = CertificateStore::new(profile.path());
-    let original = "\u{feff}证书原文\r\n <script>literal</script>\r\n";
-    let record = store
-        .save(
-            "../证书.custom",
-            original.as_bytes(),
-            Some(1_700_000_000_000),
-        )
-        .unwrap();
-    let reopened = CertificateStore::new(profile.path());
-    assert_eq!(reopened.list().unwrap(), [record.clone()]);
-    assert_eq!(record.name, "../证书.custom");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let entry = profile.path().join("certificates").join(&record.id);
-        assert_eq!(fs::metadata(entry).unwrap().permissions().mode() & 0o077, 0);
-    }
-    assert_eq!(record.imported_at, 1_700_000_000_000);
-    assert_eq!(reopened.read(&record.id).unwrap(), original.as_bytes());
-    assert_eq!(reopened.preview(&record.id).unwrap().text, original);
-    assert!(reopened.read("../证书.custom").is_err());
-}
-
-#[test]
-fn preserves_format_detection_and_content_based_deduplication() {
-    let profile = tempfile::tempdir().unwrap();
-    let store = CertificateStore::new(profile.path());
-    let der = store.save("any-name", DER, None).unwrap();
-    assert_eq!(der.format, "DER");
-    let preview = store.preview(&der.id).unwrap();
-    assert_eq!(preview.encoding, "pem");
-    assert_eq!(preview.text, PEM.replace("\r\n", "\n"));
-    assert!(
-        store
-            .save("renamed.pem", PEM.as_bytes(), None)
-            .unwrap_err()
-            .is_duplicate()
-    );
-    let bundle = store
-        .save("chain.pem", (PEM.to_owned() + PEM).as_bytes(), Some(1))
-        .unwrap();
-    assert_eq!(bundle.format, "PEM");
-    let bytes = [0, 255, 1];
-    let arbitrary = store.save("arbitrary.data", &bytes, Some(2)).unwrap();
-    assert_eq!(arbitrary.format, "DATA");
-    assert_eq!(store.preview(&arbitrary.id).unwrap().text, "AP8B");
-    assert!(
-        store
-            .save("renamed", &bytes, None)
-            .unwrap_err()
-            .is_duplicate()
-    );
-    assert!(store.save("arbitrary.data", &[0, 255, 2], Some(3)).is_ok());
-    assert_eq!(store.list().unwrap().len(), 4);
-}
-
-#[test]
-fn validates_size_and_ignores_unpublished_records() {
-    let profile = tempfile::tempdir().unwrap();
-    let store = CertificateStore::new(profile.path());
-    assert!(store.save("empty", &[], None).is_err());
-    assert!(
-        store
-            .save("over", &vec![0; MAX_CERTIFICATE_BYTES + 1], None)
-            .is_err()
+    assert_eq!(store.original_path().unwrap(), None);
+    let record = store.save("example.cer", DER).unwrap();
+    let slot = profile.path().join("certificates/cfca");
+    assert!(slot.join("record.json").is_file());
+    let path = store.original_path().unwrap().unwrap();
+    assert!(path.is_absolute());
+    assert_eq!(path, slot.join("original").canonicalize().unwrap());
+    assert_eq!(fs::read(&path).unwrap(), DER);
+    assert_eq!(fs::read_dir(&slot).unwrap().count(), 2);
+    assert_eq!(record.format, "DER");
+    assert_eq!(
+        store.preview(&record.id).unwrap().text,
+        PEM.replace("\r\n", "\n")
     );
     assert_eq!(
-        inspect_certificate("max", &vec![0; MAX_CERTIFICATE_BYTES]).unwrap(),
-        "二进制"
+        CertificateStore::new(profile.path()).list().unwrap(),
+        [record.clone()]
     );
-    let staged = profile.path().join("certificates/.incoming-abandoned");
-    fs::create_dir_all(&staged).unwrap();
-    fs::write(staged.join("original"), b"not published yet").unwrap();
+    fs::write(&path, b"modified").unwrap();
+    assert!(store.original_path().unwrap_err().is_damaged());
+}
+
+#[test]
+fn a_plain_text_file_can_be_saved_and_previewed() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = CertificateStore::new(profile.path());
+    let text = "plain text\r\n<script>literal</script>";
+    let record = store.save("document.txt", text.as_bytes()).unwrap();
+    assert_eq!(record.format, "TXT");
+    assert_eq!(store.preview(&record.id).unwrap().text, text);
+    assert_eq!(store.list().unwrap(), [record.clone()]);
+    store.remove(&record.id).unwrap();
+    assert_eq!(store.original_path().unwrap(), None);
+}
+
+#[test]
+fn recognizes_pem_content_in_a_txt_file() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = CertificateStore::new(profile.path());
+    let record = store.save("ca.txt", PEM.as_bytes()).unwrap();
+    assert_eq!(record.format, "PEM");
+    assert_eq!(store.preview(&record.id).unwrap().text, PEM);
+}
+
+#[test]
+fn rejects_empty_and_over_one_mib_without_occupying_slot() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = CertificateStore::new(profile.path());
+    assert!(store.save("empty", b"").is_err());
+    assert!(store.save("oversized", &vec![0; 1024 * 1024 + 1]).is_err());
     assert!(store.list().unwrap().is_empty());
 }
 
 #[test]
-fn concurrent_duplicate_import_only_publishes_one_record() {
+fn an_unrecognized_binary_is_imported_and_previewed_as_base64() {
     let profile = tempfile::tempdir().unwrap();
     let store = CertificateStore::new(profile.path());
-    let outcomes = thread::scope(|scope| {
-        let first = scope.spawn(|| store.save("first", DER, None));
-        let second = scope.spawn(|| store.save("second", PEM.as_bytes(), None));
-        [first.join().unwrap(), second.join().unwrap()]
-    });
-    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
-    assert_eq!(
-        outcomes
-            .iter()
-            .filter(|result| result.as_ref().is_err_and(|error| error.is_duplicate()))
-            .count(),
-        1
+    let record = store.save("unknown", &[0, 255, 1]).unwrap();
+    let preview = store.preview(&record.id).unwrap();
+    assert_eq!(record.format, "二进制");
+    assert_eq!(preview.encoding, "base64");
+    assert_eq!(preview.text, "AP8B");
+}
+
+#[test]
+fn detects_each_incomplete_or_changed_record_and_allows_a_valid_reimport() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = CertificateStore::new(profile.path());
+    let mut other_der = DER.to_vec();
+    *other_der.last_mut().unwrap() = 2;
+    store.save("cert.pem", PEM.as_bytes()).unwrap();
+    let path = profile.path().join("certificates/cfca/original");
+    fs::remove_file(&path).unwrap();
+    let error = store.list().unwrap_err();
+    assert!(error.to_string().contains("证书文件缺失"));
+    assert!(store.save("empty", b"").is_err());
+    assert!(!path.exists());
+    store.save("cert.pem", PEM.as_bytes()).unwrap();
+    // Even an otherwise parseable PEM must match the importer's saved digest.
+    fs::write(&path, PEM.replace("KgMCAAE=", "KgMCAAI=")).unwrap();
+    assert!(
+        store
+            .list()
+            .unwrap_err()
+            .to_string()
+            .contains("证书内容已变更")
     );
-    assert_eq!(store.list().unwrap().len(), 1);
+    store.save("new.cer", &other_der).unwrap();
+    fs::write(path.with_file_name("record.json"), b"{").unwrap();
+    assert!(
+        store
+            .list()
+            .unwrap_err()
+            .to_string()
+            .contains("导入记录不完整")
+    );
+    let repaired = store.save("new.cer", &other_der).unwrap();
+    assert_eq!(store.list().unwrap(), [repaired]);
 }
 
 #[test]
-fn incomplete_or_changed_entries_are_not_confirmed_as_duplicates() {
+fn duplicate_detection_uses_certificate_content() {
     let profile = tempfile::tempdir().unwrap();
     let store = CertificateStore::new(profile.path());
-    let saved = store.save("cert", DER, None).unwrap();
-    let original = profile
-        .path()
-        .join("certificates")
-        .join(&saved.id)
-        .join("original");
-    fs::remove_file(&original).unwrap();
-    assert!(!store.save("same", DER, None).unwrap_err().is_duplicate());
-    fs::write(&original, b"changed").unwrap();
-    assert!(!store.save("same", DER, None).unwrap_err().is_duplicate());
+    let record = store.save("a.cer", DER).unwrap();
+    assert!(
+        store
+            .save("b.pem", PEM.as_bytes())
+            .unwrap_err()
+            .is_duplicate()
+    );
+    store.remove(&record.id).unwrap();
+    assert!(store.list().unwrap().is_empty());
+    assert_eq!(store.save("b.pem", PEM.as_bytes()).unwrap().name, "b.pem");
 }
 
 #[test]
-fn concurrent_manual_imports_of_different_certificates_only_save_one() {
+fn keeps_all_certs_in_a_pem_bundle() {
+    let profile = tempfile::tempdir().unwrap();
+    let store = CertificateStore::new(profile.path());
+    let bundle = PEM.repeat(2);
+    let record = store.save("bundle.pem", bundle.as_bytes()).unwrap();
+    assert_eq!(store.preview(&record.id).unwrap().text, bundle);
+    assert_eq!(
+        fs::read(profile.path().join("certificates/cfca/original")).unwrap(),
+        bundle.as_bytes()
+    );
+}
+
+#[test]
+fn concurrent_imports_cannot_overwrite_the_existing_slot() {
     let profile = tempfile::tempdir().unwrap();
     let first_store = CertificateStore::new(profile.path());
     let second_store = CertificateStore::new(profile.path());
-
+    let mut other_der = DER.to_vec();
+    *other_der.last_mut().unwrap() = 2;
     let outcomes = thread::scope(|scope| {
-        let first = scope.spawn(|| first_store.save("first", b"first", None));
-        let second = scope.spawn(|| second_store.save("second", b"second", None));
+        let first = scope.spawn(|| first_store.save("first", DER));
+        let second = scope.spawn(|| second_store.save("second", &other_der));
         [first.join().unwrap(), second.join().unwrap()]
     });
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    let saved = outcomes.into_iter().find_map(Result::ok).unwrap();
+    assert_eq!(first_store.list().unwrap(), [saved]);
+}
 
-    let saved: Vec<_> = outcomes
-        .iter()
-        .filter_map(|result| result.as_ref().ok())
-        .collect();
-    assert_eq!(saved.len(), 1);
-    let reopened = CertificateStore::new(profile.path());
-    assert_eq!(reopened.list().unwrap(), [saved[0].clone()]);
+#[test]
+fn leaves_legacy_files_untouched_and_waits_for_an_explicit_import() {
+    let profile = tempfile::tempdir().unwrap();
+    let legacy = profile.path().join("certificates").join("a".repeat(64));
+    fs::create_dir_all(&legacy).unwrap();
+    fs::write(legacy.join("original"), b"legacy data").unwrap();
+    let store = CertificateStore::new(profile.path());
+    assert!(store.list().unwrap().is_empty());
+    store.save("cert.cer", DER).unwrap();
+    assert_eq!(fs::read(legacy.join("original")).unwrap(), b"legacy data");
 }
