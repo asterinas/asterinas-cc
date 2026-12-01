@@ -29,10 +29,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::agent_call_log::ProxySample;
 use crate::cache_salt::{CacheSaltHandle, SaltDecision};
 use crate::call_log::{CallLog, CallStart, CallUpdate};
 use crate::call_observer::{ObservedResponse, ResponseObserver};
-use crate::agent_call_log::ProxySample;
 
 /// 对外绑定 host 候选（D1：默认仅本机；0.0.0.0 为用户显式 opt-in）。
 pub const BIND_LOCALHOST: &str = "127.0.0.1";
@@ -328,7 +328,9 @@ impl CallGuard {
         self.start = started_at;
         self.parsed_at = Some(started_at);
         if self.agent.is_none() {
-            let _ = self.log.set_request(self.id.clone(), model, stream, wall_ms());
+            let _ = self
+                .log
+                .set_request(self.id.clone(), model, stream, wall_ms());
         }
     }
     fn feed(&mut self, bytes: &[u8]) {
@@ -420,11 +422,17 @@ async fn handle_conn(
     let mut headers = parse_headers(&head_str);
     // An internal request ID is accepted only from the desktop process.
     let source = header_get(&headers, "x-tngui-log-source");
-    let from_ui = call_log.as_ref().is_some_and(|log| source == Some(log.source_marker()));
-    let from_agent = call_log.as_ref().is_some_and(|log| source.is_some_and(|value| log.is_agent_source(value)));
+    let from_ui = call_log
+        .as_ref()
+        .is_some_and(|log| source == Some(log.source_marker()));
+    let from_agent = call_log
+        .as_ref()
+        .is_some_and(|log| source.is_some_and(|value| log.is_agent_source(value)));
     let request_id = header_get(&headers, "x-tngui-request-id")
         .filter(|value| {
-            (from_ui || from_agent) && value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
+            (from_ui || from_agent)
+                && value.len() == 32
+                && value.bytes().all(|c| c.is_ascii_hexdigit())
         })
         .filter(|value| {
             ["authorization", "x-api-key"].iter().all(|key| {
