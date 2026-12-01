@@ -163,13 +163,13 @@ jobs:
             TNG_SRC="$(find usr -type f -name tng | head -n1)"
             cp "$TNG_SRC" "resources/${{ matrix.nora_out }}"
           fi
-          chmod +x "resources/${{ matrix.nora_out }}"
           # 断言本平台 RA 版二进制已随 checkout 到位（.gitignore 白名单漏项时在此 fail，
           # 不静默产出缺 RA 版的安装包）；RA 版由仓库直接携带，无需下载。
           test -f "resources/${{ matrix.ra_keep }}" || {
             echo "::error::resources/${{ matrix.ra_keep }} 缺失：RA 版二进制未入库或被 .gitignore 拦下"
             exit 1
           }
+          chmod +x "resources/${{ matrix.nora_out }}" "resources/${{ matrix.ra_keep }}"
           # 只保留本平台 RA 版、移除其余 3 个平台的 RA 文件——tauri glob resources/tng*
           # 会把目录内全部匹配打进安装包，不剪枝则每个包多带约 140MB 跨平台死重。
           for f in tng.exe tng-linux-x86_64 tng-linux-aarch64 tng-aarch64-apple-darwin; do
@@ -198,9 +198,30 @@ jobs:
 
             注意：
             - macOS x86_64 已移除（该架构不再受支持，无 RA 版产物）。
-            - macOS 包未签名，首次打开需在 Gatekeeper 处放行。
+            - macOS 包采用 ad-hoc 签名，首次打开可能需要在「系统设置 → 隐私与安全性」选择「仍要打开」。
             - Windows ARM64 本期未发布（TNG 无官方 win-arm64 产物），列为后续。
             - tngui 版本由 Cargo.toml [workspace.package] version 钉定（须与 tag 一致）；普通版 tng 版本由 TNG_VERSION 钉定，RA 版版本由 git 提交钉定。
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }}${{ matrix.bundles && format(' --bundles {0}', matrix.bundles) || '' }}
+
+      - name: Verify bundled TNG executable permissions in Debian package
+        if: runner.os == 'Linux'
+        run: |
+          package_dir="$(mktemp -d "$RUNNER_TEMP/tngui-deb.XXXXXX")"
+          trap 'rm -r "$package_dir"' EXIT
+          dpkg-deb -x target/"${{ matrix.target }}"/release/bundle/deb/*.deb "$package_dir"
+          test -x "$package_dir/usr/lib/tngui/resources/${{ matrix.nora_out }}"
+          test -x "$package_dir/usr/lib/tngui/resources/${{ matrix.ra_keep }}"
+
+      - name: Verify macOS DMG
+        if: runner.os == 'macOS'
+        run: |
+          dmg="target/aarch64-apple-darwin/release/bundle/dmg/tngui_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          mount_dir="$(mktemp -d "$RUNNER_TEMP/tngui-dmg.XXXXXX")"
+          trap 'rmdir "$mount_dir"' EXIT
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_dir" "$dmg"
+          trap 'hdiutil detach "$mount_dir" && rmdir "$mount_dir"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount_dir/tngui.app"
+          test -x "$mount_dir/tngui.app/Contents/Resources/resources/${{ matrix.nora_out }}"
+          test -x "$mount_dir/tngui.app/Contents/Resources/resources/${{ matrix.ra_keep }}"
