@@ -116,17 +116,8 @@ function selectBucketIndex(index: number) {
 }
 const rateReasons: Record<string, string> = {
   not_success: "不可计算：调用未完整成功",
-  tool_output: "不可计算：输出包含工具调用",
-  multiple_outputs: "不可计算：存在多个输出通道",
-  output_identity_unverified: "不可计算：输出通道标识缺失",
-  unobserved_output: "不可计算：存在未计时的输出类型",
-  prior_output_unverified: "不可计算：无法确认全部有效输出来自同一响应",
-  missing_usage: "不可计算：上游未提供输出 Token 用量",
-  usage_before_last_output: "不可计算：用量早于最后一次有效输出",
-  output_evidence_missing: "不可计算：缺少完整输出类型观察记录",
-  missing_output_timing: "不可计算：缺少首末有效输出时间",
-  insufficient_output_interval: "不可计算：有效输出间隔不足",
-  insufficient_output_tokens: "不可计算：输出 Token 数不足",
+  output_usage_unavailable: "不可计算：输出 Token 用量不可用",
+  output_interval_unavailable: "不可计算：首末输出间隔不可用",
 };
 const selectedRate = computed(() => {
   const rate = selected.value?.rate;
@@ -610,7 +601,7 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
         <dl class="detail-body">
           <div>
             <dt>采样位置</dt>
-            <dd>本地代理完整接收每次请求后开始计时，在向调用方转发该次请求的首个有效正文或思考增量时记录首 Token 时延。</dd>
+            <dd>调用日志和性能指标由本地代理采集。代理完整接收请求后开始计时，读到本机 TNG 返回的有效正文或思考增量时采样。</dd>
             <dd>统计客户端通过本地代理发送的实际推理请求，包括对话、内置 Agent 和外部程序的调用。</dd>
           </div>
           <div>

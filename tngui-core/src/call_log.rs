@@ -12,7 +12,9 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use crate::call_observer::ObservedResponse;
+use crate::call_observer::{
+    OUTPUT_INTERVAL_UNAVAILABLE, OUTPUT_USAGE_UNAVAILABLE, ObservedResponse,
+};
 use tokio::sync::oneshot;
 
 const NEW_RECORD_QUEUE_LIMIT: usize = 1024;
@@ -98,15 +100,15 @@ fn rate_inputs(
     last: Option<i64>,
     tokens: Option<i64>,
 ) -> Result<(f64, f64), &'static str> {
-    let tokens = tokens.ok_or("missing_usage")?;
+    let tokens = tokens.ok_or(OUTPUT_USAGE_UNAVAILABLE)?;
     let (Some(first), Some(last)) = (first, last) else {
-        return Err("missing_output_timing");
+        return Err(OUTPUT_INTERVAL_UNAVAILABLE);
     };
     if first < 0 || last <= first {
-        return Err("insufficient_output_interval");
+        return Err(OUTPUT_INTERVAL_UNAVAILABLE);
     }
     if tokens <= ESTIMATED_FIRST_CHUNK_TOKENS {
-        return Err("insufficient_output_tokens");
+        return Err(OUTPUT_USAGE_UNAVAILABLE);
     }
     Ok((
         (last - first) as f64,
@@ -119,10 +121,10 @@ fn observed_rate_exclusion(observation: &CallObservation, tokens: Option<i64>) -
         return Some(issue);
     }
     if tokens.is_none() {
-        return Some("missing_usage");
+        return Some(OUTPUT_USAGE_UNAVAILABLE);
     }
     if !observation.timing_observed {
-        return Some("output_evidence_missing");
+        return Some(OUTPUT_INTERVAL_UNAVAILABLE);
     }
     rate_inputs(
         observation.first_output_ms,
@@ -426,8 +428,8 @@ impl CallLog {
                 thread_counters.queued.fetch_sub(1, Ordering::Relaxed);
                 let result = match command {
                     Command::Cancelled(id, at) => conn.execute(
-                        "UPDATE calls SET status='cancelled',finished_at_ms=?2,error_code=NULL,error_message=NULL,
-                         rate_unavailable_reason=CASE WHEN stream=0 THEN 'not_stream' ELSE 'not_success' END
+                        "UPDATE calls SET status='cancelled',finished_at_epoch_ms=?2,error_code=NULL,error_message=NULL,
+                         rate_unavailable_reason=CASE WHEN is_stream=0 THEN 'not_stream' ELSE 'not_success' END
                          WHERE id=?1 AND status!='cancelled'",
                         params![id,at],
                     ).map(|_| ()),
@@ -539,11 +541,11 @@ impl CallLog {
         let mut predicates = Vec::new();
         let mut values = Vec::<Value>::new();
         if let Some(v) = filter.from_ms {
-            predicates.push("started_at_ms >= ?");
+            predicates.push("started_at_epoch_ms >= ?");
             values.push(v.into());
         }
         if let Some(v) = filter.to_ms {
-            predicates.push("started_at_ms < ?");
+            predicates.push("started_at_epoch_ms < ?");
             values.push(v.into());
         }
         if let Some(v) = filter.model.as_deref().filter(|v| !v.is_empty()) {
@@ -555,7 +557,7 @@ impl CallLog {
             values.push(v.to_owned().into());
         }
         if let Some(v) = filter.stream {
-            predicates.push("stream = ?");
+            predicates.push("is_stream = ?");
             values.push((v as i64).into());
         }
         let clause = if predicates.is_empty() {
@@ -671,11 +673,11 @@ impl CallLog {
         let mut predicates = Vec::new();
         let mut values = Vec::<Value>::new();
         if let Some(v) = filter.from_ms {
-            predicates.push("started_at_ms >= ?");
+            predicates.push("started_at_epoch_ms >= ?");
             values.push(v.into());
         }
         if let Some(v) = filter.to_ms {
-            predicates.push("started_at_ms < ?");
+            predicates.push("started_at_epoch_ms < ?");
             values.push(v.into());
         }
         if let Some(v) = filter.model.as_deref().filter(|v| !v.is_empty()) {
@@ -687,7 +689,7 @@ impl CallLog {
             values.push(v.to_owned().into());
         }
         if let Some(v) = filter.stream {
-            predicates.push("stream = ?");
+            predicates.push("is_stream = ?");
             values.push((v as i64).into());
         }
         let window_clause = if predicates.is_empty() {
@@ -736,7 +738,7 @@ impl CallLog {
         values.push(i64::from(filter.limit.unwrap_or(20).clamp(1, 100)).into());
         values.push(i64::from(filter.offset.unwrap_or(0)).into());
         let sql = format!(
-            "SELECT {COLUMNS} FROM calls{clause} ORDER BY started_at_ms DESC, id DESC LIMIT ? OFFSET ?"
+            "SELECT {COLUMNS} FROM calls{clause} ORDER BY started_at_epoch_ms DESC, id DESC LIMIT ? OFFSET ?"
         );
         let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
         let items = stmt
@@ -755,7 +757,7 @@ impl CallLog {
 }
 fn reserve_row(conn: &Connection, call: CallStart, source: &str) -> Result<String, String> {
     conn.execute(
-        "INSERT INTO calls (model,api_path,stream,started_at_ms,status,owner_pid,source)
+        "INSERT INTO calls (model,api_path,is_stream,started_at_epoch_ms,status,owner_pid,source)
          VALUES (?1,?2,?3,?4,'running',?5,?6)",
         params![
             call.model,
@@ -776,13 +778,13 @@ fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<
     let updated = conn.execute(
         "UPDATE calls SET
             status=CASE WHEN status='cancelled' THEN status ELSE ?2 END,
-            finished_at_ms=CASE WHEN status='cancelled' THEN finished_at_ms ELSE ?3 END,
+            finished_at_epoch_ms=CASE WHEN status='cancelled' THEN finished_at_epoch_ms ELSE ?3 END,
             http_status=?4, input_tokens=?5, output_tokens=?6,
             error_code=CASE WHEN status='cancelled' OR ?2='cancelled' THEN NULL ELSE ?7 END,
             error_message=CASE WHEN status='cancelled' OR ?2='cancelled' THEN NULL ELSE ?8 END,
-            ttft_ms=?9, proxy_first_output_ms=?10, proxy_last_output_ms=?11,
+            ttft_duration_ms=?9, first_output_elapsed_ms=?10, last_output_elapsed_ms=?11,
             rate_unavailable_reason=CASE
-                WHEN stream=0 THEN 'not_stream'
+                WHEN is_stream=0 THEN 'not_stream'
                 WHEN status='cancelled' OR ?2!='success' THEN 'not_success'
                 ELSE ?12
             END
@@ -811,20 +813,21 @@ fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, model TEXT, api_path TEXT NOT NULL, stream INTEGER NOT NULL,
-    started_at_ms INTEGER NOT NULL, status TEXT NOT NULL, finished_at_ms INTEGER,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, model TEXT, api_path TEXT NOT NULL,
+    is_stream INTEGER NOT NULL CHECK (is_stream IN (0, 1)),
+    started_at_epoch_ms INTEGER NOT NULL, status TEXT NOT NULL, finished_at_epoch_ms INTEGER,
     http_status INTEGER, input_tokens INTEGER, output_tokens INTEGER,
     error_code TEXT, error_message TEXT, owner_pid INTEGER,
     source TEXT,
-    proxy_first_output_ms INTEGER, proxy_last_output_ms INTEGER,
-    rate_unavailable_reason TEXT, ttft_ms INTEGER
+    first_output_elapsed_ms INTEGER, last_output_elapsed_ms INTEGER,
+    rate_unavailable_reason TEXT, ttft_duration_ms INTEGER
 );
-CREATE INDEX IF NOT EXISTS request_time_idx ON calls(started_at_ms DESC);
-CREATE INDEX IF NOT EXISTS request_model_time_idx ON calls(model, started_at_ms DESC);
-CREATE INDEX IF NOT EXISTS request_status_time_idx ON calls(status, started_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_calls_started_at_epoch_ms ON calls(started_at_epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_calls_model_started_at_epoch_ms ON calls(model, started_at_epoch_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_calls_status_started_at_epoch_ms ON calls(status, started_at_epoch_ms DESC);
 ";
 
-const COLUMNS: &str = "id,model,api_path,stream,started_at_ms,status,finished_at_ms,http_status,input_tokens,output_tokens,error_code,error_message,source,proxy_first_output_ms,proxy_last_output_ms,rate_unavailable_reason,ttft_ms";
+const COLUMNS: &str = "id,model,api_path,is_stream,started_at_epoch_ms,status,finished_at_epoch_ms,http_status,input_tokens,output_tokens,error_code,error_message,source,first_output_elapsed_ms,last_output_elapsed_ms,rate_unavailable_reason,ttft_duration_ms";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CallRecord> {
     let status: String = row.get(5)?;
@@ -873,7 +876,7 @@ fn clean_expired_calls(conn: &Connection) -> Result<usize, String> {
         .as_millis()
         .min(i64::MAX as u128) as i64;
     conn.execute(
-        "DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE status != 'running' AND COALESCE(finished_at_ms, started_at_ms) < ?1 ORDER BY COALESCE(finished_at_ms, started_at_ms) LIMIT ?2)",
+        "DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE status != 'running' AND COALESCE(finished_at_epoch_ms, started_at_epoch_ms) < ?1 ORDER BY COALESCE(finished_at_epoch_ms, started_at_epoch_ms) LIMIT ?2)",
         params![now.saturating_sub(RETENTION_MS), CLEANUP_BATCH as i64],
     ).map_err(|e| e.to_string())
 }
@@ -892,7 +895,7 @@ fn recover_dead_calls(conn: &Connection) -> Result<(), String> {
         if process_is_definitely_dead(pid) {
             conn.execute(
                 "UPDATE calls SET status='unknown',error_code=NULL,error_message='客户端进程结束，结果未知',
-                 rate_unavailable_reason=CASE WHEN stream=0 THEN 'not_stream' ELSE 'not_success' END
+                 rate_unavailable_reason=CASE WHEN is_stream=0 THEN 'not_stream' ELSE 'not_success' END
                  WHERE status='running' AND owner_pid=?1",
                 [pid],
             ).map_err(|e|e.to_string())?;

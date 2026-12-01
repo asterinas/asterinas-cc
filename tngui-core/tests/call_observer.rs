@@ -312,7 +312,10 @@ fn records_only_real_stream_text_or_reasoning_as_proxy_output() {
 fn tool_output_cannot_be_counted_as_visible_text_throughput() {
     let events = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"abc\"}}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":10,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n";
     let got = observe("chat_completions", &chunked(events));
-    assert_eq!(got.rate_output_issue.as_deref(), Some("tool_output"));
+    assert_eq!(
+        got.rate_output_issue.as_deref(),
+        Some("output_interval_unavailable")
+    );
 }
 
 #[test]
@@ -348,7 +351,10 @@ fn detects_effective_output_for_responses_and_messages_without_counting_metadata
 fn responses_multiple_output_items_do_not_mix_token_speed() {
     let events = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"a\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"b\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n";
     let got = observe("responses", &chunked(events));
-    assert_eq!(got.rate_output_issue.as_deref(), Some("multiple_outputs"));
+    assert_eq!(
+        got.rate_output_issue.as_deref(),
+        Some("output_interval_unavailable")
+    );
 }
 
 #[test]
@@ -407,7 +413,10 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
         ),
     );
-    assert_eq!(tool.rate_output_issue.as_deref(), Some("tool_output"));
+    assert_eq!(
+        tool.rate_output_issue.as_deref(),
+        Some("output_interval_unavailable")
+    );
     let audio = observe(
         "chat_completions",
         &chunked(
@@ -416,7 +425,7 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
     );
     assert_eq!(
         audio.rate_output_issue.as_deref(),
-        Some("unobserved_output")
+        Some("output_interval_unavailable")
     );
     let redacted = observe(
         "messages",
@@ -433,11 +442,11 @@ fn unverifiable_choice_and_content_shapes_are_reported() {
     let cases = [
         (
             "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
-            "output_identity_unverified",
+            "output_interval_unavailable",
         ),
         (
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}]}\n\n",
-            "unobserved_output",
+            "output_interval_unavailable",
         ),
     ];
     for (event, expected) in cases {
@@ -456,7 +465,7 @@ fn response_item_identity_change_cannot_be_mixed_even_with_same_index() {
     let result = observe("responses", &chunked(events));
     assert_eq!(
         result.rate_output_issue.as_deref(),
-        Some("multiple_outputs")
+        Some("output_interval_unavailable")
     );
     assert_eq!(result.output_tokens, Some(3));
 }
@@ -475,6 +484,6 @@ fn output_usage_before_last_visible_delta_cannot_prove_final_coverage() {
     assert_eq!(result.output_tokens, Some(3));
     assert_eq!(
         result.rate_output_issue.as_deref(),
-        Some("usage_before_last_output")
+        Some("output_usage_unavailable")
     );
 }

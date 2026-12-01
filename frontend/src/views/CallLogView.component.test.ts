@@ -163,7 +163,9 @@ describe("本机调用日志", () => {
     expect(dialog.findAll('dt').map(item => item.text())).toEqual([
       '采样位置', 'TTFT · 首 Token 时延', 'TPS · 单请求生成速率', 'ITL（均摊估算）', '成功率', '统计与历史',
     ]);
-    expect(dialog.text()).toContain('本地代理完整接收每次请求后开始计时');
+    expect(dialog.text()).toContain('调用日志和性能指标由本地代理采集');
+    expect(dialog.text()).toContain('代理完整接收请求后开始计时');
+    expect(dialog.text()).toContain('读到本机 TNG 返回的有效正文或思考增量时采样');
     expect(dialog.text()).toContain('Agent 重试从该次请求到达代理时起算');
     expect(dialog.text()).toContain('心跳、空块和角色字段');
     expect(dialog.text()).toContain('非流式不适用');
@@ -215,10 +217,10 @@ describe("本机调用日志", () => {
     wrapper.unmount();
   });
   it("详情直接展示后端统一的速率结果和缺失原因", async () => {
-    mocks.getCall.mockResolvedValueOnce({ ...record, rate: { tps: null, itl_ms_per_token: null, reason: 'missing_usage', first_chunk_estimated: false } });
+    mocks.getCall.mockResolvedValueOnce({ ...record, rate: { tps: null, itl_ms_per_token: null, reason: 'output_usage_unavailable', first_chunk_estimated: false } });
     const wrapper = mount(CallLogView); await flushPromises();
     await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
-    expect(wrapper.text()).toContain('不可计算：上游未提供输出 Token 用量');
+    expect(wrapper.text()).toContain('不可计算：输出 Token 用量不可用');
     wrapper.unmount();
   });
   it("速率详情使用后端数值并明确首块估算", async () => {
@@ -233,9 +235,9 @@ describe("本机调用日志", () => {
   it("性能概览只展示指标和样本数，具体原因在调用详情查看", async () => {
     const now = Math.floor(Date.now() / 300_000) * 300_000;
     const none = { samples: 0, p50: null, p95: null };
-    const bucket = { start_ms: now, success: 1, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: none, proxy_tps: none, proxy_itl: none, rate_excluded: { missing_usage: 1 } };
-    mocks.getCallPerformance.mockResolvedValue({ success: 1, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: none, proxy_tps: none, proxy_itl: none, buckets: [bucket], rate_excluded: { missing_usage: 1 } });
-    mocks.getCall.mockResolvedValueOnce({ ...record, rate: { tps: null, itl_ms_per_token: null, reason: 'missing_usage', first_chunk_estimated: false } });
+    const bucket = { start_ms: now, success: 1, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: none, proxy_tps: none, proxy_itl: none, rate_excluded: { output_usage_unavailable: 1 } };
+    mocks.getCallPerformance.mockResolvedValue({ success: 1, failure: 0, cancelled: 0, running: 0, unknown: 0, success_rate: 100, ttft: none, proxy_tps: none, proxy_itl: none, buckets: [bucket], rate_excluded: { output_usage_unavailable: 1 } });
+    mocks.getCall.mockResolvedValueOnce({ ...record, rate: { tps: null, itl_ms_per_token: null, reason: 'output_usage_unavailable', first_chunk_estimated: false } });
     const wrapper = mount(CallLogView); await flushPromises();
     await wrapper.get(`[data-bucket-start="${now}"]`).trigger('click');
     await wrapper.get('[data-test="metric-tps"]').trigger('click');
@@ -245,7 +247,7 @@ describe("本机调用日志", () => {
     await wrapper.get('[data-test="records-tab"]').trigger('click');
     await wrapper.get('[data-test="call-detail"]').trigger('click');
     await flushPromises();
-    expect(wrapper.get('[role="dialog"]').text()).toContain('不可计算：上游未提供输出 Token 用量');
+    expect(wrapper.get('[role="dialog"]').text()).toContain('不可计算：输出 Token 用量不可用');
     wrapper.unmount();
   });
   it("仅有取消或进行中的时段仍可选，空指标不绘制为零", async () => {

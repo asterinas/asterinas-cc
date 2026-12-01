@@ -183,25 +183,38 @@ fn token_usage_preserves_zero_and_unknown_without_source_fields() {
 fn persists_a_call_across_reopen_without_storing_request_content() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();
-    let schema: String = rusqlite::Connection::open(&path)
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let columns = conn
+        .prepare("PRAGMA table_info(calls)")
         .unwrap()
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE name='calls'",
-            [],
-            |row| row.get(0),
-        )
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
-    assert!(!schema.contains("attempt_number"));
-    assert!(!schema.contains("logical_call_id"));
-    assert!(!schema.contains("duration_ms"));
-    assert!(!schema.contains("upstream_response_id"));
-    assert!(!schema.contains("upstream_request_id"));
-    assert!(!schema.contains("input_token_source"));
-    assert!(!schema.contains("output_token_source"));
-    assert!(!schema.contains("output_reasoning_tokens"));
-    assert!(!schema.contains("proxy_timing_observed"));
-    assert!(!schema.contains("rate_output_issue"));
-    assert!(schema.contains("rate_unavailable_reason"));
+    for name in [
+        "attempt_number",
+        "logical_call_id",
+        "duration_ms",
+        "upstream_response_id",
+        "upstream_request_id",
+        "input_token_source",
+        "output_token_source",
+        "output_reasoning_tokens",
+        "proxy_timing_observed",
+        "rate_output_issue",
+        "stream",
+    ] {
+        assert!(
+            !columns.iter().any(|column| column == name),
+            "unexpected column {name}"
+        );
+    }
+    assert!(
+        columns
+            .iter()
+            .any(|column| column == "rate_unavailable_reason")
+    );
+    assert!(columns.iter().any(|column| column == "is_stream"));
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -471,22 +484,22 @@ fn cleans_expired_finished_calls_on_startup_but_keeps_running_and_recent() {
     log.flush().unwrap();
     let conn = rusqlite::Connection::open(&path).unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1, finished_at_ms=?1 WHERE id='1'",
+        "UPDATE calls SET started_at_epoch_ms=?1, finished_at_epoch_ms=?1 WHERE id='1'",
         [now - 31 * day],
     )
     .unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1, finished_at_ms=?1 WHERE id='2'",
+        "UPDATE calls SET started_at_epoch_ms=?1, finished_at_epoch_ms=?1 WHERE id='2'",
         [now - 29 * day],
     )
     .unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1 WHERE id IN ('3', '4')",
+        "UPDATE calls SET started_at_epoch_ms=?1 WHERE id IN ('3', '4')",
         [now - 31 * day],
     )
     .unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_ms=?1,status='5',finished_at_ms=NULL WHERE id='5'",
+        "UPDATE calls SET started_at_epoch_ms=?1,status='5',finished_at_epoch_ms=NULL WHERE id='5'",
         [now - 31 * day],
     )
     .unwrap();
@@ -508,7 +521,7 @@ fn expired_records_are_removed_in_multiple_background_batches() {
     let mut conn = rusqlite::Connection::open(&path).unwrap();
     let tx = conn.transaction().unwrap();
     for _ in 0..505 {
-        tx.execute("INSERT INTO calls (api_path,stream,started_at_ms,status,finished_at_ms) VALUES ('/v1/messages',0,0,'success',0)", []).unwrap();
+        tx.execute("INSERT INTO calls (api_path,is_stream,started_at_epoch_ms,status,finished_at_epoch_ms) VALUES ('/v1/messages',0,0,'success',0)", []).unwrap();
     }
     tx.commit().unwrap();
     drop(conn);
@@ -568,6 +581,25 @@ fn persists_proxy_output_timing_and_preserves_missing_values() {
     log.flush().unwrap();
     drop(log);
     let log = CallLog::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let (started, finished, first, last, ttft): (i64, i64, i64, i64, i64) = db
+        .query_row(
+            "SELECT started_at_epoch_ms, finished_at_epoch_ms, first_output_elapsed_ms,
+                    last_output_elapsed_ms, ttft_duration_ms FROM calls WHERE id=1",
+            [],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!((started, finished), (now - 500, now));
+    assert_eq!((first, last, ttft), (123, 456, 123));
     let stored = log.get("1").unwrap().unwrap();
     assert_eq!(stored.ttft_ms, Some(123));
     let without_output = log.get("2").unwrap().unwrap();
@@ -610,7 +642,7 @@ fn duration_is_unknown_without_ordered_timestamps() {
     assert_eq!(log.get(&id).unwrap().unwrap().duration_ms, None);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute(
-        "UPDATE calls SET status='success', finished_at_ms=999 WHERE id=?1",
+        "UPDATE calls SET status='success', finished_at_epoch_ms=999 WHERE id=?1",
         [&id],
     )
     .unwrap();
