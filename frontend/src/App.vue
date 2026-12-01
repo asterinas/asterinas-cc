@@ -153,6 +153,8 @@ onBeforeUnmount(() => {
       v-if="!settingsReady"
       class="h-screen flex items-center justify-center"
       style="color:var(--text-secondary)"
+      @dragover.prevent
+      @drop.prevent
     >
       正在初始化设置…
     </div>
@@ -161,6 +163,8 @@ onBeforeUnmount(() => {
       class="h-screen"
       :class="{ 'compact-workspace': compactWorkspace }"
       style="background:var(--bg-layout)"
+      @dragover.prevent
+      @drop.prevent
     >
       <a-layout-sider :width="compactWorkspace ? 136 : 196" theme="light" class="sidebar">
         <div class="brand">
@@ -198,7 +202,10 @@ onBeforeUnmount(() => {
           class="workspace-content overflow-auto"
         >
           <KeepAlive include="InferenceView">
-            <component :is="activeView" />
+            <component
+              :is="activeView"
+              v-bind="view === 'certificates' ? { tngRunning: runtimeStatus.running } : {}"
+            />
           </KeepAlive>
         </a-layout-content>
       </a-layout>

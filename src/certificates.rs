@@ -17,6 +17,8 @@ impl From<CertificateError> for CommandError {
         Self {
             code: if error.is_duplicate() {
                 "duplicate"
+            } else if error.is_damaged() {
+                "damaged"
             } else {
                 "certificate"
             },
@@ -77,10 +79,9 @@ pub(crate) async fn save_certificate(
     app: AppHandle,
     name: String,
     content_base64: String,
-    imported_at: Option<i64>,
 ) -> Result<CertificateRecord, CommandError> {
     let store = store(&app)?;
-    run_io(move || store.save(&name, &decode_payload(&content_base64)?, imported_at)).await
+    run_io(move || store.save(&name, &decode_payload(&content_base64)?)).await
 }
 
 #[tauri::command]
@@ -90,4 +91,10 @@ pub(crate) async fn get_certificate_content(
 ) -> Result<CertificatePreview, CommandError> {
     let store = store(&app)?;
     run_io(move || store.preview(&id)).await
+}
+
+#[tauri::command]
+pub(crate) async fn remove_certificate(app: AppHandle, id: String) -> Result<(), CommandError> {
+    let store = store(&app)?;
+    run_io(move || store.remove(&id)).await
 }

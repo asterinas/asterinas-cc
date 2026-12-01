@@ -51,6 +51,10 @@ impl StatusReport {
     }
 }
 
+pub(crate) async fn probe_ready(port: u16) -> bool {
+    matches!(http_get(port, "/readyz").await, Ok(r) if (200..300).contains(&r.status))
+}
+
 /// 轮询 `127.0.0.1:<port>` 的探针、状态树和首个 ingress keys 快照。
 pub async fn fetch_status(port: u16) -> StatusReport {
     let livez = http_get(port, "/livez").await;
@@ -61,8 +65,7 @@ pub async fn fetch_status(port: u16) -> StatusReport {
         return StatusReport::unavailable(livez.err().map(|e| e.to_string()));
     }
 
-    let ready = http_get(port, "/readyz").await;
-    let ready_ok = matches!(&ready, Ok(r) if (200..300).contains(&r.status));
+    let ready_ok = probe_ready(port).await;
 
     let status_json = match http_get(port, "/status/").await {
         Ok(r) if (200..300).contains(&r.status) => parse_json_body(&r.body),

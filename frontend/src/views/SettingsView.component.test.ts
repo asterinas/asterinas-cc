@@ -147,6 +147,13 @@ async function selectSaltMode(wrapper: ReturnType<typeof mount>, mode: string) {
 }
 
 describe("SettingsView TNG 配置布局与默认值", () => {
+  it("设置页不提供单独的外部 CFCA 选择", async () => {
+    const wrapper = await mountView();
+    await wrapper.get('[aria-label="锁定 TNG 配置"]').trigger("click");
+    expect(wrapper.find('[data-test="external-cfca"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
   it("仅渲染一个入口配置，默认使用中文域名代理和常用默认值", async () => {
     const wrapper = await mountView();
 

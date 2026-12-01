@@ -117,14 +117,13 @@ pub fn apply_entry_cas(config: &mut Value, app_data: &Path) -> Result<(), Prepar
     Ok(())
 }
 
-/// 剥离 GUI 侧 RVS 字段，得到可加载为 tng 配置的数据。除 `tngui_rvs_url` 外，
-/// 与 `validate_user_config` 的用户侧校验保持一致。
+/// 移除只属于客户端的配置字段，生成可写入 TNG 的配置。
 pub fn sanitize_user_config_for_tng(user_json: &str) -> Result<Value, PrepareError> {
-    let mut v = validate_user_config(user_json)?;
-    if let Some(root) = v.as_object_mut() {
-        root.remove(TNGUI_RVS_URL_FIELD);
-    }
-    Ok(v)
+    let mut config = validate_user_config(user_json)?;
+    let root = config.as_object_mut().expect("已校验配置根为对象");
+    root.remove(TNGUI_RVS_URL_FIELD);
+    root.remove("tngui_evidence_ca_id");
+    Ok(config)
 }
 
 /// 校验用户侧配置：JSON 解析 + 根对象 + 用户端口校验。不要求、不校验
@@ -296,14 +295,9 @@ pub fn prepare_launch(
     control_port: u16,
     internal_ports: &[u16],
 ) -> Result<(Value, Vec<crate::proxy::ProxyRoute>, bool), PrepareError> {
-    let mut v = validate_user_config(user_json)?;
-    let root = v
-        .as_object_mut()
-        .expect("validate_user_config 保证根为对象");
+    let mut v = sanitize_user_config_for_tng(user_json)?;
+    let root = v.as_object_mut().expect("已校验配置根为对象");
     let ra_required = ra_required(root);
-
-    // RVS 地址通过 RATS_TEE_VERIFIER_URL 注入子进程；tng-runtime.json 不保留 GUI 侧字段。
-    root.remove(TNGUI_RVS_URL_FIELD);
 
     // control_interface.restful 注入
     let ci = root
@@ -1161,10 +1155,16 @@ mod tests {
     }
 
     #[test]
-    fn sanitize_user_config_for_tng_strips_only_gui_rvs_field() {
-        let src = r#"{"tngui_rvs_url":"https://private-rvs.example.com:8443","add_ingress":[],"custom":1}"#;
-        let v = sanitize_user_config_for_tng(src).unwrap();
+    fn sanitize_user_config_for_tng_strips_gui_rvs_and_evidence_ca_fields() {
+        let src = serde_json::json!({
+            "tngui_rvs_url": "https://private-rvs.example.com:8443",
+            "tngui_evidence_ca_id": "/obsolete/selection.pem",
+            "add_ingress": [],
+            "custom": 1
+        });
+        let v = sanitize_user_config_for_tng(&src.to_string()).unwrap();
         assert!(v.get(TNGUI_RVS_URL_FIELD).is_none());
+        assert!(v.get("tngui_evidence_ca_id").is_none());
         assert_eq!(v["custom"], 1);
     }
 

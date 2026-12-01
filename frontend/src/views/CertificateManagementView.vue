@@ -4,21 +4,23 @@ import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
 import {
   getCertificateContent,
   listCertificates,
-  migrateLegacyCertificates,
   prepareCertificate,
+  removeCertificate,
   saveCertificate,
   type CertificateDraft,
   type CertificateSummary,
 } from "../certificates";
 
+defineProps<{ tngRunning?: boolean }>();
+
 const records = ref<CertificateSummary[]>([]);
 const loading = ref(true);
 const listError = ref("");
 const notice = ref("");
-const migrationError = ref("");
+const damaged = ref("");
 const dialog = ref<HTMLDialogElement>();
 const fileInput = ref<HTMLInputElement>();
-const panel = ref<"import" | "detail">();
+const panel = ref<"import" | "detail" | "remove">();
 const draft = shallowRef<CertificateDraft>();
 const selected = ref<CertificateSummary>();
 const content = shallowRef<Awaited<ReturnType<typeof getCertificateContent>>>();
@@ -32,26 +34,12 @@ onMounted(async () => {
   try {
     records.value = await listCertificates();
   } catch (cause) {
-    listError.value = describeError(cause, "无法读取本地证书列表，请重新打开页面。");
-    loading.value = false;
-    return;
-  }
-
-  try {
-    await migrateLegacyCertificates();
-  } catch {
-    migrationError.value = "部分旧证书未迁移，原有记录已保留。重新打开页面可重试。";
-  }
-
-  try {
-    const refreshed = await listCertificates();
-    const byId = new Map(records.value.map(record => [record.id, record]));
-    for (const record of refreshed) byId.set(record.id, record);
-    records.value = [...byId.values()].sort((a, b) => b.importedAt - a.importedAt);
-  } catch {
-    const message = "证书列表刷新失败，重新打开页面可重试。";
-    if (records.value.length === 0) listError.value = message;
-    else migrationError.value ||= message;
+    const message = describeError(cause, "无法读取本地证书，请重新打开页面。");
+    if (cause && typeof cause === "object" && "code" in cause && cause.code === "damaged") {
+      damaged.value = message;
+    } else {
+      listError.value = message;
+    }
   } finally {
     loading.value = false;
   }
@@ -74,7 +62,7 @@ function formatSize(bytes: number) {
   return bytes < 1024 ? bytes + " B" : (bytes / 1024).toFixed(1) + " KiB";
 }
 
-async function openDialog(kind: "import" | "detail") {
+async function openDialog(kind: "import" | "detail" | "remove") {
   if (kind === "import" && !canImport.value) return;
   notice.value = "";
   panel.value = kind;
@@ -98,7 +86,23 @@ async function selectFile(event: Event) {
   const input = event.currentTarget as HTMLInputElement;
   const file = input.files?.[0];
   input.value = "";
-  if (!file) return;
+  if (file) await prepareFile(file);
+}
+
+async function dropFile(event: DragEvent) {
+  if (panel.value !== "import" || !canImport.value || reading.value) return;
+  const files = event.dataTransfer?.files;
+  if (!files?.length) return;
+  if (files.length !== 1) {
+    draft.value = undefined;
+    error.value = "请一次拖入一个文件。";
+    return;
+  }
+  await prepareFile(files[0]!);
+}
+
+async function prepareFile(file: File) {
+  if (!canImport.value || reading.value) return;
   const current = ++operation;
   draft.value = undefined;
   error.value = "";
@@ -127,6 +131,7 @@ async function importCertificate() {
     saving.value = false;
   }
   closeDialog();
+  damaged.value = "";
   notice.value = "证书已导入。";
 }
 
@@ -140,6 +145,29 @@ async function openDetail(record: CertificateSummary) {
   } catch (cause) {
     if (current === operation) error.value = describeError(cause, "无法读取证书内容，请重新打开详情。");
   }
+}
+
+function openRemove(record: CertificateSummary) {
+  selected.value = record;
+  void openDialog("remove");
+}
+
+async function confirmRemove() {
+  if (saving.value || !selected.value) return;
+  const { id } = selected.value;
+  saving.value = true;
+  error.value = "";
+  try {
+    await removeCertificate(id);
+    records.value = records.value.filter(record => record.id !== id);
+  } catch (cause) {
+    error.value = describeError(cause, "移除证书失败，请重试。");
+    return;
+  } finally {
+    saving.value = false;
+  }
+  closeDialog();
+  notice.value = "证书已移除。";
 }
 
 function copyContent(event: ClipboardEvent) {
@@ -169,15 +197,17 @@ function copyContent(event: ClipboardEvent) {
     <header class="page-heading">
       <div>
         <h1>证书管理</h1>
-        <p>每个客户端可导入一份证书，导入后可查看完整内容。</p>
+        <p>每个客户端可导入一份证书文件。</p>
       </div>
       <button class="primary" type="button" data-test="import-certificate" :disabled="!canImport" @click="openDialog('import')">
         <svg class="icon" aria-hidden="true"><use href="#certificate-icon-upload" /></svg>导入证书
       </button>
     </header>
 
-    <p v-if="migrationError" class="notice error" role="status">{{ migrationError }}</p>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <p v-if="damaged" class="notice error" role="alert">{{ damaged }}</p>
+    <p v-if="notice" class="notice" role="status">
+      {{ notice }}{{ tngRunning ? "请手动重启 TNG 使变更生效。" : "变更将在下次启动 TNG 时生效。" }}
+    </p>
     <section class="certificate-list" aria-label="证书列表">
       <div class="list-heading">
         <strong>证书列表 <span class="count">{{ records.length }}</span></strong>
@@ -205,7 +235,12 @@ function copyContent(event: ClipboardEvent) {
               <td>{{ record.format }}</td>
               <td>{{ formatDate(record.importedAt) }}</td>
               <td><span class="imported">已导入</span></td>
-              <td><button class="text-button" type="button" data-test="certificate-detail" :aria-label="'详情：' + record.name" @click="openDetail(record)">详情</button></td>
+              <td>
+                <div class="certificate-actions">
+                  <button class="text-button" type="button" data-test="certificate-detail" :aria-label="'详情：' + record.name" @click="openDetail(record)">详情</button>
+                  <button class="text-button" type="button" data-test="remove-certificate" :aria-label="'移除：' + record.name" @click="openRemove(record)">移除</button>
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -216,15 +251,15 @@ function copyContent(event: ClipboardEvent) {
         <span class="empty-icon">
           <svg class="icon" aria-hidden="true"><use href="#certificate-icon-file" /></svg>
         </span>
-        <strong>暂无证书</strong>
+        <strong>{{ damaged ? "证书待修复" : "暂无证书" }}</strong>
         <p>点击右上角“导入证书”，选择本地证书文件。</p>
       </div>
     </section>
-    <p class="storage-note">证书保存在此设备的客户端中。</p>
+    <p class="storage-note">证书仅保存在此设备。开启远程证明时，导入或移除证书在下次启动 TNG 后生效。</p>
 
     <dialog v-if="panel" ref="dialog" aria-labelledby="certificate-dialog-title" @cancel.prevent="closeDialog">
       <header class="dialog-heading">
-        <h2 id="certificate-dialog-title">{{ panel === "import" ? "导入证书" : "证书详情" }}</h2>
+        <h2 id="certificate-dialog-title">{{ panel === "import" ? "导入证书" : panel === "remove" ? "移除证书" : "证书详情" }}</h2>
         <button class="close-button" type="button" aria-label="关闭证书窗口" :disabled="saving" @click="closeDialog">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12" /></svg>
         </button>
@@ -233,10 +268,10 @@ function copyContent(event: ClipboardEvent) {
         <div class="dialog-body">
           <label class="form-label" for="certificate-file">证书文件</label>
           <input id="certificate-file" ref="fileInput" type="file" hidden @change="selectFile" />
-          <button class="file-picker" type="button" :disabled="reading || saving" @click="fileInput?.click()">
+          <button class="file-picker" type="button" :disabled="reading || saving" @click="fileInput?.click()" @dragover.prevent @drop.prevent="dropFile">
             <svg class="icon" aria-hidden="true"><use href="#certificate-icon-upload" /></svg>
-            <strong>{{ reading ? "正在读取证书文件…" : draft ? "重新选择本地证书文件" : "选择本地证书文件" }}</strong>
-            <small>不限制证书类型，单个文件不超过 1 MiB</small>
+            <strong>{{ reading ? "正在读取证书文件…" : draft ? "重新选择或拖入证书文件" : "点击选择或拖入证书文件" }}</strong>
+            <small>单个文件不超过 1 MiB</small>
           </button>
           <div v-if="draft" class="selected-file">
             <svg class="icon" aria-hidden="true"><use href="#certificate-icon-file" /></svg>
@@ -250,6 +285,16 @@ function copyContent(event: ClipboardEvent) {
         <footer class="dialog-footer">
           <button type="button" data-test="cancel-import" :disabled="saving" @click="closeDialog">取消</button>
           <button class="primary" type="submit" :disabled="!draft || reading || saving">{{ saving ? "正在导入…" : "导入" }}</button>
+        </footer>
+      </form>
+      <form v-else-if="panel === 'remove' && selected" data-test="confirm-remove-certificate" @submit.prevent="confirmRemove">
+        <div class="dialog-body">
+          <p>移除「{{ selected.name }}」？这会删除客户端保存的副本。移除后可重新导入。</p>
+          <p v-if="error" class="error" role="alert">{{ error }}</p>
+        </div>
+        <footer class="dialog-footer">
+          <button type="button" :disabled="saving" @click="closeDialog">取消</button>
+          <button class="primary" type="submit" :disabled="saving">{{ saving ? "正在移除…" : "移除" }}</button>
         </footer>
       </form>
       <template v-else-if="selected">
@@ -345,17 +390,17 @@ button.primary:hover:not(:disabled) { background: #4591fa; color: #fff; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: left; font-size: 12px; white-space: normal; }
 th { border-bottom: 1px solid var(--cert-border); padding: 12px 16px; background: var(--cert-soft); color: #829ab8; font-size: 11px; font-weight: 500; }
-th:first-child { width: 35%; }
 th:nth-child(2) { width: 15%; }
 th:nth-child(3) { width: 28%; }
 th:nth-child(4) { width: 14%; }
-th:last-child { width: 8%; }
+th:last-child { width: 104px; }
 td { border-bottom: 1px solid #edf2f8; padding: 15px 16px; color: #5b7da3; overflow-wrap: anywhere; }
 tr:last-child td { border-bottom: 0; }
 .file-name { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .file-name .icon { color: #6a9eda; }
 .file-name strong { color: #4d76a5; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
 .imported { display: inline-block; padding: 2px 7px; border-radius: 4px; background: #edf8f3; color: #37896c; font-size: 11px; white-space: nowrap; }
+.certificate-actions { display: flex; align-items: center; gap: 12px; }
 .text-button { border: 0; padding: 2px 0; color: var(--cert-blue); background: none; font-size: 12px; }
 
 .empty { display: flex; flex-direction: column; align-items: center; gap: 9px; padding: 64px 16px 69px; text-align: center; }
