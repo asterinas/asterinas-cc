@@ -210,7 +210,7 @@ pub async fn start_proxy_with_log(
 }
 
 async fn start_one(
-    route: ProxyRoute,
+    mut route: ProxyRoute,
     diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
     call_log: Option<CallLog>,
@@ -219,6 +219,12 @@ async fn start_one(
     let listener = TcpListener::bind(&bind)
         .await
         .map_err(|e| format!("反代绑定 {bind} 失败: {e}"))?;
+    if route.out_port == 0 {
+        route.out_port = listener
+            .local_addr()
+            .map_err(|e| format!("读取反代监听地址失败: {e}"))?
+            .port();
+    }
     let internal_port = route.internal_port;
     let remote_host = route.remote_host.clone();
     let models_origin = route.models_origin.clone();
@@ -1168,7 +1174,7 @@ mod tests {
     use super::*;
     use crate::cache_salt::{CacheSaltMode, CacheSaltPolicy};
     use std::sync::Arc;
-    use tokio::sync::{Mutex, Notify};
+    use tokio::sync::Mutex;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
     struct MockReceived {
@@ -1178,32 +1184,32 @@ mod tests {
         body: Vec<u8>,
     }
 
-    /// 起 mock upstream：记录请求行与 body，回应插件式稳定响应以验证透传。
-    async fn mock_upstream(
-        port: u16,
-        received: Arc<Mutex<Option<MockReceived>>>,
-        ready: Arc<Notify>,
-    ) {
-        let l = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
-        ready.notify_one();
-        let (mut s, _) = l.accept().await.unwrap();
-        let (buf, body_off) = read_until_double_crlf(&mut s).await.unwrap().unwrap();
-        let head = String::from_utf8_lossy(&buf[..body_off]);
-        let (method, path) = parse_request_line(&head).unwrap();
-        let body_recvd = buf[body_off..].to_vec();
-        *received.lock().await = Some(MockReceived {
-            method,
-            path: path.clone(),
-            headers: parse_headers(&head),
-            body: body_recvd,
+    /// Bind before spawning so parallel tests cannot take the port before the mock starts.
+    async fn start_mock_upstream(received: Arc<Mutex<Option<MockReceived>>>) -> u16 {
+        let listener = TcpListener::bind((BIND_LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let (buf, body_off) = read_until_double_crlf(&mut s).await.unwrap().unwrap();
+            let head = String::from_utf8_lossy(&buf[..body_off]);
+            let (method, path) = parse_request_line(&head).unwrap();
+            let body_recvd = buf[body_off..].to_vec();
+            *received.lock().await = Some(MockReceived {
+                method,
+                path: path.clone(),
+                headers: parse_headers(&head),
+                body: body_recvd,
+            });
+            let body =
+                r#"{"ok":true,"path":"PATH_PLACEHOLDER"}"#.replace("PATH_PLACEHOLDER", &path);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            s.write_all(resp.as_bytes()).await.unwrap();
+            s.flush().await.unwrap();
         });
-        let body = r#"{"ok":true,"path":"PATH_PLACEHOLDER"}"#.replace("PATH_PLACEHOLDER", &path);
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        s.write_all(resp.as_bytes()).await.unwrap();
-        s.flush().await.unwrap();
+        port
     }
 
     async fn run_once_full(
@@ -1230,22 +1236,12 @@ mod tests {
         client_headers: &[(&str, &str)],
         body: Vec<u8>,
     ) -> (String, Option<MockReceived>) {
-        let up_port = unique_port();
-        let out_port = unique_port();
         let received = Arc::new(Mutex::new(None));
-        let ready = Arc::new(Notify::new());
-        {
-            let received = received.clone();
-            let ready = ready.clone();
-            tokio::spawn(async move {
-                mock_upstream(up_port, received, ready).await;
-            });
-        }
-        ready.notified().await;
+        let up_port = start_mock_upstream(received.clone()).await;
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
@@ -1255,6 +1251,8 @@ mod tests {
         )
         .await
         .unwrap();
+        let out_port = handle.endpoints()[0].1;
+        assert_ne!(out_port, 0, "the proxy should report its bound port");
         let resp = send_request_bytes(out_port, method, path, client_headers, body).await;
         handle.stop().await;
         let got = received.lock().await.clone();
@@ -1555,11 +1553,10 @@ Connection: close
     async fn model_discovery_directly_reaches_capi_and_not_tng() {
         let received = Arc::new(Mutex::new(None));
         let capi_port = start_capi_mock(received.clone()).await;
-        let proxy_port = unique_port();
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port: proxy_port,
+                out_port: 0,
                 internal_port: 1,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: Some(format!("http://127.0.0.1:{capi_port}")),
@@ -1570,7 +1567,7 @@ Connection: close
         .await
         .unwrap();
         let response = send_request_bytes(
-            proxy_port,
+            handle.endpoints()[0].1,
             "GET",
             "/v1/models?trace=1",
             &[
@@ -1622,11 +1619,10 @@ Connection: close
     #[tokio::test]
     async fn unreachable_models_origin_returns_explicit_failure() {
         let capi_port = unique_port();
-        let out_port = unique_port();
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port: 1,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: Some(format!("http://127.0.0.1:{capi_port}")),
@@ -1636,6 +1632,7 @@ Connection: close
         )
         .await
         .unwrap();
+        let out_port = handle.endpoints()[0].1;
         let response = send_request_bytes(out_port, "GET", "/v1/models", &[], vec![]).await;
         assert!(response.starts_with("HTTP/1.1 502"), "response={response}");
         assert!(
@@ -1648,11 +1645,10 @@ Connection: close
 
     #[tokio::test]
     async fn model_discovery_without_origin_returns_explicit_failure() {
-        let out_port = unique_port();
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port: 1,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
@@ -1662,6 +1658,7 @@ Connection: close
         )
         .await
         .unwrap();
+        let out_port = handle.endpoints()[0].1;
         let response = send_request_bytes(out_port, "GET", "/v1/models", &[], vec![]).await;
         assert!(response.starts_with("HTTP/1.1 502"), "response={response}");
         assert!(response.contains("当前 ingress 未提供有效的 capi 模型发现地址"));
@@ -1670,22 +1667,12 @@ Connection: close
     }
     #[tokio::test]
     async fn proxy_diagnostics_snapshot_classifies_exact_model_requests() {
-        let up_port = unique_port();
-        let out_port = unique_port();
         let received = Arc::new(Mutex::new(None));
-        let ready = Arc::new(Notify::new());
-        {
-            let received = received.clone();
-            let ready = ready.clone();
-            tokio::spawn(async move {
-                mock_upstream(up_port, received, ready).await;
-            });
-        }
-        ready.notified().await;
+        let up_port = start_mock_upstream(received.clone()).await;
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
@@ -1695,6 +1682,7 @@ Connection: close
         )
         .await
         .unwrap();
+        let out_port = handle.endpoints()[0].1;
 
         // Supported endpoint with a whitespace model identity: percent-encode
         // it as one segment and keep the request body untouched.
@@ -1755,12 +1743,11 @@ Connection: close
 
     #[tokio::test]
     async fn upstream_connect_failure_bumps_upstream_category() {
-        let out_port = unique_port();
         let internal_port = unique_port();
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
@@ -1771,7 +1758,7 @@ Connection: close
         .await
         .unwrap();
         let response = send_request_bytes(
-            out_port,
+            handle.endpoints()[0].1,
             "POST",
             "/v1/chat/completions",
             &[],
@@ -2166,22 +2153,12 @@ Connection: close
 
     #[tokio::test]
     async fn salted_request_keeps_fixed_diagnostics_categories() {
-        let up_port = unique_port();
-        let out_port = unique_port();
         let received = Arc::new(Mutex::new(None));
-        let ready = Arc::new(Notify::new());
-        {
-            let received = received.clone();
-            let ready = ready.clone();
-            tokio::spawn(async move {
-                mock_upstream(up_port, received, ready).await;
-            });
-        }
-        ready.notified().await;
+        let up_port = start_mock_upstream(received.clone()).await;
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
@@ -2192,7 +2169,7 @@ Connection: close
         .await
         .unwrap();
         let resp = send_request_bytes(
-            out_port,
+            handle.endpoints()[0].1,
             "POST",
             "/v1/chat/completions",
             &[],
@@ -2217,16 +2194,12 @@ Connection: close
 
     #[tokio::test]
     async fn salt_policy_updates_apply_without_restart() {
-        let up_port = unique_port();
-        let out_port = unique_port();
+        let listener = TcpListener::bind((BIND_LOCALHOST, 0)).await.unwrap();
+        let up_port = listener.local_addr().unwrap().port();
         let received = Arc::new(Mutex::new(Vec::<MockReceived>::new()));
-        let ready = Arc::new(Notify::new());
         {
             let received = received.clone();
-            let ready = ready.clone();
             tokio::spawn(async move {
-                let listener = TcpListener::bind(("127.0.0.1", up_port)).await.unwrap();
-                ready.notify_one();
                 for _ in 0..2 {
                     let (mut s, _) = listener.accept().await.unwrap();
                     let (buf, off) = read_until_double_crlf(&mut s).await.unwrap().unwrap();
@@ -2248,14 +2221,13 @@ Connection: close
                 }
             });
         }
-        ready.notified().await;
 
         let salt = Arc::new(CacheSaltHandle::new(CacheSaltPolicy::default()));
         salt.set_value("first".to_string());
         let handle = start_proxy(
             vec![ProxyRoute {
                 out_host: BIND_LOCALHOST.to_string(),
-                out_port,
+                out_port: 0,
                 internal_port: up_port,
                 remote_host: "10.0.0.1".to_string(),
                 models_origin: None,
@@ -2265,6 +2237,7 @@ Connection: close
         )
         .await
         .unwrap();
+        let out_port = handle.endpoints()[0].1;
 
         let _ = send_request_bytes(
             out_port,
