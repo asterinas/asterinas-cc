@@ -3,7 +3,7 @@ resolver = "2"
 members = ["tngui-core", "tngui-chat", "tngui-agent"]
 
 [workspace.package]
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 
 [package]

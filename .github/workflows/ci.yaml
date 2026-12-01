@@ -108,7 +108,7 @@ jobs:
           # ra_keep=本平台 RA 版文件名（仓库入库 4 文件之一，打包前保留、其余平台剪枝）。
           - { os: windows-latest, target: x86_64-pc-windows-msvc,    tng_target: x86_64-pc-windows-gnu,    tng_ext: zip,    tng_bin: tng.exe, nora_out: tng-nora.exe, ra_keep: tng.exe }
           - { os: ubuntu-22.04,   target: x86_64-unknown-linux-gnu,  tng_target: x86_64-unknown-linux-gnu,  tng_ext: tar.gz, tng_bin: tng,     nora_out: tng-nora,     ra_keep: tng-linux-x86_64 }
-          - { os: ubuntu-22.04,   target: aarch64-unknown-linux-gnu, tng_target: aarch64-unknown-linux-gnu, tng_ext: tar.gz, tng_bin: tng,     nora_out: tng-nora,     ra_keep: tng-linux-aarch64, cross: true, bundles: "deb,rpm" }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, tng_target: aarch64-unknown-linux-gnu, tng_ext: tar.gz, tng_bin: tng, nora_out: tng-nora, ra_keep: tng-linux-aarch64, bundles: "deb,rpm" }
           - { os: macos-latest,   target: aarch64-apple-darwin,      tng_target: aarch64-apple-darwin,      tng_ext: tar.gz, tng_bin: tng,     nora_out: tng-nora,     ra_keep: tng-aarch64-apple-darwin }
     runs-on: ${{ matrix.os }}
     steps:
@@ -130,34 +130,11 @@ jobs:
         with:
           key: rust-${{ matrix.target }}
 
-      - name: Install Tauri deps (ubuntu x64)
-        if: matrix.os == 'ubuntu-22.04' && matrix.cross != true
+      - name: Install Tauri deps (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxslt1.1 libssl-dev
-
-      - name: Install cross toolchain + arm64 deps (ubuntu arm64)
-        if: matrix.cross == true
-        run: |
-          # 仿 clash-verge：配置 arm64 ports 源(jammy)后装多架构 webkit/rsvg + aarch64 gcc；基座须 ubuntu-22.04(jammy) 对齐
-          sudo install -m 0644 /dev/stdin /etc/apt/sources.list.d/ports-arm64.list <<'EOF'
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main universe
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main universe
-          EOF
-          sudo sed -i 's/^deb /deb [arch=amd64] /' /etc/apt/sources.list || true
-          sudo dpkg --add-architecture arm64
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
-            libwebkit2gtk-4.1-dev:arm64 librsvg2-dev:arm64 patchelf:arm64 || true
-
-      - name: Cross env (linux arm64)
-        if: matrix.cross == true
-        run: |
-          echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=/usr/lib/aarch64-linux-gnu/pkgconfig" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-          echo "CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-          echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v4
         with:
