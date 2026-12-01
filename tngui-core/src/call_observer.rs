@@ -4,6 +4,8 @@ use std::time::Instant;
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
+pub(crate) const OUTPUT_USAGE_UNAVAILABLE: &str = "output_usage_unavailable";
+pub(crate) const OUTPUT_INTERVAL_UNAVAILABLE: &str = "output_interval_unavailable";
 
 pub(crate) enum ClientCallError {
     TngConnection,
@@ -49,7 +51,7 @@ enum ChunkState {
 pub struct ResponseObserver {
     visible_generation: u64,
     usage_generation: Option<u64>,
-    rate_output_issue: Option<&'static str>,
+    output_timing_unreliable: bool,
     responses_output_index: Option<u64>,
     responses_item_id: Option<String>,
     observed_from: Instant,
@@ -86,7 +88,7 @@ impl ResponseObserver {
         Self {
             visible_generation: 0,
             usage_generation: None,
-            rate_output_issue: None,
+            output_timing_unreliable: false,
             responses_output_index: None,
             responses_item_id: None,
             observed_from: started_at,
@@ -116,12 +118,6 @@ impl ResponseObserver {
         }
     }
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.feed_wire(bytes, true);
-    }
-    pub(crate) fn feed_undelivered_head(&mut self, bytes: &[u8]) {
-        self.feed_wire(bytes, false);
-    }
-    fn feed_wire(&mut self, bytes: &[u8], forwarded: bool) {
         if self.unavailable {
             return;
         }
@@ -154,7 +150,7 @@ impl ResponseObserver {
                 let rest = self.header.split_off(end + 4);
                 self.header.clear();
                 self.status = None;
-                self.feed_wire(&rest, forwarded);
+                self.feed(&rest);
                 return;
             }
             for line in head.lines().skip(1) {
@@ -178,10 +174,8 @@ impl ResponseObserver {
             self.header_done = true;
             let rest = self.header.split_off(end + 4);
             self.header.clear();
-            if forwarded {
-                self.feed_body_wire(&rest);
-            }
-        } else if forwarded {
+            self.feed_body_wire(&rest);
+        } else {
             self.feed_body_wire(bytes);
         }
     }
@@ -329,11 +323,11 @@ impl ResponseObserver {
                         .responses_output_index
                         .is_some_and(|current| current != index)
                     {
-                        self.note_rate_issue("multiple_outputs");
+                        self.output_timing_unreliable = true;
                     }
                     self.responses_output_index = Some(index);
                 }
-                None => self.note_rate_issue("output_identity_unverified"),
+                None => self.output_timing_unreliable = true,
             }
             if let Some(raw) = value.get("item_id") {
                 match raw.as_str().filter(|id| !id.is_empty() && id.len() <= 256) {
@@ -343,18 +337,18 @@ impl ResponseObserver {
                             .as_deref()
                             .is_some_and(|current| current != id)
                         {
-                            self.note_rate_issue("multiple_outputs");
+                            self.output_timing_unreliable = true;
                         }
                         self.responses_item_id = Some(id.to_owned());
                     }
-                    None => self.note_rate_issue("output_identity_unverified"),
+                    None => self.output_timing_unreliable = true,
                 }
             }
         }
         if self.protocol == "chat_completions" {
             if let Some(choices) = value.get("choices").and_then(Value::as_array) {
                 if choices.len() > 1 {
-                    self.note_rate_issue("multiple_outputs");
+                    self.output_timing_unreliable = true;
                 }
                 for choice in choices {
                     if choice
@@ -362,7 +356,7 @@ impl ResponseObserver {
                         .and_then(Value::as_u64)
                         .is_some_and(|index| index != 0)
                     {
-                        self.note_rate_issue("multiple_outputs");
+                        self.output_timing_unreliable = true;
                     }
                     if let Some(delta) = choice.get("delta").and_then(Value::as_object) {
                         let has_content = ["content", "reasoning", "reasoning_content"]
@@ -376,10 +370,10 @@ impl ResponseObserver {
                                     .is_some_and(|v| !v.is_null() && !v.is_string())
                             })
                         {
-                            self.note_rate_issue("unobserved_output");
+                            self.output_timing_unreliable = true;
                         }
                         if has_content && choice.get("index").and_then(Value::as_u64).is_none() {
-                            self.note_rate_issue("output_identity_unverified");
+                            self.output_timing_unreliable = true;
                         }
                         if delta
                             .get("tool_calls")
@@ -387,7 +381,7 @@ impl ResponseObserver {
                             .is_some_and(|items| !items.is_empty())
                             || delta.get("function_call").is_some_and(|v| !v.is_null())
                         {
-                            self.note_rate_issue("tool_output");
+                            self.output_timing_unreliable = true;
                         }
                         for (key, value) in delta {
                             if !matches!(
@@ -400,19 +394,17 @@ impl ResponseObserver {
                                     | "function_call"
                             ) && !value.is_null()
                             {
-                                self.note_rate_issue("unobserved_output");
+                                self.output_timing_unreliable = true;
                             }
                         }
                     } else if choice.get("delta").is_some_and(|v| !v.is_null()) {
-                        self.note_rate_issue("unobserved_output");
+                        self.output_timing_unreliable = true;
                     }
                 }
             }
         }
         if self.protocol == "responses" {
-            if kind == "response.function_call_arguments.delta" {
-                self.note_rate_issue("tool_output");
-            } else if kind.ends_with(".delta")
+            if kind.ends_with(".delta")
                 && !matches!(
                     kind,
                     "response.output_text.delta"
@@ -420,35 +412,34 @@ impl ResponseObserver {
                         | "response.reasoning_summary_text.delta"
                 )
             {
-                self.note_rate_issue("unobserved_output");
+                self.output_timing_unreliable = true;
             }
             if matches!(
                 kind,
                 "response.output_item.added" | "response.output_item.done"
+            ) && !matches!(
+                value.pointer("/item/type").and_then(Value::as_str),
+                Some("message" | "reasoning")
             ) {
-                match value.pointer("/item/type").and_then(Value::as_str) {
-                    Some("function_call" | "computer_call" | "web_search_call") => {
-                        self.note_rate_issue("tool_output")
-                    }
-                    Some("message" | "reasoning") => {}
-                    _ => self.note_rate_issue("unobserved_output"),
-                }
+                self.output_timing_unreliable = true;
             }
         }
         if self.protocol == "messages" {
-            if kind == "content_block_start" {
-                match value.pointer("/content_block/type").and_then(Value::as_str) {
-                    Some("tool_use" | "server_tool_use") => self.note_rate_issue("tool_output"),
-                    Some("text" | "thinking" | "redacted_thinking") => {}
-                    _ => self.note_rate_issue("unobserved_output"),
-                }
+            if kind == "content_block_start"
+                && !matches!(
+                    value.pointer("/content_block/type").and_then(Value::as_str),
+                    Some("text" | "thinking" | "redacted_thinking")
+                )
+            {
+                self.output_timing_unreliable = true;
             }
-            if kind == "content_block_delta" {
-                match value.pointer("/delta/type").and_then(Value::as_str) {
-                    Some("input_json_delta") => self.note_rate_issue("tool_output"),
-                    Some("text_delta" | "thinking_delta" | "signature_delta") => {}
-                    _ => self.note_rate_issue("unobserved_output"),
-                }
+            if kind == "content_block_delta"
+                && !matches!(
+                    value.pointer("/delta/type").and_then(Value::as_str),
+                    Some("text_delta" | "thinking_delta" | "signature_delta")
+                )
+            {
+                self.output_timing_unreliable = true;
             }
         }
         let visible = match self.protocol.as_str() {
@@ -529,19 +520,6 @@ impl ResponseObserver {
                 return;
             }
             self.apply_usage(usage);
-        }
-    }
-    fn note_rate_issue(&mut self, issue: &'static str) {
-        let rank = |v: &str| match v {
-            "tool_output" => 3,
-            "multiple_outputs" => 2,
-            _ => 1,
-        };
-        if self
-            .rate_output_issue
-            .is_none_or(|old| rank(issue) > rank(old))
-        {
-            self.rate_output_issue = Some(issue);
         }
     }
     fn capture_error(&mut self, value: &Value) {
@@ -707,16 +685,20 @@ impl ResponseObserver {
         } else {
             ("success", None, None)
         };
-        if self
+        let rate_output_issue = if self.output_timing_unreliable {
+            Some(OUTPUT_INTERVAL_UNAVAILABLE)
+        } else if self
             .usage_generation
             .is_some_and(|seen| seen < self.visible_generation)
         {
-            self.note_rate_issue("usage_before_last_output");
-        }
+            Some(OUTPUT_USAGE_UNAVAILABLE)
+        } else {
+            None
+        };
         ObservedResponse {
             timing_observed: self.header_done
                 && (self.status.is_some_and(|s| s >= 400) || !self.unavailable),
-            rate_output_issue: self.rate_output_issue.map(str::to_owned),
+            rate_output_issue: rate_output_issue.map(str::to_owned),
             first_output_ms: self.first_output_ms,
             last_output_ms: self.last_output_ms,
             status: status.into(),

@@ -394,6 +394,77 @@ async fn malformed_sse_counts_as_failure_and_preserves_measured_ttft() {
 }
 
 #[tokio::test]
+async fn records_first_output_when_delivery_of_the_complete_response_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = CallLog::open(dir.path().join("calls.sqlite3")).unwrap();
+    let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let proxy = start_proxy_with_log(
+        vec![ProxyRoute {
+            out_host: "127.0.0.1".into(),
+            out_port: port,
+            internal_port: upstream.local_addr().unwrap().port(),
+            remote_host: "example.invalid".into(),
+            models_origin: None,
+            models_ca_files: Vec::new(),
+        }],
+        Arc::new(CacheSaltHandle::new(CacheSaltPolicy::ignore())),
+        Some(log.clone()),
+    )
+    .await
+    .unwrap();
+
+    let body = r#"{"model":"model-a","stream":true}"#;
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    client.write_all(request.as_bytes()).await.unwrap();
+    let (mut server, _) = upstream.accept().await.unwrap();
+    let mut request_buffer = [0; 4096];
+    assert!(server.read(&mut request_buffer).await.unwrap() > 0);
+    client.set_zero_linger().unwrap();
+    drop(client);
+
+    let body = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    server.write_all(response.as_bytes()).await.unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(3),
+        server.read_to_end(&mut Vec::new()),
+    )
+    .await
+    .expect("proxy should close the upstream socket after failed delivery")
+    .unwrap();
+    log.flush().unwrap();
+
+    let row = log.get("1").unwrap().unwrap();
+    assert_eq!(row.status, "failure");
+    assert_eq!(row.http_status, Some(200));
+    assert_eq!(
+        row.error_code.as_deref(),
+        Some("client_response_delivery_failed")
+    );
+    assert!(
+        row.ttft_ms.is_some(),
+        "the proxy already received a valid output"
+    );
+    assert_eq!(row.rate.reason.as_deref(), Some("not_success"));
+    let stats = log.performance(&CallFilter::default(), 60_000).unwrap();
+    assert_eq!((stats.failure, stats.ttft.samples), (1, 0));
+    proxy.stop().await;
+}
+
+#[tokio::test]
 async fn non_inference_paths_do_not_create_call_records() {
     let path = std::env::temp_dir().join(format!(
         "tngui-non-inference-{}-{}.sqlite",
@@ -641,8 +712,14 @@ async fn verify_proxy_stream_rate(protocol: &str, include_tool: bool) {
     assert_eq!(details.output_tokens, Some(101));
     if include_tool {
         assert_eq!(perf.proxy_tps.samples, 0);
-        assert_eq!(details.rate.reason.as_deref(), Some("tool_output"));
-        assert_eq!(perf.rate_excluded.get("tool_output"), Some(&1));
+        assert_eq!(
+            details.rate.reason.as_deref(),
+            Some("output_interval_unavailable")
+        );
+        assert_eq!(
+            perf.rate_excluded.get("output_interval_unavailable"),
+            Some(&1)
+        );
     } else {
         assert_eq!(perf.proxy_tps.samples, 1, "{:?}", details.rate.reason);
         assert!(perf.proxy_tps.p50.unwrap() > 0.0);

@@ -309,13 +309,11 @@ impl CallGuard {
             observer: Some(observer),
         })
     }
-    fn feed(&mut self, bytes: &[u8]) {
-        if let Some(observer) = self.observer.as_mut() {
+    fn observe_response(&mut self, bytes: &[u8]) -> bool {
+        self.observer.as_mut().is_some_and(|observer| {
             observer.feed(bytes);
-            if observer.is_framed_complete() {
-                self.complete();
-            }
-        }
+            observer.is_framed_complete()
+        })
     }
     fn complete(&mut self) {
         if let Some(observer) = self.observer.take() {
@@ -620,17 +618,17 @@ async fn handle_conn(
         if n == 0 {
             break;
         }
+        let framed_complete = call
+            .as_mut()
+            .is_some_and(|call| call.observe_response(&pipe[..n]));
         if let Err(error) = client.write_all(&pipe[..n]).await {
             if let Some(c) = call.as_mut() {
-                if let Some(observer) = c.observer.as_mut() {
-                    observer.feed_undelivered_head(&pipe[..n]);
-                }
                 c.fail(ClientCallError::ResponseDelivery);
             }
             return Err(error);
         }
-        if let Some(c) = call.as_mut() {
-            c.feed(&pipe[..n]);
+        if framed_complete && let Some(c) = call.as_mut() {
+            c.complete();
         }
     }
     if let Err(error) = client.flush().await {

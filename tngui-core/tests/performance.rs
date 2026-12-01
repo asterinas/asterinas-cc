@@ -215,7 +215,7 @@ fn unknown_outcome_after_process_exit_does_not_inflate_failure_rate() {
 }
 
 #[test]
-fn rate_reports_specific_missing_evidence() {
+fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -233,7 +233,7 @@ fn rate_reports_specific_missing_evidence() {
             Some(5),
             Some(10),
             Some(30),
-            Some("usage_before_last_output"),
+            Some("output_usage_unavailable"),
             false,
             true,
         ),
@@ -245,7 +245,7 @@ fn rate_reports_specific_missing_evidence() {
             Some(5),
             Some(10),
             Some(30),
-            Some("tool_output"),
+            Some("output_interval_unavailable"),
             false,
             true,
         ),
@@ -286,13 +286,13 @@ fn rate_reports_specific_missing_evidence() {
     let log = CallLog::open(&path).unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
     for (name, expected) in [
-        ("1", "missing_usage"),
-        ("2", "output_evidence_missing"),
-        ("3", "usage_before_last_output"),
-        ("4", "insufficient_output_interval"),
-        ("5", "insufficient_output_tokens"),
-        ("6", "missing_output_timing"),
-        ("7", "tool_output"),
+        ("1", "output_usage_unavailable"),
+        ("2", "output_interval_unavailable"),
+        ("3", "output_usage_unavailable"),
+        ("4", "output_interval_unavailable"),
+        ("5", "output_usage_unavailable"),
+        ("6", "output_interval_unavailable"),
+        ("7", "output_interval_unavailable"),
         ("8", "not_stream"),
     ] {
         let stored: String = db
@@ -308,12 +308,19 @@ fn rate_reports_specific_missing_evidence() {
             Some(expected),
             "{name}"
         );
-        assert_eq!(
-            log.performance(&CallFilter::default(), 60_000)
-                .unwrap()
-                .rate_excluded
-                .get(expected),
-            Some(&1)
-        );
     }
+    let summary = log.performance(&CallFilter::default(), 60_000).unwrap();
+    assert_eq!(summary.proxy_tps.samples, 0);
+    assert_eq!(summary.proxy_itl.samples, 0);
+    assert_eq!(
+        summary.rate_excluded,
+        [
+            ("output_usage_unavailable".into(), 3),
+            ("output_interval_unavailable".into(), 4),
+            ("not_stream".into(), 1),
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(summary.buckets[0].rate_excluded, summary.rate_excluded);
 }
