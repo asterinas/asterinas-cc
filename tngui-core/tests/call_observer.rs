@@ -18,6 +18,22 @@ fn observes_split_chat_events_without_counting_chunks() {
     assert_eq!((got.input_tokens, got.output_tokens), (Some(10), Some(3)));
 }
 #[test]
+fn events_from_one_read_share_the_same_output_time() {
+    let delta = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n";
+    let data = format!(
+        "{}data: {{\"choices\":[],\"usage\":{{\"completion_tokens\":2048}}}}\n\ndata: [DONE]\n\n",
+        delta.repeat(2048),
+    );
+    let mut observer = ResponseObserver::new("chat_completions", true);
+    observer.feed(&chunked(&data));
+    let result = observer.finish(true);
+    assert_eq!(result.status, "success");
+    assert_eq!(result.output_tokens, Some(2048));
+    assert!(result.first_output_ms.is_some());
+    assert_eq!(result.first_output_ms, result.last_output_ms);
+}
+
+#[test]
 fn observes_messages_usage_and_completion() {
     let data = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":8,\"cache_read_input_tokens\":2}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":4}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let got = observe("messages", &chunked(data));
