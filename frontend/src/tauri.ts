@@ -210,6 +210,10 @@ export async function appInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("app_info");
 }
 
+export function openDataDirectory(): Promise<void> {
+  return invoke<void>("open_data_directory");
+}
+
 /** 原生"另存为"对话框，返回 TNG 日志目标路径或 null（取消）。 */
 export async function pickLogPath(): Promise<string | null> {
   const p = await saveDialog({

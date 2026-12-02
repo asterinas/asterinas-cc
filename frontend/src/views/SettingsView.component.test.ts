@@ -49,6 +49,7 @@ vi.mock("ant-design-vue", async () => {
 
 const tauriMocks = vi.hoisted(() => ({
   appInfo: vi.fn(),
+  openDataDirectory: vi.fn(),
   configureCacheSalt: vi.fn(),
   currentCacheSalt: vi.fn(),
   setCacheSaltValue: vi.fn(),
@@ -147,6 +148,19 @@ async function selectSaltMode(wrapper: ReturnType<typeof mount>, mode: string) {
 }
 
 describe("SettingsView TNG 配置布局与默认值", () => {
+  it("从客户端信息打开数据目录，无需解锁配置", async () => {
+    tauriMocks.openDataDirectory.mockResolvedValueOnce(undefined);
+    const wrapper = await mountView();
+
+    const openButton = buttonByText(wrapper, "打开数据目录");
+    expectButtonEnabled(openButton);
+    await openButton!.trigger("click");
+    await flushPromises();
+
+    expect(tauriMocks.openDataDirectory).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
   it("设置页不提供单独的外部 CFCA 选择", async () => {
     const wrapper = await mountView();
     await wrapper.get('[aria-label="锁定 TNG 配置"]').trigger("click");
