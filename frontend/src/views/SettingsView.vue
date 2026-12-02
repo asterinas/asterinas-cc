@@ -8,7 +8,7 @@ import { isRemoteAttestationEnabled } from "../formspec";
 import { parse } from "../configmodel";
 import {
   pickLogPath, exportTngLog, pickImportPath, pickExportPath,
-  importConfig, exportConfig, appInfo,
+  importConfig, exportConfig, appInfo, openDataDirectory,
 } from "../tauri";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
@@ -112,6 +112,18 @@ const activeTab = ref<"form" | "raw">("form");
 const rawEditing = ref(serializeCurrent());
 const configLocked = ref(true);
 const exportingLog = ref(false);
+const openingDataDirectory = ref(false);
+
+async function onOpenDataDirectory() {
+  openingDataDirectory.value = true;
+  try {
+    await openDataDirectory();
+  } catch (error) {
+    message.error(`打开数据目录失败（${String(error)}）`);
+  } finally {
+    openingDataDirectory.value = false;
+  }
+}
 
 // 客户端信息：版本/操作系统取自后端编译期变量（app_info），不写死
 const clientVersion = ref("…");
@@ -328,6 +340,11 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
 
     <!-- 客户端信息 -->
     <a-card title="客户端信息" class="client-info-card">
+      <template #extra>
+        <a-button :loading="openingDataDirectory" @click="onOpenDataDirectory">
+          打开数据目录
+        </a-button>
+      </template>
       <a-descriptions :column="2" bordered>
         <a-descriptions-item label="客户端版本">{{ clientVersion }}</a-descriptions-item>
         <a-descriptions-item label="操作系统">{{ clientOs }}</a-descriptions-item>

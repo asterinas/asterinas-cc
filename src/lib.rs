@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use serde_json::Value;
 use tauri::ipc::Channel;
+use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides, Config};
 use tauri::{AppHandle, Manager, State};
 use tauri::{Builder, generate_context, generate_handler};
 use tokio::sync::{Mutex, oneshot};
@@ -152,6 +153,47 @@ fn app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION").to_string(),
         os: os.to_string(),
     }
+}
+
+fn configure_app_data_directory(config: &mut Config) {
+    if config.identifier == "com.tngui.app" && config.app.app_directories_override.is_none() {
+        config.app.app_directories_override =
+            Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
+                data: Some("$DATA/tngui".into()),
+                ..Default::default()
+            }));
+    }
+}
+
+#[tauri::command]
+async fn open_data_directory(app: AppHandle) -> Result<(), String> {
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| format!("无法确定数据目录（{error}）"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&path).map_err(|error| format!("无法创建数据目录（{error}）"))?;
+        let program = match std::env::consts::OS {
+            "macos" => "/usr/bin/open",
+            "windows" => "explorer.exe",
+            _ => "xdg-open",
+        };
+        let mut command = std::process::Command::new(program);
+        command.arg(&path);
+        let launch_error = |error| format!("无法启动文件管理器（{error}）");
+        #[cfg(target_os = "windows")]
+        command.spawn().map_err(launch_error)?;
+        #[cfg(not(target_os = "windows"))]
+        {
+            let status = command.status().map_err(launch_error)?;
+            if !status.success() {
+                return Err(format!("文件管理器退出（{status}）"));
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("打开数据目录任务已中断（{error}）"))?
 }
 
 /// 启动/重启 tng：收口配置 → 注入（control_interface.restful + 各 ingress 内部端口、
@@ -491,6 +533,31 @@ fn write_settings_cache_file(dir: &std::path::Path, payload: &Value) -> Result<(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn primary_app_uses_a_plain_data_directory() {
+        let mut config = tauri::utils::config::Config {
+            identifier: "com.tngui.app".into(),
+            ..Default::default()
+        };
+        super::configure_app_data_directory(&mut config);
+
+        assert_eq!(
+            serde_json::to_value(config.app.app_directories_override).unwrap(),
+            serde_json::json!({"data": "$DATA/tngui"})
+        );
+    }
+
+    #[test]
+    fn alternate_app_identifier_keeps_its_own_data_directory() {
+        let mut config = tauri::utils::config::Config {
+            identifier: "com.tngui.req004test".into(),
+            ..Default::default()
+        };
+        super::configure_app_data_directory(&mut config);
+
+        assert!(config.app.app_directories_override.is_none());
+    }
+
     use super::{
         AppState, InferenceCancellationCell, RA_BIN_MISSING, SETTINGS_CACHE_FILE,
         cache_salt_policy, cancel_inference_request, chat_event_for_delta, find_bin_under,
@@ -1632,6 +1699,8 @@ pub fn run() {
     // 轮数上限：rpi 的 run budget 默认关闭，这里在命令可执行之前补上默认 30；
     // 用户若已显式设置 RPI_MAX_TURNS_PER_RUN 则完全尊重用户值。
     tngui_agent::runner::ensure_default_max_turns_env();
+    let mut context = generate_context!();
+    configure_app_data_directory(context.config_mut());
     Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -1688,8 +1757,9 @@ pub fn run() {
             run_agent_message,
             stop_inference_stream,
             list_models,
-            app_info
+            app_info,
+            open_data_directory
         ])
-        .run(generate_context!())
+        .run(context)
         .expect("启动 Tauri 失败");
 }
