@@ -430,7 +430,7 @@ impl CallLog {
                     Command::Cancelled(id, at) => conn.execute(
                         "UPDATE calls SET status='cancelled',finished_at_epoch_ms=?2,error_code=NULL,error_message=NULL,
                          rate_unavailable_reason=CASE WHEN is_stream=0 THEN 'not_stream' ELSE 'not_success' END
-                         WHERE id=?1 AND status!='cancelled'",
+                         WHERE id=?1 AND status='running'",
                         params![id,at],
                     ).map(|_| ()),
                     Command::Finish(call) => write_finished_call(&conn, call),

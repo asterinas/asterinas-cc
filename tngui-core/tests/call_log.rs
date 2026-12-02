@@ -367,6 +367,43 @@ fn cancelled_call_clears_error_fields_even_when_the_proxy_finishes_later() {
 }
 
 #[test]
+fn late_cancellation_preserves_completed_calls_and_their_statistics() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = CallLog::open(dir.path().join("calls.sqlite3")).unwrap();
+    for status in ["success", "failure"] {
+        let id = log
+            .reserve_client(CallStart {
+                model: Some("model-a".into()),
+                api_path: "/v1/chat/completions".into(),
+                stream: true,
+                started_at_ms: 1000,
+            })
+            .unwrap();
+        log.finish(CallUpdate {
+            id: id.clone(),
+            status: status.into(),
+            finished_at_ms: 2000,
+            http_status: Some(200),
+            input_tokens: None,
+            output_tokens: None,
+            error_code: None,
+            error_message: None,
+            observation: CallObservation::default(),
+        })
+        .unwrap();
+        log.flush().unwrap();
+
+        log.mark_cancelled(id.clone()).unwrap();
+        log.flush().unwrap();
+        let row = log.get(&id).unwrap().unwrap();
+        assert_eq!(row.status, status);
+        assert_eq!(row.finished_at_ms, Some(2000));
+    }
+    let stats = log.performance(&CallFilter::default(), 60_000).unwrap();
+    assert_eq!((stats.success, stats.failure, stats.cancelled), (1, 1, 0));
+}
+
+#[test]
 fn filters_records_without_treating_missing_tokens_as_zero() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();

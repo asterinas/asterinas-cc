@@ -33,7 +33,7 @@ use tngui_chat::{
     send_inference_stream_tracked as send_chat_inference_stream,
 };
 use tngui_core::call_log::{
-    CallFilter, CallLog, CallPage, CallRecord, CollectionStatus, PerformanceSummary,
+    CallFilter, CallLog, CallPage, CallRecord, ClientSend, CollectionStatus, PerformanceSummary,
 };
 use tngui_core::certificates::CertificateStore;
 use tngui_core::config::apply_entry_cas;
@@ -111,18 +111,24 @@ fn cancel_inference_request(cell: &InferenceCancellationCell, request_id: &str) 
     sender.send(()).is_ok()
 }
 
-/// 让推理 future 与取消信号竞争。取消分支返回成功 `Stopped`；select 取消 inference
-/// future 时，其 TCP read/write half 被丢弃，连接随之关闭。
+/// 让推理 future 与取消信号竞争。主动停止时先登记取消，再结束推理 future 并关闭连接。
 async fn race_inference_stream_with_cancellation<F>(
     mut cancellation: oneshot::Receiver<()>,
     inference: F,
+    tracking: Option<ClientSend>,
 ) -> Result<InferenceStreamOutcome, String>
 where
     F: Future<Output = Result<InferenceStreamOutcome, String>>,
 {
+    tokio::pin!(inference);
     tokio::select! {
-        outcome = inference => outcome,
-        _ = &mut cancellation => Ok(InferenceStreamOutcome::Stopped),
+        outcome = &mut inference => outcome,
+        Ok(()) = &mut cancellation => {
+            if let Some(send) = tracking {
+                send.cancel().await;
+            }
+            Ok(InferenceStreamOutcome::Stopped)
+        }
     }
 }
 
@@ -895,6 +901,7 @@ mod tests {
         let outcome = race_inference_stream_with_cancellation(
             receiver,
             std::future::pending::<Result<InferenceStreamOutcome, String>>(),
+            None,
         )
         .await
         .unwrap();
@@ -904,9 +911,11 @@ mod tests {
     #[tokio::test]
     async fn raced_inference_stream_preserves_normal_completion() {
         let (_sender, receiver) = oneshot::channel::<()>();
-        let outcome = race_inference_stream_with_cancellation(receiver, async {
-            Ok(InferenceStreamOutcome::Completed)
-        })
+        let outcome = race_inference_stream_with_cancellation(
+            receiver,
+            async { Ok(InferenceStreamOutcome::Completed) },
+            None,
+        )
         .await
         .unwrap();
         assert_eq!(outcome, InferenceStreamOutcome::Completed);
@@ -1380,6 +1389,7 @@ async fn run_send_inference_stream(
         register_inference_cancellation(&state.inference_cancellations, &request_id)?;
     let log = state.call_log.as_ref().ok().cloned();
     let tracking = log.as_ref().and_then(CallLog::register_client_send);
+    let send_token = tracking.as_ref().map(|send| send.token().to_owned());
     let outcome = race_inference_stream_with_cancellation(
         cancellation,
         send_chat_inference_stream(
@@ -1390,19 +1400,15 @@ async fn run_send_inference_stream(
             system_prompt.as_deref(),
             reasoning_effort,
             log.as_ref().map(|log| log.source_marker()),
-            tracking.as_ref().map(|send| send.token()),
+            send_token.as_deref(),
             |delta| {
                 let _ = on_event.send(chat_event_for_delta(delta));
             },
         ),
+        tracking,
     )
     .await;
     remove_inference_cancellation(&state.inference_cancellations, &request_id);
-    if matches!(&outcome, Ok(InferenceStreamOutcome::Stopped))
-        && let Some(send) = tracking
-    {
-        send.cancel().await;
-    }
     match &outcome {
         Ok(InferenceStreamOutcome::Completed) => {
             let _ = on_event.send(InferenceEvent::Done);
@@ -1467,16 +1473,22 @@ pub async fn run_logged_agent_turn(
             on_response_end: Box::new(move || drop(completed.lock().unwrap().take())),
         })
     });
-    let result =
-        tngui_agent::runner::run_agent_turn_tracked(config, request, cancellation, sink, tracking)
-            .await;
-    let send = active_send.lock().unwrap().take();
-    if result.as_ref().is_ok_and(|outcome| outcome.stopped)
-        && let Some(send) = send
-    {
-        send.cancel().await;
+    let (abort, abort_signal) = oneshot::channel();
+    let agent =
+        tngui_agent::runner::run_agent_turn_tracked(config, request, abort_signal, sink, tracking);
+    tokio::pin!(agent);
+    tokio::select! {
+        result = &mut agent => result,
+        Ok(()) = cancellation => {
+            // The proxy can report a delivery error as soon as the harness closes the connection.
+            let send = active_send.lock().unwrap().take();
+            if let Some(send) = send {
+                send.cancel().await;
+            }
+            let _ = abort.send(());
+            agent.await
+        }
     }
-    result
 }
 
 /// Agent 模式：单次发送内驱动"模型 ↔ 工具"多轮循环，事件经统一通道推送。
