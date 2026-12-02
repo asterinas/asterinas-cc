@@ -118,6 +118,15 @@ impl ResponseObserver {
         }
     }
     pub fn feed(&mut self, bytes: &[u8]) {
+        let elapsed_ms = self
+            .observed_from
+            .elapsed()
+            .as_millis()
+            .min(i64::MAX as u128) as i64;
+        self.feed_at(bytes, elapsed_ms);
+    }
+
+    fn feed_at(&mut self, bytes: &[u8], elapsed_ms: i64) {
         if self.unavailable {
             return;
         }
@@ -150,7 +159,7 @@ impl ResponseObserver {
                 let rest = self.header.split_off(end + 4);
                 self.header.clear();
                 self.status = None;
-                self.feed(&rest);
+                self.feed_at(&rest, elapsed_ms);
                 return;
             }
             for line in head.lines().skip(1) {
@@ -174,17 +183,17 @@ impl ResponseObserver {
             self.header_done = true;
             let rest = self.header.split_off(end + 4);
             self.header.clear();
-            self.feed_body_wire(&rest);
+            self.feed_body_wire(&rest, elapsed_ms);
         } else {
-            self.feed_body_wire(bytes);
+            self.feed_body_wire(bytes, elapsed_ms);
         }
     }
-    fn feed_body_wire(&mut self, bytes: &[u8]) {
+    fn feed_body_wire(&mut self, bytes: &[u8], elapsed_ms: i64) {
         if self.unavailable {
             return;
         }
         if !self.chunked {
-            self.apply_body(bytes);
+            self.apply_body(bytes, elapsed_ms);
             return;
         }
         if self.chunk_buffer.len().saturating_add(bytes.len()) > MAX_EVENT {
@@ -219,7 +228,7 @@ impl ResponseObserver {
                     }
                     let n = left.min(self.chunk_buffer.len());
                     let data: Vec<u8> = self.chunk_buffer.drain(..n).collect();
-                    self.apply_body(&data);
+                    self.apply_body(&data, elapsed_ms);
                     self.chunk_state = if n == left {
                         ChunkState::DataCrlf
                     } else {
@@ -257,7 +266,7 @@ impl ResponseObserver {
             }
         }
     }
-    fn apply_body(&mut self, bytes: &[u8]) {
+    fn apply_body(&mut self, bytes: &[u8], elapsed_ms: i64) {
         self.body_seen = self.body_seen.saturating_add(bytes.len());
         if self.event_buffer.len().saturating_add(bytes.len()) > MAX_EVENT {
             self.unavailable = true;
@@ -280,14 +289,14 @@ impl ResponseObserver {
                 }
                 let Some((i, n)) = end else { break };
                 let event: Vec<u8> = self.event_buffer.drain(..i + n).collect();
-                self.parse_sse(&event[..i]);
+                self.parse_sse(&event[..i], elapsed_ms);
                 if self.unavailable {
                     break;
                 }
             }
         }
     }
-    fn parse_sse(&mut self, event: &[u8]) {
+    fn parse_sse(&mut self, event: &[u8], elapsed_ms: i64) {
         let text = String::from_utf8_lossy(event);
         let data = text
             .lines()
@@ -478,13 +487,8 @@ impl ResponseObserver {
         };
         if visible {
             self.visible_generation = self.visible_generation.saturating_add(1);
-            let elapsed = self
-                .observed_from
-                .elapsed()
-                .as_millis()
-                .min(i64::MAX as u128) as i64;
-            self.first_output_ms.get_or_insert(elapsed);
-            self.last_output_ms = Some(elapsed);
+            self.first_output_ms.get_or_insert(elapsed_ms);
+            self.last_output_ms = Some(elapsed_ms);
         }
         if kind == "error"
             || kind == "response.failed"
