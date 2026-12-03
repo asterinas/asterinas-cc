@@ -1,4 +1,4 @@
-//! `tngui-agent` 单测：装配不变量、事件映射、真实（本地假服务）多轮工具调用、取消、代理绕过。
+//! `confidential-inference-agent` 单测：装配不变量、事件映射、真实（本地假服务）多轮工具调用、取消、代理绕过。
 
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -351,7 +351,10 @@ fn collector() -> (EventSink, Arc<StdMutex<Vec<InferenceEvent>>>) {
 }
 
 fn unique_dir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("tngui-agent-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "confidential-inference-agent-{}-{name}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

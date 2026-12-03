@@ -82,7 +82,7 @@ pub async fn spawn_managed(
         }));
     }
 
-    // Windows: 把 tng 指派进 Job Object（KILL_ON_JOB_CLOSE），使其随 tngui 同步退出（含崩溃）。
+    // Windows: 把 tng 指派进 Job Object（KILL_ON_JOB_CLOSE），使其随 客户端 同步退出（含崩溃）。
     #[cfg(windows)]
     let job = create_and_assign_job(pid).ok();
 

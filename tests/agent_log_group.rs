@@ -1,3 +1,12 @@
+use confidential_inference_agent::{
+    AgentEffort, AgentMessage, AgentRole, InferenceEvent,
+    runner::{AgentRunConfig, AgentRunRequest, EventSink},
+};
+use confidential_inference_core::{
+    cache_salt::{CacheSaltHandle, CacheSaltPolicy},
+    call_log::{CallFilter, CallLog},
+    proxy::{ProxyHandle, ProxyRoute, start_proxy_with_log},
+};
 use serde_json::json;
 use std::{
     sync::{
@@ -5,15 +14,6 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
-};
-use tngui_agent::{
-    AgentEffort, AgentMessage, AgentRole, InferenceEvent,
-    runner::{AgentRunConfig, AgentRunRequest, EventSink},
-};
-use tngui_core::{
-    cache_salt::{CacheSaltHandle, CacheSaltPolicy},
-    call_log::{CallFilter, CallLog},
-    proxy::{ProxyHandle, ProxyRoute, start_proxy_with_log},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -67,7 +67,7 @@ fn test_dir() -> std::path::PathBuf {
         .as_nanos();
     let sequence = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
-        "tngui-agent-log-{}-{nonce}-{sequence}",
+        "confidential-inference-agent-log-{}-{nonce}-{sequence}",
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -121,8 +121,8 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
             stream.set_nodelay(true).unwrap();
             let request = read_request(&mut stream).await;
             let headers = String::from_utf8_lossy(&request).to_ascii_lowercase();
-            assert!(!headers.contains("x-tngui-log-source"));
-            assert!(!headers.contains("x-tngui-request-id"));
+            assert!(!headers.contains("x-confidential-inference-log-source"));
+            assert!(!headers.contains("x-confidential-inference-request-id"));
             if send == 2 || (send == 1 && !prior_output) {
                 stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
                 continue;
@@ -153,7 +153,7 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
     let (port, proxy) = logged_proxy(upstream_port, &log).await;
     let (_cancel, rx) = oneshot::channel();
     let sink: EventSink = Arc::new(|_| {});
-    let result = tngui_app_lib::run_logged_agent_turn(
+    let result = confidential_inference_client_lib::run_logged_agent_turn(
         AgentRunConfig {
             port,
             model_id: "model-a".into(),
@@ -285,7 +285,7 @@ async fn verify_agent_cancellation(during_backoff: bool) {
     });
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        tngui_app_lib::run_logged_agent_turn(
+        confidential_inference_client_lib::run_logged_agent_turn(
             AgentRunConfig {
                 port,
                 model_id: "model-a".into(),

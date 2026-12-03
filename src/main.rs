@@ -4,5 +4,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    tngui_app_lib::run()
+    confidential_inference_client_lib::run()
 }

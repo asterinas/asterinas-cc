@@ -1,11 +1,11 @@
 // 配置模型的序列化/解析（客户端 ingress 锁定 OHTTP 形态）。
 // - serialize：不输出 add_egress、不输出 control_interface.restful；每条 ingress 注入锁定 ohttp；
 //   按 no_ra/verify 互斥产出（no_ra=true → "no_ra":true 且无 verify；no_ra=false → 固定默认 verify 且无 no_ra）；
-//   tng 本地监听 host/port 不进用户序列化（in/proxy_listen 输出为空对象，由 tngui 启动时注入）；
-//   反代对外绑定作 tngui 侧 `tngui_outward` 与 add_ingress 平级 sibling 输出（不进 tng 的 mapping.in）。
+//   tng 本地监听 host/port 不进用户序列化（in/proxy_listen 输出为空对象，由 客户端 启动时注入）；
+//   反代对外绑定作 客户端 侧 `client_outward` 与 add_ingress 平级 sibling 输出（不进 tng 的 mapping.in）。
 // - parse：丢弃 add_egress（warning）、丢弃 ingress 的 ohttp（用锁定值）、用 verify 存在与否判定 RA 开启但丢弃其字段值、
-//   读/校验 `tngui_outward.port`（必填有效 TCP 端口）；仅认 mapping/http_proxy 两种 ingress。
-// control_interface.restful 子段由 tngui 启动时注入（auto-manage-control-port），这里丢弃/不输出。
+//   读/校验 `client_outward.port`（必填有效 TCP 端口）；仅认 mapping/http_proxy 两种 ingress。
+// control_interface.restful 子段由 客户端 启动时注入（auto-manage-control-port），这里丢弃/不输出。
 import {
   ALL_MODES,
   DEFAULT_LISTEN_PORT,
@@ -25,8 +25,8 @@ import {
 } from "./formspec";
 
 /** GUI 侧 RVS 字段名。用户态配置保留该字段便于模型往返；后端写 tng runtime 前统一剥离。 */
-export const TNGUI_RVS_URL_FIELD = "tngui_rvs_url";
-const ENTRY_CA_FIELD = "tngui_entry_ca";
+export const CLIENT_RVS_URL_FIELD = "client_rvs_url";
+const ENTRY_CA_FIELD = "client_entry_ca";
 
 export function serialize(model: ConfigModel): string {
   const out: Record<string, unknown> = {};
@@ -34,7 +34,7 @@ export function serialize(model: ConfigModel): string {
     out.control_interface = { ...model.control_interface_extra };
   }
   out.add_ingress = [serializeEntry(model.ingress)];
-  out[TNGUI_RVS_URL_FIELD] = model.rvsUrl || DEFAULT_RVS_URL;
+  out[CLIENT_RVS_URL_FIELD] = model.rvsUrl || DEFAULT_RVS_URL;
   for (const [k, v] of Object.entries(model.extra)) out[k] = v;
   return JSON.stringify(out, null, 2);
 }
@@ -55,13 +55,13 @@ function serializeEntry(e: EntryModel): Record<string, unknown> {
     ohttp["tls"] = true;
   }
   obj.ohttp = ohttp;
-  obj.tngui_outward = { host: e.outward.host, port: e.outward.port };
+  obj.client_outward = { host: e.outward.host, port: e.outward.port };
   for (const [k, v] of Object.entries(e.extra)) obj[k] = v;
   if (e.entryCa && e.entryCa.origin === httpsEntryOrigin(e)) obj[ENTRY_CA_FIELD] = e.entryCa;
   return obj;
 }
 
-/** mapping 锁定字段：剥除 tng 本地监听 host/port（输出 `in` 为空对象，由 tngui 启动注入），
+/** mapping 锁定字段：剥除 tng 本地监听 host/port（输出 `in` 为空对象，由 客户端 启动注入），
  *  保留远端 `out`（host + port）。serialize 与 normalize 共用（两者 mapping 形状一致）。 */
 function mappingFields(fields: Record<string, unknown>): Record<string, unknown> {
   const rules = Array.isArray(fields.rules) ? fields.rules : [];
@@ -116,7 +116,7 @@ function isEntryCa(value: unknown): value is EntryCa {
 }
 
 /** 序列化为 TNG 配置形状（内部模型 → 输出）：剥除 tng 本地监听 host/port（`in`/`proxy_listen`
- *  输出为空对象，由 tngui 启动注入）；http_proxy 的 `dst_filters` 输出为 tng 实际接受的数组
+ *  输出为空对象，由 客户端 启动注入）；http_proxy 的 `dst_filters` 输出为 tng 实际接受的数组
  *  `[{domain, port}]`——主机名仅含主机名（剥离 scheme 前缀）、端口走独立 `port` 字段，
  *  绝不把端口拼进 `domain`；目标端口留空（null/undefined）时省略 `port`，表示不限定。
  *  显式非法值原样保留，供启动前校验报错，绝不静默改写。 */
@@ -133,7 +133,7 @@ function serializeFields(mode: IngressMode, fields: Record<string, unknown>): Re
 
 /** 解析为内部模型形状（输入 → 内部）：兼容 tng 数组形态 `dst_filters: [{domain, port}]` 与遗留
  *  对象形态 `{domain}`，统一回填为内部单一对象 `{domain, port}`（一条 dst，供 EntryEditor/
- *  FieldRenderer 绑定）。`proxy_listen` 输出为空对象（由 tngui 启动注入）。 */
+ *  FieldRenderer 绑定）。`proxy_listen` 输出为空对象（由 客户端 启动注入）。 */
 function normalizeFields(mode: IngressMode, fields: Record<string, unknown>): Record<string, unknown> {
   if (mode === "mapping") return mappingFields(fields);
   const dfRaw = fields.dst_filters;
@@ -209,15 +209,15 @@ export function parse(json: string): ParseResult {
   }
 
   // GUI 侧全局 RVS 地址：从用户 JSON 取出，不落入顶层 extra；序列化时再写回用户态 JSON。
-  const rvsUrl = strOr(root[TNGUI_RVS_URL_FIELD], DEFAULT_RVS_URL);
+  const rvsUrl = strOr(root[CLIENT_RVS_URL_FIELD], DEFAULT_RVS_URL);
 
   // 顶层 extra
   const topExtra: Record<string, unknown> = { ...root };
   delete topExtra.control_interface;
   delete topExtra.add_ingress;
   delete topExtra.add_egress;
-  delete topExtra[TNGUI_RVS_URL_FIELD];
-  delete topExtra.tngui_evidence_ca_id;
+  delete topExtra[CLIENT_RVS_URL_FIELD];
+  delete topExtra.client_evidence_ca_id;
 
   return {
     model: { control_interface_extra, ingress, rvsUrl, extra: topExtra },
@@ -272,8 +272,8 @@ function parseEntry(
   const raEnabled = typeof e.verify === "object" && e.verify !== null;
   const no_ra = raEnabled ? false : e.no_ra === true;
 
-  // 反代对外绑定：tngui 侧 `tngui_outward`（端口必填有效；缺失不静默回退）
-  const outwardResult = parseOutward(e.tngui_outward, at);
+  // 反代对外绑定：客户端 侧 `client_outward`（端口必填有效；缺失不静默回退）
+  const outwardResult = parseOutward(e.client_outward, at);
   if (outwardResult.error) return { error: outwardResult.error };
   const outward = outwardResult.outward!;
 
@@ -282,7 +282,7 @@ function parseEntry(
   delete extra.no_ra;
   delete extra.verify;
   delete extra.ohttp;
-  delete extra.tngui_outward;
+  delete extra.client_outward;
   delete extra[ENTRY_CA_FIELD];
 
   const model: EntryModel = { mode, fields, no_ra, outward, tls, extra };
@@ -346,9 +346,9 @@ function portError(value: unknown, location: string): string | undefined {
   return `${location} 须为 ${PORT_MIN}~${PORT_MAX} 的整数端口`;
 }
 
-/** 解析 `tngui_outward`：host 仅认 127.0.0.1/0.0.0.0，port 必须为 1~65535 整数；缺失/非法不静默回退。 */
+/** 解析 `client_outward`：host 仅认 127.0.0.1/0.0.0.0，port 必须为 1~65535 整数；缺失/非法不静默回退。 */
 function parseOutward(raw: unknown, at: string): { outward?: OutwardBind; error?: string } {
-  const location = `${at}.tngui_outward.port`;
+  const location = `${at}.client_outward.port`;
   if (!raw || typeof raw !== "object") return { error: `${location} 缺失（须为 ${PORT_MIN}~${PORT_MAX} 的整数端口）` };
   const o = raw as Record<string, unknown>;
   const host = o.host === "0.0.0.0" ? "0.0.0.0" : o.host === "127.0.0.1" ? "127.0.0.1" : DEFAULT_OUTWARD.host;

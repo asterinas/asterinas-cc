@@ -1,4 +1,4 @@
-//! Tauri 2 外壳：把 #[tauri::command] 接到 tngui-core 的核心逻辑上。
+//! Tauri 2 外壳：把 #[tauri::command] 接到 confidential-inference-core 的核心逻辑上。
 //!
 //! 主要命令：
 //! - `launch_tng`：收口配置 → 注入（含 ingress 内部端口、剥离对外绑定）→ 写盘 → spawn
@@ -23,24 +23,24 @@ use tauri::{AppHandle, Manager, State};
 use tauri::{Builder, generate_context, generate_handler};
 use tokio::sync::{Mutex, oneshot};
 
-use tngui_agent::runner::{AgentRunConfig, AgentRunRequest, EventSink};
-use tngui_agent::{
+use confidential_inference_agent::runner::{AgentRunConfig, AgentRunRequest, EventSink};
+use confidential_inference_agent::{
     AgentEffort, AgentMessage as AgentRunMessage, AgentRole, AgentToolCall, AgentToolCallFunction,
     AgentToolCallKind,
 };
-use tngui_chat::{
+use confidential_inference_chat::{
     InferenceDelta, InferenceDeltaKind, InferenceEffort, InferenceEvent, InferenceMessage,
     InferenceRole, InferenceStreamOutcome,
     send_inference_stream_tracked as send_chat_inference_stream,
 };
-use tngui_core::call_log::{
+use confidential_inference_core::call_log::{
     CallFilter, CallLog, CallPage, CallRecord, ClientSend, CollectionStatus, PerformanceSummary,
 };
-use tngui_core::certificates::CertificateStore;
-use tngui_core::config::apply_entry_cas;
-use tngui_core::entry_ca::{self, ImportedEntryCa};
-use tngui_core::proxy::start_proxy_with_log;
-use tngui_core::{
+use confidential_inference_core::certificates::CertificateStore;
+use confidential_inference_core::config::apply_entry_cas;
+use confidential_inference_core::entry_ca::{self, ImportedEntryCa};
+use confidential_inference_core::proxy::start_proxy_with_log;
+use confidential_inference_core::{
     CacheSaltHandle, CacheSaltMode, CacheSaltPolicy, ProxyDiagnostics, ProxyDiagnosticsSnapshot,
     ProxyHandle, StatusReport, TngSupervisor, fetch_status, pick_launch_ports, prepare_launch,
     sanitize_user_config_for_tng, write_runtime_config,
@@ -156,10 +156,12 @@ fn app_info() -> AppInfo {
 }
 
 fn configure_app_data_directory(config: &mut Config) {
-    if config.identifier == "com.tngui.app" && config.app.app_directories_override.is_none() {
+    if config.identifier == "com.confidential-inference.client"
+        && config.app.app_directories_override.is_none()
+    {
         config.app.app_directories_override =
             Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
-                data: Some("$DATA/tngui".into()),
+                data: Some("$DATA/confidential-inference-client".into()),
                 ..Default::default()
             }));
     }
@@ -536,21 +538,21 @@ mod tests {
     #[test]
     fn primary_app_uses_a_plain_data_directory() {
         let mut config = tauri::utils::config::Config {
-            identifier: "com.tngui.app".into(),
+            identifier: "com.confidential-inference.client".into(),
             ..Default::default()
         };
         super::configure_app_data_directory(&mut config);
 
         assert_eq!(
             serde_json::to_value(config.app.app_directories_override).unwrap(),
-            serde_json::json!({"data": "$DATA/tngui"})
+            serde_json::json!({"data": "$DATA/confidential-inference-client"})
         );
     }
 
     #[test]
     fn alternate_app_identifier_keeps_its_own_data_directory() {
         let mut config = tauri::utils::config::Config {
-            identifier: "com.tngui.req004test".into(),
+            identifier: "com.confidential-inference.req004test".into(),
             ..Default::default()
         };
         super::configure_app_data_directory(&mut config);
@@ -566,6 +568,12 @@ mod tests {
         register_inference_cancellation, run_send_inference_stream, tng_nora_resource_name_for,
         tng_ra_resource_name_for, to_agent_effort, to_agent_message, write_settings_cache_file,
     };
+    use confidential_inference_agent::AgentMessage as AgentRunMessage;
+    use confidential_inference_chat::{
+        InferenceDelta, InferenceDeltaKind, InferenceEffort, InferenceEvent, InferenceMessage,
+        InferenceRole, InferenceStreamOutcome, ToolCall, ToolCallFunction, ToolCallKind,
+    };
+    use confidential_inference_core::{CacheSaltHandle, CacheSaltPolicy, TngSupervisor};
     use serde::de::DeserializeOwned;
     use serde_json::{Value, json};
     use std::collections::HashMap;
@@ -573,18 +581,12 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex as StdMutex};
     use tauri::ipc::{Channel, InvokeResponseBody};
-    use tngui_agent::AgentMessage as AgentRunMessage;
-    use tngui_chat::{
-        InferenceDelta, InferenceDeltaKind, InferenceEffort, InferenceEvent, InferenceMessage,
-        InferenceRole, InferenceStreamOutcome, ToolCall, ToolCallFunction, ToolCallKind,
-    };
-    use tngui_core::{CacheSaltHandle, CacheSaltPolicy, TngSupervisor};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::sync::{Mutex, oneshot};
 
     fn test_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "tngui-settings-cache-{}-{name}",
+            "confidential-inference-settings-cache-{}-{name}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -764,8 +766,14 @@ mod tests {
 
         // 两个数值非法时各自回落默认值，添加模式不覆盖已有盐。
         let policy = cache_salt_policy("add", true, "not-a-number", true, "not-a-number");
-        assert_eq!(policy.refresh_minutes, tngui_core::DEFAULT_REFRESH_MINUTES);
-        assert_eq!(policy.count_threshold, tngui_core::DEFAULT_COUNT_THRESHOLD);
+        assert_eq!(
+            policy.refresh_minutes,
+            confidential_inference_core::DEFAULT_REFRESH_MINUTES
+        );
+        assert_eq!(
+            policy.count_threshold,
+            confidential_inference_core::DEFAULT_COUNT_THRESHOLD
+        );
         assert!(policy.timer_enabled && policy.count_enabled);
         state.salt.update(policy);
         let decision = state.salt.current().expect("添加模式注入");
@@ -1037,7 +1045,7 @@ mod tests {
     #[tokio::test]
     async fn chat_failure_before_proxy_has_no_call_record() {
         let path = test_dir("chat-no-proxy").join("calls.sqlite");
-        let log = tngui_core::call_log::CallLog::open(&path).unwrap();
+        let log = confidential_inference_core::call_log::CallLog::open(&path).unwrap();
         let mut state = command_test_state();
         state.call_log = Ok(log.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1061,14 +1069,14 @@ mod tests {
         assert!(!error.contains("secret-api-key"));
         log.flush().unwrap();
         let page = log
-            .list(&tngui_core::call_log::CallFilter::default())
+            .list(&confidential_inference_core::call_log::CallFilter::default())
             .unwrap();
         assert_eq!(page.total, 0);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn user_cancellation_is_retained_even_when_proxy_finishes_later() {
-        use tngui_core::{
+        use confidential_inference_core::{
             call_log::{CallFilter, CallLog},
             proxy::{ProxyRoute, start_proxy_with_log},
         };
@@ -1201,13 +1209,13 @@ mod tests {
         let cases = [
             (
                 InferenceEvent::TurnStart { turn: 2 },
-                tngui_agent::InferenceEvent::TurnStart { turn: 2 },
+                confidential_inference_agent::InferenceEvent::TurnStart { turn: 2 },
             ),
             (
                 InferenceEvent::ReasoningDelta {
                     text: "r".to_string(),
                 },
-                tngui_agent::InferenceEvent::ReasoningDelta {
+                confidential_inference_agent::InferenceEvent::ReasoningDelta {
                     text: "r".to_string(),
                 },
             ),
@@ -1215,7 +1223,7 @@ mod tests {
                 InferenceEvent::ContentDelta {
                     text: "c".to_string(),
                 },
-                tngui_agent::InferenceEvent::ContentDelta {
+                confidential_inference_agent::InferenceEvent::ContentDelta {
                     text: "c".to_string(),
                 },
             ),
@@ -1225,7 +1233,7 @@ mod tests {
                     name: "read".to_string(),
                     arguments: "{}".to_string(),
                 },
-                tngui_agent::InferenceEvent::ToolStart {
+                confidential_inference_agent::InferenceEvent::ToolStart {
                     id: "call_1".to_string(),
                     name: "read".to_string(),
                     arguments: "{}".to_string(),
@@ -1234,12 +1242,12 @@ mod tests {
             (
                 InferenceEvent::ToolEnd {
                     id: "call_1".to_string(),
-                    status: tngui_chat::ToolStatus::Cancelled,
+                    status: confidential_inference_chat::ToolStatus::Cancelled,
                     summary: "s".to_string(),
                 },
-                tngui_agent::InferenceEvent::ToolEnd {
+                confidential_inference_agent::InferenceEvent::ToolEnd {
                     id: "call_1".to_string(),
-                    status: tngui_agent::ToolStatus::Cancelled,
+                    status: confidential_inference_agent::ToolStatus::Cancelled,
                     summary: "s".to_string(),
                 },
             ),
@@ -1247,16 +1255,19 @@ mod tests {
                 InferenceEvent::Notice {
                     message: "n".to_string(),
                 },
-                tngui_agent::InferenceEvent::Notice {
+                confidential_inference_agent::InferenceEvent::Notice {
                     message: "n".to_string(),
                 },
             ),
-            (InferenceEvent::Done, tngui_agent::InferenceEvent::Done),
+            (
+                InferenceEvent::Done,
+                confidential_inference_agent::InferenceEvent::Done,
+            ),
             (
                 InferenceEvent::Error {
                     message: "e".to_string(),
                 },
-                tngui_agent::InferenceEvent::Error {
+                confidential_inference_agent::InferenceEvent::Error {
                     message: "e".to_string(),
                 },
             ),
@@ -1270,19 +1281,19 @@ mod tests {
         }
         assert_eq!(
             to_agent_effort(InferenceEffort::None),
-            tngui_agent::AgentEffort::None
+            confidential_inference_agent::AgentEffort::None
         );
         assert_eq!(
             to_agent_effort(InferenceEffort::Low),
-            tngui_agent::AgentEffort::Low
+            confidential_inference_agent::AgentEffort::Low
         );
         assert_eq!(
             to_agent_effort(InferenceEffort::Medium),
-            tngui_agent::AgentEffort::Medium
+            confidential_inference_agent::AgentEffort::Medium
         );
         assert_eq!(
             to_agent_effort(InferenceEffort::High),
-            tngui_agent::AgentEffort::High
+            confidential_inference_agent::AgentEffort::High
         );
     }
 }
@@ -1404,10 +1415,10 @@ fn from_agent_message(message: &AgentRunMessage) -> InferenceMessage {
         tool_calls: message.tool_calls.as_ref().map(|calls| {
             calls
                 .iter()
-                .map(|call| tngui_chat::ToolCall {
+                .map(|call| confidential_inference_chat::ToolCall {
                     id: call.id.clone(),
-                    kind: tngui_chat::ToolCallKind::Function,
-                    function: tngui_chat::ToolCallFunction {
+                    kind: confidential_inference_chat::ToolCallKind::Function,
+                    function: confidential_inference_chat::ToolCallFunction {
                         name: call.function.name.clone(),
                         arguments: call.function.arguments.clone(),
                     },
@@ -1435,7 +1446,7 @@ struct AgentRunResult {
     messages: Vec<InferenceMessage>,
 }
 
-/// 通过 tngui 反代对外端点发送流式多轮推理请求（对话模式）。模型身份只按 `body.model`
+/// 通过 客户端 反代对外端点发送流式多轮推理请求（对话模式）。模型身份只按 `body.model`
 /// 经反代生成 path；body 恒含 `"stream": true` 与思考强度且**不**发 `x-model`。
 ///
 /// 一次调用只发一次请求；reasoning/content 增量与 `[DONE]` 经统一 [`InferenceEvent`]
@@ -1524,8 +1535,8 @@ pub async fn run_logged_agent_turn(
     cancellation: tokio::sync::oneshot::Receiver<()>,
     sink: EventSink,
     log: Option<CallLog>,
-) -> Result<tngui_agent::runner::AgentRunOutcome, String> {
-    use tngui_agent::runner::AgentCallTracking;
+) -> Result<confidential_inference_agent::runner::AgentRunOutcome, String> {
+    use confidential_inference_agent::runner::AgentCallTracking;
     let active_send = Arc::new(StdMutex::new(None));
     let tracking = log.map(|log| {
         let sending = active_send.clone();
@@ -1541,8 +1552,13 @@ pub async fn run_logged_agent_turn(
         })
     });
     let (abort, abort_signal) = oneshot::channel();
-    let agent =
-        tngui_agent::runner::run_agent_turn_tracked(config, request, abort_signal, sink, tracking);
+    let agent = confidential_inference_agent::runner::run_agent_turn_tracked(
+        config,
+        request,
+        abort_signal,
+        sink,
+        tracking,
+    );
     tokio::pin!(agent);
     tokio::select! {
         result = &mut agent => result,
@@ -1573,7 +1589,7 @@ async fn run_agent_message(
     messages: Vec<InferenceMessage>,
     system_prompt: Option<String>,
     reasoning_effort: InferenceEffort,
-    on_event: Channel<tngui_agent::InferenceEvent>,
+    on_event: Channel<confidential_inference_agent::InferenceEvent>,
 ) -> Result<AgentRunResult, String> {
     let Some((prompt, context)) = messages.split_last() else {
         return Err("Agent 模式至少需要一条用户消息".to_string());
@@ -1624,7 +1640,7 @@ fn stop_inference_stream(state: State<'_, AppState>, request_id: String) -> Resu
 /// 从本地 pre-TNG proxy 获取模型清单，不发送 inference API Key。
 #[tauri::command]
 async fn list_models(port: u16) -> Result<Vec<String>, String> {
-    tngui_core::list_models(port).await
+    confidential_inference_core::list_models(port).await
 }
 
 /// 普通版 tng（远程证明全关时使用）的随包资源名：Windows 为 `tng-nora.exe`、其余平台
@@ -1681,7 +1697,7 @@ fn resolve_resource_bin(app: &tauri::App, name: &str) -> Option<String> {
 }
 
 /// RA 版缺失时拒绝启动的文案（与 `TngSupervisor::select_bin` 的防御性报错一致：
-/// `tngui-core` 不感知 Tauri 资源解析，两处各自兜底、语义同源）。
+/// `confidential-inference-core` 不感知 Tauri 资源解析，两处各自兜底、语义同源）。
 const RA_BIN_MISSING: &str = "当前平台未随包提供远程证明版 tng 二进制；开启远程证明需要该版本";
 
 /// 启动前 RA 预检：需要 RA 版而其二进制不可用时拒绝本次启动。必须在停反代/杀旧
@@ -1698,7 +1714,7 @@ fn ra_launch_precheck(ra_required: bool, ra_bin: Option<&str>) -> Result<(), Str
 pub fn run() {
     // 轮数上限：rpi 的 run budget 默认关闭，这里在命令可执行之前补上默认 30；
     // 用户若已显式设置 RPI_MAX_TURNS_PER_RUN 则完全尊重用户值。
-    tngui_agent::runner::ensure_default_max_turns_env();
+    confidential_inference_agent::runner::ensure_default_max_turns_env();
     let mut context = generate_context!();
     configure_app_data_directory(context.config_mut());
     Builder::default()

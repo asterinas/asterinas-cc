@@ -1,9 +1,12 @@
-use tngui_core::call_observer::ResponseObserver;
+use confidential_inference_core::call_observer::ResponseObserver;
 
 fn chunked(events: &str) -> Vec<u8> {
     format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:X}\r\n{}\r\n0\r\n\r\n", events.len(), events).into_bytes()
 }
-fn observe(protocol: &str, wire: &[u8]) -> tngui_core::call_observer::ObservedResponse {
+fn observe(
+    protocol: &str,
+    wire: &[u8],
+) -> confidential_inference_core::call_observer::ObservedResponse {
     let mut o = ResponseObserver::new(protocol, true);
     for slice in wire.chunks(7) {
         o.feed(slice);

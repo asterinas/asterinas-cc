@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parse, serialize, TNGUI_RVS_URL_FIELD } from "./configmodel";
+import { parse, serialize, CLIENT_RVS_URL_FIELD } from "./configmodel";
 import {
   DEFAULT_HTTP_PROXY_DOMAIN,
   DEFAULT_RVS_URL,
@@ -101,14 +101,14 @@ describe("RVS 地址", () => {
   it("默认使用 https://rvs.cloud.misuan.com 且能往返", () => {
     const result = parse(serialize(mk()));
     expect(result.model!.rvsUrl).toBe("https://rvs.cloud.misuan.com");
-    expect(result.model!.extra[TNGUI_RVS_URL_FIELD]).toBeUndefined();
+    expect(result.model!.extra[CLIENT_RVS_URL_FIELD]).toBeUndefined();
   });
 
   it("导入或回填中的显式 RVS 值优先于默认值", () => {
     const result = parse(
       JSON.stringify({
         add_ingress: [mappingJsonShape()],
-        [TNGUI_RVS_URL_FIELD]: "https://private-rvs.example.com:8443",
+        [CLIENT_RVS_URL_FIELD]: "https://private-rvs.example.com:8443",
       }),
     );
     expect(result.error).toBeUndefined();
@@ -319,9 +319,9 @@ describe("端口与 JSON 错误", () => {
   it("拒绝非法 outward 端口", () => {
     const result = parse(ingressJson({
       ...mappingJsonShape(),
-      tngui_outward: { host: "127.0.0.1", port: 0 },
+      client_outward: { host: "127.0.0.1", port: 0 },
     }));
-    expect(result.error).toContain("tngui_outward.port");
+    expect(result.error).toContain("client_outward.port");
   });
 
   it("拒绝非法 JSON、根对象和数组形态", () => {
@@ -340,7 +340,7 @@ function mappingJsonShape(override: { host?: string; port?: number } = {}): Reco
       ],
     },
     no_ra: true,
-    tngui_outward: OUTWARD_JSON,
+    client_outward: OUTWARD_JSON,
   };
 }
 
@@ -351,7 +351,7 @@ function proxyJsonShape(override: { domain?: string; port?: number } = {}): Reco
       dst_filters: [{ domain: override.domain ?? "a.example.com", port: override.port ?? 443 }],
     },
     no_ra: true,
-    tngui_outward: OUTWARD_JSON,
+    client_outward: OUTWARD_JSON,
   };
 }
 
@@ -366,18 +366,18 @@ describe("入口自定义 CA", () => {
   it("选中的 CA 随同一 HTTPS 入口序列化及恢复", () => {
     const model = mk({ ingress: { ...proxyEntry("https://Inference.Example.com", 30733), entryCa } });
     const config = serialize(model);
-    expect(outputIngress(config).tngui_entry_ca).toEqual(entryCa);
+    expect(outputIngress(config).client_entry_ca).toEqual(entryCa);
     expect(outputIngress(config).ohttp.tls_ca_certs).toBeUndefined();
     expect(parse(config).model?.ingress.entryCa).toEqual(entryCa);
   });
 
   it("更换 HTTPS 端口时不沿用原入口的 CA", () => {
     const model = mk({ ingress: { ...proxyEntry("https://inference.example.com", 30524), entryCa } });
-    expect(outputIngress(serialize(model)).tngui_entry_ca).toBeUndefined();
+    expect(outputIngress(serialize(model)).client_entry_ca).toBeUndefined();
   });
 
   it("改用 HTTP 时不沿用原入口的 CA", () => {
     const model = mk({ ingress: { ...proxyEntry("http://inference.example.com", 30733), entryCa } });
-    expect(outputIngress(serialize(model)).tngui_entry_ca).toBeUndefined();
+    expect(outputIngress(serialize(model)).client_entry_ca).toBeUndefined();
   });
 });

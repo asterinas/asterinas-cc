@@ -19,7 +19,7 @@ const launching = ref(false);
 
 const ingressInfo = computed(() => deriveIngressInfo(model.value.ingress));
 
-// tng 本地监听对用户隐藏（tngui 启动时注入）；概览入口信息以反代对外绑定为"本机入口"。
+// tng 本地监听对用户隐藏（客户端 启动时注入）；概览入口信息以反代对外绑定为"本机入口"。
 const entryOutward = computed(() => model.value.ingress.outward);
 
 const statusJsonText = computed(() => {

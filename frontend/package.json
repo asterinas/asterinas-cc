@@ -1,5 +1,5 @@
 {
-  "name": "tngui-frontend",
+  "name": "confidential-inference-frontend",
   "private": true,
   "version": "0.5.1",
   "type": "module",

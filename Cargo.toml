@@ -1,27 +1,27 @@
 [workspace]
 resolver = "2"
-members = ["tngui-core", "tngui-chat", "tngui-agent"]
+members = ["confidential-inference-core", "confidential-inference-chat", "confidential-inference-agent"]
 
 [workspace.package]
 version = "0.5.1"
 edition = "2024"
 
 [package]
-name = "tngui-app"
+name = "confidential-inference-client"
 version.workspace = true
 edition.workspace = true
-description = "TNG-GUI"
+description = "Confidential Inference Client"
 
 [lib]
-name = "tngui_app_lib"
+name = "confidential_inference_client_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
 base64 = "0.22"
 tauri = { version = "2", features = [] }
-tngui-core = { path = "tngui-core" }
-tngui-chat = { path = "tngui-chat" }
-tngui-agent = { path = "tngui-agent" }
+confidential-inference-core = { path = "confidential-inference-core" }
+confidential-inference-chat = { path = "confidential-inference-chat" }
+confidential-inference-agent = { path = "confidential-inference-agent" }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

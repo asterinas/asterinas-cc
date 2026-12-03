@@ -1,8 +1,8 @@
 [package]
-name = "tngui-core"
+name = "confidential-inference-core"
 version.workspace = true
 edition.workspace = true
-description = "TNG-GUI-core"
+description = "Confidential Inference Core"
 
 [dependencies]
 base64 = "0.22"

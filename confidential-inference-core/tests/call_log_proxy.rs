@@ -1,9 +1,9 @@
-use std::sync::Arc;
-use tngui_core::{
+use confidential_inference_core::{
     cache_salt::{CacheSaltHandle, CacheSaltPolicy},
     call_log::{CallFilter, CallLog},
     proxy::{ProxyRoute, start_proxy_with_log},
 };
+use std::sync::Arc;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -12,7 +12,7 @@ use tokio::{
 #[tokio::test]
 async fn records_response_and_preserves_wire_bytes_without_secrets() {
     let path = std::env::temp_dir().join(format!(
-        "tngui-proxy-log-{}-{}.sqlite",
+        "confidential-inference-proxy-log-{}-{}.sqlite",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -37,12 +37,12 @@ async fn records_response_and_preserves_wire_bytes_without_secrets() {
         assert!(
             !String::from_utf8_lossy(&b[..n])
                 .to_ascii_lowercase()
-                .contains("x-tngui-agent-run-id")
+                .contains("x-confidential-inference-agent-run-id")
         );
         assert!(
             !String::from_utf8_lossy(&b[..n])
                 .to_ascii_lowercase()
-                .contains("x-tngui-log-source")
+                .contains("x-confidential-inference-log-source")
         );
         s.write_all(&response).await.unwrap();
     });
@@ -65,7 +65,7 @@ async fn records_response_and_preserves_wire_bytes_without_secrets() {
     .unwrap();
     let body = r#"{"model":"model-a","messages":[{"role":"user","content":"secret prompt"}]}"#;
     let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    client.write_all(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nX-Tngui-Log-Source: {}\r\nAuthorization: Bearer   secret-key\r\nContent-Length: {}\r\n\r\n{}",log.source_marker(),body.len(),body).as_bytes()).await.unwrap();
+    client.write_all(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nX-Confidential-Inference-Log-Source: {}\r\nAuthorization: Bearer   secret-key\r\nContent-Length: {}\r\n\r\n{}",log.source_marker(),body.len(),body).as_bytes()).await.unwrap();
     let mut got = Vec::new();
     client.read_to_end(&mut got).await.unwrap();
     assert_eq!(got, expected);
@@ -120,7 +120,7 @@ async fn records_response_and_preserves_wire_bytes_without_secrets() {
 #[tokio::test]
 async fn credential_in_model_is_not_persisted() {
     let path = std::env::temp_dir().join(format!(
-        "tngui-proxy-log-{}-{}.sqlite",
+        "confidential-inference-proxy-log-{}-{}.sqlite",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -198,7 +198,7 @@ async fn credential_in_model_is_not_persisted() {
 #[tokio::test]
 async fn unreachable_tng_is_logged_as_a_connection_failure() {
     let path = std::env::temp_dir().join(format!(
-        "tngui-proxy-fail-{}-{}.sqlite",
+        "confidential-inference-proxy-fail-{}-{}.sqlite",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -467,7 +467,7 @@ async fn records_first_output_when_delivery_of_the_complete_response_fails() {
 #[tokio::test]
 async fn non_inference_paths_do_not_create_call_records() {
     let path = std::env::temp_dir().join(format!(
-        "tngui-non-inference-{}-{}.sqlite",
+        "confidential-inference-non-inference-{}-{}.sqlite",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -517,7 +517,7 @@ async fn non_inference_paths_do_not_create_call_records() {
 #[tokio::test]
 async fn external_model_requests_record_the_local_api_path() {
     let path = std::env::temp_dir().join(format!(
-        "tngui-external-{}-{}.sqlite",
+        "confidential-inference-external-{}-{}.sqlite",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -548,7 +548,11 @@ async fn external_model_requests_record_the_local_api_path() {
             let size = socket.read(&mut buffer).await.unwrap();
             let request = String::from_utf8_lossy(&buffer[..size]);
             assert!(request.starts_with(&format!("POST /models/model-a{path}?trace=demo ")));
-            assert!(!request.to_ascii_lowercase().contains("x-tngui-"));
+            assert!(
+                !request
+                    .to_ascii_lowercase()
+                    .contains("x-confidential-inference-")
+            );
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Request-Id: req-test-123\r\nContent-Length: {}\r\n\r\n{response_body}",
                 response_body.len(),
@@ -578,7 +582,7 @@ async fn external_model_requests_record_the_local_api_path() {
     for (path, _) in endpoints {
         let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let request = format!(
-            "POST {path}?trace=demo HTTP/1.1\r\nHost: localhost\r\nX-Tngui-Log-Source: agent:forged\r\nX-Tngui-Request-Id: {unrelated_id}\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST {path}?trace=demo HTTP/1.1\r\nHost: localhost\r\nX-Confidential-Inference-Log-Source: agent:forged\r\nX-Confidential-Inference-Request-Id: {unrelated_id}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len(),
         );
         client.write_all(request.as_bytes()).await.unwrap();

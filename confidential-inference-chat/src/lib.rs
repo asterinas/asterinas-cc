@@ -1,15 +1,15 @@
 //! 密态推理调试页的对话与流式契约：两种运行模式共享的消息模型与统一流式事件，
 //! 以及对话模式（一次点击 = 恰好一次请求）用的手写 OpenAI 兼容 SSE 客户端。
 //!
-//! 本 crate 不依赖 rpi：Agent 模式在 `tngui-agent`，两者由 `tngui-app` 组合。
+//! 本 crate 不依赖 rpi：Agent 模式在 `confidential-inference-agent`，两者由 `confidential-inference-client` 组合。
 //!
 //! # 对话模式请求
 //!
-//! 通过 tngui 反向代理对外端点发送 OpenAI 兼容的流式 POST 请求。
+//! 通过 客户端 反向代理对外端点发送 OpenAI 兼容的流式 POST 请求。
 //!
 //! `send_inference_stream` 是普通 OpenAI 客户端：仅带 `Authorization: Bearer` + JSON
 //! body（`{model, messages, stream: true, stream_options: {include_usage: true}, reasoning_effort}`）POST 到
-//! `127.0.0.1:<port>`——`port` 调用方传的是 tngui 反代对外端口（`launch_tng` 启动反
+//! `127.0.0.1:<port>`——`port` 调用方传的是 客户端 反代对外端口（`launch_tng` 启动反
 //! 代、`proxy_endpoint` 命令暴露）；`body.model` 交给反代解析，并由 pre-TNG proxy
 //! 改写模型 path，此处不改写 path、也绝不注入 `x-model`。流式：POST
 //! /v1/chat/completions，响应为 OpenAI 兼容 SSE（`data: {...chunk...}` 逐事件、
@@ -479,10 +479,10 @@ where
         ("Accept", "text/event-stream"),
     ];
     if let Some(source) = log_source {
-        headers.push(("X-Tngui-Log-Source", source));
+        headers.push(("X-Confidential-Inference-Log-Source", source));
     }
     if let Some(id) = log_call_id {
-        headers.push(("X-Tngui-Request-Id", id));
+        headers.push(("X-Confidential-Inference-Request-Id", id));
     }
     let request = build_http_request(&addr, "POST", "/v1/chat/completions", &headers, &body);
 
@@ -723,7 +723,10 @@ fn redact_request_debug(request: &str) -> String {
             };
             if key.trim().eq_ignore_ascii_case("authorization") {
                 format!("{}: Bearer <已隐藏>", key.trim_end())
-            } else if key.trim().eq_ignore_ascii_case("x-tngui-log-source") {
+            } else if key
+                .trim()
+                .eq_ignore_ascii_case("x-confidential-inference-log-source")
+            {
                 format!("{}: <已隐藏>", key.trim_end())
             } else {
                 line.to_string()

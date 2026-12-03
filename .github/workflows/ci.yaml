@@ -80,16 +80,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check tag vs Cargo.toml (tngui-app) version
-        # tag(去 v) 须与 Cargo.toml 的 tngui-app 版本一致；tauri.conf.json 不写 version，回落到 Cargo。
+      - name: Check tag vs Cargo.toml (confidential-inference-client) version
+        # tag(去 v) 须与 Cargo.toml 的 confidential-inference-client 版本一致；tauri.conf.json 不写 version，回落到 Cargo。
         shell: bash
         run: |
           set -eu
           TAG="${GITHUB_REF_NAME#v}"
-          CONF="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="tngui-app") | .version')"
-          echo "tag(去 v)=$TAG  Cargo.toml(tngui-app).version=$CONF"
+          CONF="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="confidential-inference-client") | .version')"
+          echo "tag(去 v)=$TAG  Cargo.toml(confidential-inference-client).version=$CONF"
           if [ "$TAG" != "$CONF" ]; then
-            echo "::error::版本不一致：tag=v$TAG 与 Cargo.toml tngui-app 版本 ($CONF) 不符。请先把 Cargo.toml 的 [workspace.package] version 改成 \"$TAG\" 再打 tag。"
+            echo "::error::版本不一致：tag=v$TAG 与 Cargo.toml confidential-inference-client 版本 ($CONF) 不符。请先把 Cargo.toml 的 [workspace.package] version 改成 \"$TAG\" 再打 tag。"
             exit 1
           fi
           echo "✓ 版本一致"
@@ -179,15 +179,22 @@ jobs:
           done
           ls -la resources/
 
+      - name: Read client product name
+        id: product
+        shell: bash
+        run: |
+          name="$(node -p 'require("./tauri.conf.json").productName')"
+          printf 'name=%s\n' "$name" >> "$GITHUB_OUTPUT"
+
       - name: Tauri build + upload
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: '密态推理客户端 ${{ github.ref_name }}'
+          releaseName: '${{ steps.product.outputs.name }} ${{ github.ref_name }}'
           releaseBody: |
-            密态推理客户端 ${{ github.ref_name }}
+            ${{ steps.product.outputs.name }} ${{ github.ref_name }}
 
             内含 4 目标安装包，各自内置两套 tng 二进制：
             - 普通版（`tng-nora`/`tng-nora.exe`，远程证明关闭时使用）：取自 TNG 官方 release v${{ steps.tng.outputs.version }}，随 resources 打包。
@@ -200,7 +207,7 @@ jobs:
             - macOS x86_64 已移除（该架构不再受支持，无 RA 版产物）。
             - macOS 包采用 ad-hoc 签名，首次打开可能需要在「系统设置 → 隐私与安全性」选择「仍要打开」。
             - Windows ARM64 本期未发布（TNG 无官方 win-arm64 产物），列为后续。
-            - tngui 版本由 Cargo.toml [workspace.package] version 钉定（须与 tag 一致）；普通版 tng 版本由 TNG_VERSION 钉定，RA 版版本由 git 提交钉定。
+            - 客户端版本由 Cargo.toml [workspace.package] version 钉定（须与 tag 一致）；普通版 tng 版本由 TNG_VERSION 钉定，RA 版版本由 git 提交钉定。
           releaseDraft: true
           prerelease: false
           args: --target ${{ matrix.target }}${{ matrix.bundles && format(' --bundles {0}', matrix.bundles) || '' }}
@@ -208,20 +215,24 @@ jobs:
       - name: Verify bundled TNG executable permissions in Debian package
         if: runner.os == 'Linux'
         run: |
-          package_dir="$(mktemp -d "$RUNNER_TEMP/tngui-deb.XXXXXX")"
+          package_dir="$(mktemp -d "$RUNNER_TEMP/confidential-inference-deb.XXXXXX")"
           trap 'rm -r "$package_dir"' EXIT
           dpkg-deb -x target/"${{ matrix.target }}"/release/bundle/deb/*.deb "$package_dir"
-          test -x "$package_dir/usr/lib/tngui/resources/${{ matrix.nora_out }}"
-          test -x "$package_dir/usr/lib/tngui/resources/${{ matrix.ra_keep }}"
+          nora="$(find "$package_dir/usr/lib" -path '*/resources/${{ matrix.nora_out }}' -type f -print -quit)"
+          test -x "$nora"
+          test -x "$(dirname "$nora")/${{ matrix.ra_keep }}"
 
       - name: Verify macOS DMG
         if: runner.os == 'macOS'
+        env:
+          PRODUCT_NAME: ${{ steps.product.outputs.name }}
         run: |
-          dmg="target/aarch64-apple-darwin/release/bundle/dmg/tngui_${GITHUB_REF_NAME#v}_aarch64.dmg"
-          mount_dir="$(mktemp -d "$RUNNER_TEMP/tngui-dmg.XXXXXX")"
+          dmg="target/aarch64-apple-darwin/release/bundle/dmg/${PRODUCT_NAME}_${GITHUB_REF_NAME#v}_aarch64.dmg"
+          mount_dir="$(mktemp -d "$RUNNER_TEMP/confidential-inference-dmg.XXXXXX")"
           trap 'rmdir "$mount_dir"' EXIT
           hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount_dir" "$dmg"
           trap 'hdiutil detach "$mount_dir" && rmdir "$mount_dir"' EXIT
-          codesign --verify --deep --strict --verbose=2 "$mount_dir/tngui.app"
-          test -x "$mount_dir/tngui.app/Contents/Resources/resources/${{ matrix.nora_out }}"
-          test -x "$mount_dir/tngui.app/Contents/Resources/resources/${{ matrix.ra_keep }}"
+          bundle="$mount_dir/$PRODUCT_NAME.app"
+          codesign --verify --deep --strict --verbose=2 "$bundle"
+          test -x "$bundle/Contents/Resources/resources/${{ matrix.nora_out }}"
+          test -x "$bundle/Contents/Resources/resources/${{ matrix.ra_keep }}"

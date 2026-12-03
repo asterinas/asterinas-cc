@@ -1,5 +1,7 @@
+use confidential_inference_core::call_log::{
+    CallFilter, CallLog, CallObservation, CallStart, CallUpdate,
+};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tngui_core::call_log::{CallFilter, CallLog, CallObservation, CallStart, CallUpdate};
 
 fn start_fixture(log: &CallLog, expected: &str, call: CallStart) -> Result<(), String> {
     assert_eq!(log.reserve_client(call)?, expected);
@@ -16,7 +18,7 @@ fn rolling_window_buckets_align_to_the_query_end() {
     let end = now.div_euclid(width) * width - width + 120_000;
     let start = end - 2 * width;
     let path = std::env::temp_dir().join(format!(
-        "tngui-performance-rolling-{}-{now}.sqlite",
+        "confidential-inference-performance-rolling-{}-{now}.sqlite",
         std::process::id()
     ));
     let log = CallLog::open(path).unwrap();
@@ -63,7 +65,7 @@ fn statistics_count_requests_and_do_not_use_list_only_filters() {
         .unwrap()
         .as_millis() as i64;
     let path = std::env::temp_dir().join(format!(
-        "tngui-performance-{}-{now}.sqlite",
+        "confidential-inference-performance-{}-{now}.sqlite",
         std::process::id()
     ));
     let log = CallLog::open(path).unwrap();
@@ -169,7 +171,7 @@ fn unknown_outcome_after_process_exit_does_not_inflate_failure_rate() {
         .unwrap()
         .as_millis() as i64;
     let path = std::env::temp_dir().join(format!(
-        "tngui-unknown-performance-{}-{now}.sqlite",
+        "confidential-inference-unknown-performance-{}-{now}.sqlite",
         std::process::id()
     ));
     let log = CallLog::open(path).unwrap();
@@ -221,7 +223,7 @@ fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
         .unwrap()
         .as_millis() as i64;
     let path = std::env::temp_dir().join(format!(
-        "tngui-rate-reasons-{}-{now}.sqlite",
+        "confidential-inference-rate-reasons-{}-{now}.sqlite",
         std::process::id()
     ));
     let log = CallLog::open(&path).unwrap();

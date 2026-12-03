@@ -1,10 +1,10 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::Serialize;
-use tauri::{AppHandle, Manager};
-use tngui_core::certificates::{
+use confidential_inference_core::certificates::{
     CertificateError, CertificatePreview, CertificateRecord, CertificateStore,
     MAX_CERTIFICATE_BYTES, inspect_certificate,
 };
+use serde::Serialize;
+use tauri::{AppHandle, Manager};
 
 #[derive(Serialize)]
 pub(crate) struct CommandError {
