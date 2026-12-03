@@ -19,7 +19,8 @@ describe('产品原型安全演示接入', () => {
     for (const id of ['c-world', 'm-pcie-forward', 'm-pcie-return', 'v-client-rail', 'c-tee-rail', 'c-log', 'c-play', 'c-speed', 'v-attack-run']) {
       expect(source).toContain(`id="${id}"`)
     }
-    expect(source).toContain('模拟演示：事件、证明、攻击及标准标签均为示例')
+    expect(source.includes('<h3 title="模拟演示')).toBe(true)
+    expect(source).not.toContain('class="demo-disclaimer"')
   })
 
   it('只接受来自演示框架的专注模式消息', async () => {
