@@ -561,7 +561,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-agent"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "futures",
  "rpi-agent",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-chat"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-client"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "confidential-inference-agent",
@@ -600,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-core"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
