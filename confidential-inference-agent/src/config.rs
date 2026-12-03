@@ -27,7 +27,7 @@ use rpi_tools::{
 use crate::{AgentEffort, AgentMessage, AgentRole, AgentToolCall, AgentToolCallFunction};
 
 /// provider 注册 id：必须与 [`Model::provider`] 一致，harness 才能把模型路由到它。
-pub const PROVIDER_ID: &str = "tngui-proxy";
+pub const PROVIDER_ID: &str = "confidential-inference-proxy";
 
 /// Agent 模式注册且只注册的只读工具（顺序即注册顺序）。
 pub const READ_ONLY_TOOLS: [&str; 4] = ["read", "ls", "grep", "find"];
@@ -143,7 +143,7 @@ pub fn active_tool_names() -> Vec<String> {
 pub fn build_session() -> Session {
     let storage = Arc::new(InMemorySessionStorage::new(
         SessionMetadata {
-            id: "tngui-agent-run".to_string(),
+            id: "confidential-inference-agent-run".to_string(),
             created_at: 0,
             parent_session_id: None,
         },

@@ -280,7 +280,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
   it("锁定时导入多条 ingress 仅保留第一条，且显式 RVS 地址优先", async () => {
     const wrapper = await mountView();
     const importedJson = JSON.stringify({
-      tngui_rvs_url: "https://private-rvs.example.com:8443",
+      client_rvs_url: "https://private-rvs.example.com:8443",
       add_ingress: [
         {
           mapping: {
@@ -289,7 +289,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
             ],
           },
           verify: {},
-          tngui_outward: { host: "127.0.0.1", port: 9443 },
+          client_outward: { host: "127.0.0.1", port: 9443 },
         },
         {
           http_proxy: {
@@ -297,7 +297,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
             dst_filters: [{ domain: "second.example.com", port: 443 }],
           },
           no_ra: true,
-          tngui_outward: { host: "127.0.0.1", port: 9443 },
+          client_outward: { host: "127.0.0.1", port: 9443 },
         },
       ],
     });

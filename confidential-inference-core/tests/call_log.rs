@@ -1,6 +1,8 @@
+use confidential_inference_core::call_log::{
+    CallFilter, CallLog, CallObservation, CallStart, CallUpdate,
+};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tngui_core::call_log::{CallFilter, CallLog, CallObservation, CallStart, CallUpdate};
 
 fn start_fixture(log: &CallLog, expected: &str, call: CallStart) -> Result<(), String> {
     assert_eq!(log.reserve_client(call)?, expected);
@@ -15,7 +17,7 @@ fn temporary_db() -> std::path::PathBuf {
         .as_nanos();
     let id = NEXT_DB_ID.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "tngui-call-log-{}-{nonce}-{id}.sqlite",
+        "confidential-inference-call-log-{}-{nonce}-{id}.sqlite",
         std::process::id()
     ))
 }

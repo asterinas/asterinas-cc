@@ -51,7 +51,7 @@ impl ProviderHooks for AgentCallTracking {
         let token = (self.on_send)()?;
         Some(SimpleStreamOptionsPatch {
             headers: Some(
-                [("x-tngui-request-id".into(), Some(token))]
+                [("x-confidential-inference-request-id".into(), Some(token))]
                     .into_iter()
                     .collect(),
             ),
@@ -249,10 +249,10 @@ pub async fn run_agent_turn_tracked(
     let emitter = Arc::new(InferenceEventEmitter::with_tracking(sink, tracking.clone()));
     let mut model = assembly::build_model(config.port, &config.model_id);
     if let Some(tracking) = &tracking {
-        model
-            .headers
-            .get_or_insert_with(Default::default)
-            .insert("x-tngui-log-source".to_string(), tracking.source.clone());
+        model.headers.get_or_insert_with(Default::default).insert(
+            "x-confidential-inference-log-source".to_string(),
+            tracking.source.clone(),
+        );
     }
     let api = model.api.clone();
     let provider = assembly::build_provider(&config.api_key, model.clone())?;

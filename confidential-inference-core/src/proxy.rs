@@ -1,9 +1,9 @@
-//! tngui pre-TNG 反向代理：对外暴露推理入口，在转发前按 `body.model` 注入模型 path。
+//! 客户端 pre-TNG 反向代理：对外暴露推理入口，在转发前按 `body.model` 注入模型 path。
 //!
 //! 形态——tng 全包在内部：
-//! - tng 的 ingress 本地监听端口由 tngui 在启动时选取空闲回环端口注入（见
+//! - tng 的 ingress 本地监听端口由 客户端 在启动时选取空闲回环端口注入（见
 //!   `config::prepare_config`），仅 `127.0.0.1` 可达、对用户隐藏不外配；
-//! - tngui 自此进程内起 HTTP 反代对外（host 由 UI toggle 在 `127.0.0.1`/`0.0.0.0` 间
+//! - 客户端 自此进程内起 HTTP 反代对外（host 由 UI toggle 在 `127.0.0.1`/`0.0.0.0` 间
 //!   切换、port 用户可配），把推理请求透传到 tng 内部 ingress，并把可用模型请求改写为
 //!   `/models/{model-segment}{original-path}`（pre-TNG model path 注入约定）。
 //!
@@ -378,23 +378,23 @@ async fn handle_conn(
     let (method, path) = parse_request_line(&head_str).unwrap_or_default();
     let mut headers = parse_headers(&head_str);
     // A send token is accepted only from the desktop process.
-    let source = header_get(&headers, "x-tngui-log-source");
+    let source = header_get(&headers, "x-confidential-inference-log-source");
     let from_ui = call_log
         .as_ref()
         .is_some_and(|log| source == Some(log.source_marker()));
-    let request_id = header_get(&headers, "x-tngui-request-id")
+    let request_id = header_get(&headers, "x-confidential-inference-request-id")
         .filter(|value| {
             from_ui && value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
         })
         .map(str::to_owned);
     headers.retain(|(name, _)| {
         ![
-            "x-tngui-log-source",
-            "x-tngui-request-id",
-            "x-tngui-agent-run-id",
-            "x-tngui-logical-call-id",
-            "x-tngui-attempt",
-            "x-tngui-attempt-id",
+            "x-confidential-inference-log-source",
+            "x-confidential-inference-request-id",
+            "x-confidential-inference-agent-run-id",
+            "x-confidential-inference-logical-call-id",
+            "x-confidential-inference-attempt",
+            "x-confidential-inference-attempt-id",
         ]
         .iter()
         .any(|reserved| name.eq_ignore_ascii_case(reserved))
@@ -1457,8 +1457,10 @@ Connection: close
 
     #[tokio::test]
     async fn model_discovery_rejects_missing_bound_ca_before_request() {
-        let missing =
-            std::env::temp_dir().join(format!("tngui-missing-entry-ca-{}.pem", std::process::id()));
+        let missing = std::env::temp_dir().join(format!(
+            "confidential-inference-missing-entry-ca-{}.pem",
+            std::process::id()
+        ));
         let result = direct_model_request(
             "https://127.0.0.1:1",
             "/v1/models",
@@ -1776,7 +1778,7 @@ Connection: close
             assert!(
                 !got.headers
                     .iter()
-                    .any(|(key, _)| key.eq_ignore_ascii_case("x-tngui-identity")),
+                    .any(|(key, _)| key.eq_ignore_ascii_case("x-confidential-inference-identity")),
                 "直接反代请求不得新增身份专用头"
             );
             received_bodies.push(got.body);

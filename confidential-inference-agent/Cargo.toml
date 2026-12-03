@@ -1,8 +1,8 @@
 [package]
-name = "tngui-agent"
+name = "confidential-inference-agent"
 version.workspace = true
 edition.workspace = true
-description = "TNG-GUI Agent 模式：基于 rpi 的单次多轮工具调用运行器"
+description = "密态推理客户端 Agent 模式：基于 rpi 的单次多轮工具调用运行器"
 
 [dependencies]
 rpi-ai = { version = "0.11.0", features = ["providers"] }

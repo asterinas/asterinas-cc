@@ -1,15 +1,15 @@
-use std::{
-    sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
-use tngui_chat::{
+use confidential_inference_chat::{
     InferenceEffort, InferenceMessage, InferenceRole, InferenceStreamOutcome,
     send_inference_stream_tracked,
 };
-use tngui_core::{
+use confidential_inference_core::{
     cache_salt::{CacheSaltHandle, CacheSaltPolicy},
     call_log::{CallFilter, CallLog},
     proxy::{ProxyRoute, start_proxy_with_log},
+};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -19,7 +19,7 @@ use tokio::{
 #[tokio::test]
 async fn ui_chat_usage_is_recorded_from_the_stream_by_the_proxy() {
     let db = std::env::temp_dir().join(format!(
-        "tngui-ui-usage-{}-{}.sqlite",
+        "confidential-inference-ui-usage-{}-{}.sqlite",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

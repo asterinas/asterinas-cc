@@ -560,6 +560,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "confidential-inference-agent"
+version = "0.5.1"
+dependencies = [
+ "futures",
+ "rpi-agent",
+ "rpi-ai",
+ "rpi-harness",
+ "rpi-tools",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "confidential-inference-chat"
+version = "0.5.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "confidential-inference-client"
+version = "0.5.1"
+dependencies = [
+ "base64 0.22.1",
+ "confidential-inference-agent",
+ "confidential-inference-chat",
+ "confidential-inference-core",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tokio",
+]
+
+[[package]]
+name = "confidential-inference-core"
+version = "0.5.1"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "libc",
+ "reqwest 0.13.5",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.60.2",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4700,62 +4756,6 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
-
-[[package]]
-name = "tngui-agent"
-version = "0.5.1"
-dependencies = [
- "futures",
- "rpi-agent",
- "rpi-ai",
- "rpi-harness",
- "rpi-tools",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "tngui-app"
-version = "0.5.1"
-dependencies = [
- "base64 0.22.1",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tngui-agent",
- "tngui-chat",
- "tngui-core",
- "tokio",
-]
-
-[[package]]
-name = "tngui-chat"
-version = "0.5.1"
-dependencies = [
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "tngui-core"
-version = "0.5.1"
-dependencies = [
- "base64 0.22.1",
- "getrandom 0.4.3",
- "libc",
- "reqwest 0.13.5",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "windows-sys 0.60.2",
-]
 
 [[package]]
 name = "tokio"

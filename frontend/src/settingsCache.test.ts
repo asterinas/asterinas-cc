@@ -74,7 +74,7 @@ describe("settings cache parsing", () => {
           add_ingress: [{
             mapping: { rules: [{ in: {}, out: { host: "", port: 80 } }] },
             ohttp: {},
-            tngui_outward: { host: "127.0.0.1", port: 0 },
+            client_outward: { host: "127.0.0.1", port: 0 },
           }],
         }),
         apiKey: "secret",
@@ -165,7 +165,7 @@ describe("cached domain normalization", () => {
           dst_filters: [{ domain: "  https://cached.example.com  ", port: 443 }],
         },
         no_ra: true,
-        tngui_outward: { host: "127.0.0.1", port: 9443 },
+        client_outward: { host: "127.0.0.1", port: 9443 },
       }],
     });
     const state = parseSettingsCache({

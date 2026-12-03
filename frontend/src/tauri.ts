@@ -32,7 +32,7 @@ export async function proxyEndpoint(): Promise<ProxyEndpoint[]> {
   return invoke<ProxyEndpoint[]>("proxy_endpoint");
 }
 
-/** 当前 tngui 反代会话的本地诊断快照；固定类别，不含动态诊断 label。 */
+/** 当前 客户端 反代会话的本地诊断快照；固定类别，不含动态诊断 label。 */
 export interface ProxyDiagnostics {
   proxy_running: boolean;
   identity_valid_total: number;
@@ -116,7 +116,7 @@ export interface AgentRunResult {
 }
 
 /**
- * 对话模式：通过 tngui 反代对外端点发送流式多轮推理请求（body 恒含 `"stream": true`，
+ * 对话模式：通过 客户端 反代对外端点发送流式多轮推理请求（body 恒含 `"stream": true`，
  * 由后端组装）。一次调用恰好发一次请求；每节非空 reasoning / content 增量与终态经
  * 统一 [`InferenceEvent`] 通道推给 `onEvent`。`systemPrompt` 是调试页身份提示词快照；
  * `null` 表示不注入 system role。任何失败（连接失败、非 2xx、非 SSE、断流等）Promise

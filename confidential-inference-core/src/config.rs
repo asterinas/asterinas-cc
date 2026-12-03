@@ -1,7 +1,7 @@
 //! 配置契约：解析用户提供的 TNG JSON 并做安全收口，写盘前供启动流程使用。
 //!
 //! 安全收口（设计稿 D2 + 变更 auto-manage-control-port）：
-//! - `control_interface.restful` 由 tngui 自有：host 强制 `127.0.0.1`、port 由 tngui 在
+//! - `control_interface.restful` 由 客户端 自有：host 强制 `127.0.0.1`、port 由 客户端 在
 //!   启动时自动选取空闲回环端口注入，覆写用户的任何输入；前端/用户配置不再携带它。
 //! - 用户其余字段（`control_interface` 同级如 `ttrpc`、顶层 `extra`、ingress/egress）原样保留。
 
@@ -19,7 +19,7 @@ const LOCALHOST: &str = "127.0.0.1";
 const PORT_MIN: u64 = 1;
 const PORT_MAX: u64 = 65535;
 
-/// 管控面由 tngui 自管、端口不对用户暴露：端口由 `pick_free_ports` 批取（绑定
+/// 管控面由 客户端 自管、端口不对用户暴露：端口由 `pick_free_ports` 批取（绑定
 /// `127.0.0.1:0` 占住再放）后交给启动流程注入传给 tng 的配置。该端口随后由 `PortCell`
 /// 持有供控制面轮询。单端口取号 `pick_free_port` 退化为批取 1 个，保留以兼容既有调用点。
 pub fn pick_free_port() -> io::Result<u16> {
@@ -65,8 +65,8 @@ impl fmt::Display for PrepareError {
 impl std::error::Error for PrepareError {}
 
 /// 前端 GUI 侧全局 RVS 地址字段。仅属于用户/设置态，不进 tng 配置 schema。
-pub const TNGUI_RVS_URL_FIELD: &str = "tngui_rvs_url";
-const ENTRY_CA_FIELD: &str = "tngui_entry_ca";
+pub const CLIENT_RVS_URL_FIELD: &str = "client_rvs_url";
+const ENTRY_CA_FIELD: &str = "client_entry_ca";
 
 #[derive(serde::Deserialize)]
 struct EntryCaBinding {
@@ -121,13 +121,13 @@ pub fn apply_entry_cas(config: &mut Value, app_data: &Path) -> Result<(), Prepar
 pub fn sanitize_user_config_for_tng(user_json: &str) -> Result<Value, PrepareError> {
     let mut config = validate_user_config(user_json)?;
     let root = config.as_object_mut().expect("已校验配置根为对象");
-    root.remove(TNGUI_RVS_URL_FIELD);
-    root.remove("tngui_evidence_ca_id");
+    root.remove(CLIENT_RVS_URL_FIELD);
+    root.remove("client_evidence_ca_id");
     Ok(config)
 }
 
 /// 校验用户侧配置：JSON 解析 + 根对象 + 用户端口校验。不要求、不校验
-/// `control_interface.restful`——管控面由 tngui 在启动时注入（见 `prepare_config`）。
+/// `control_interface.restful`——管控面由 客户端 在启动时注入（见 `prepare_config`）。
 /// 供 `save_config` 持久化"不含 restful"的用户侧配置。
 pub fn validate_user_config(user_json: &str) -> Result<Value, PrepareError> {
     let v: Value = serde_json::from_str(user_json).map_err(PrepareError::InvalidJson)?;
@@ -150,12 +150,12 @@ fn validate_user_ports(root: &serde_json::Map<String, Value>) -> Result<(), Prep
         let at = |field: &str| format!("add_ingress[{i}].{field}");
         let obj = entry.as_object();
 
-        // 反代对外端口是 tngui 自身就直接绑定的必填端口；缺失不再回退默认。
-        match obj.and_then(|o| o.get("tngui_outward")) {
-            Some(job) => required_port(job.get("port"), &at("tngui_outward.port"))?,
+        // 反代对外端口是 客户端 自身就直接绑定的必填端口；缺失不再回退默认。
+        match obj.and_then(|o| o.get("client_outward")) {
+            Some(job) => required_port(job.get("port"), &at("client_outward.port"))?,
             None => {
                 return Err(
-                    PortError::new(at("tngui_outward.port"), PortErrorKind::Missing).into(),
+                    PortError::new(at("client_outward.port"), PortErrorKind::Missing).into(),
                 );
             }
         }
@@ -267,7 +267,7 @@ fn valid_port(value: &Value, at: &str) -> Result<(), PrepareError> {
 /// `control_interface.restful = { "host": "127.0.0.1", "port": control_port }`，
 /// 各 ingress 条目的本地监听 `host=127.0.0.1`+`port=自动空闲端口`（覆盖用户；
 /// 当前 GUI 配置仅有一条 ingress，该 helper 仍按数组逐条处理），并剥离
-/// tngui 侧"反代对外绑定"字段（不进 tng 配置）。仅返回 tng 绑定的配置（路由被丢弃）。
+/// 客户端 侧"反代对外绑定"字段（不进 tng 配置）。仅返回 tng 绑定的配置（路由被丢弃）。
 pub fn prepare_config(user_json: &str, control_port: u16) -> Result<Value, PrepareError> {
     // 测试/诊断便利入口：自行批取各 ingress 内部端口（启动路径 `launch_tng` 经
     // `pick_launch_ports` 批探测并先验避让对外端口，不走此处的简单批取）。
@@ -322,7 +322,7 @@ pub fn prepare_launch(
 
     // 逐条处理 ingress 条目（当前 GUI 配置仅一条；仍按数组遍历）：读反代对外绑定、
     // 注入调用方批探测供给的内部端口 + host=127.0.0.1
-    // （覆盖用户）、剥离 tngui_outward（不进 tng 配置），并产出反代路由（带内部端口）。
+    // （覆盖用户）、剥离 client_outward（不进 tng 配置），并产出反代路由（带内部端口）。
     let mut routes = Vec::new();
     if let Some(add_ingress) = root.get_mut("add_ingress").and_then(Value::as_array_mut) {
         for (i, entry) in add_ingress.iter_mut().enumerate() {
@@ -361,11 +361,11 @@ fn ra_required(root: &serde_json::Map<String, Value>) -> bool {
 }
 
 /// 处理一条 ingress 的反代对外绑定与内部本地监听注入：
-/// - 读 `tngui_outward`（端口已由 `validate_user_ports` 保证存在且有效），校验 host 仅
+/// - 读 `client_outward`（端口已由 `validate_user_ports` 保证存在且有效），校验 host 仅
 ///   为 `127.0.0.1`/`0.0.0.0`；
 /// - 选空闲回环端口作为 tng 内部 ingress 本地监听端口，注入 `in.host=127.0.0.1`+
 ///   `in.port=自动端口`（覆盖用户任何 host/port）、`http_proxy` 的 `proxy_listen` 同理；
-/// - 剥离 `tngui_outward`（不进 tng 配置）。
+/// - 剥离 `client_outward`（不进 tng 配置）。
 ///   返回反代路由（对外绑定 + 内部端口）。
 fn prepare_ingress_entry(
     entry: &mut Value,
@@ -383,9 +383,9 @@ fn prepare_ingress_entry(
         )));
     }
 
-    // 剥离 tngui 侧"反代对外绑定"——不进 tng 配置。
+    // 剥离 客户端 侧"反代对外绑定"——不进 tng 配置。
     if let Some(o) = entry.as_object_mut() {
-        o.remove("tngui_outward");
+        o.remove("client_outward");
     }
 
     // 注入内部本地监听 host（127.0.0.1）+ port（由调用方批探测供给，覆盖用户）。
@@ -421,9 +421,9 @@ fn prepare_ingress_entry(
     })
 }
 
-/// 读 ingress 的反代对外绑定 `(host, port)`；`tngui_outward` 缺失时用默认值。
+/// 读 ingress 的反代对外绑定 `(host, port)`；`client_outward` 缺失时用默认值。
 fn read_outward(entry: &Value) -> (String, u16) {
-    let o = entry.get("tngui_outward").and_then(Value::as_object);
+    let o = entry.get("client_outward").and_then(Value::as_object);
     let host = o
         .and_then(|x| x.get("host"))
         .and_then(Value::as_str)
@@ -628,7 +628,7 @@ fn validate_ingress_for_launch(root: &serde_json::Map<String, Value>) -> Result<
     Ok(())
 }
 
-/// 读出用户配置中各 ingress 的反代对外端口（`tngui_outward.port`，缺失用默认），按
+/// 读出用户配置中各 ingress 的反代对外端口（`client_outward.port`，缺失用默认），按
 /// `add_ingress` 顺序。供 `pick_launch_ports` 构成禁止集合（注入端口须避让对外端口）。
 fn outward_ports(user_json: &str) -> Result<Vec<u16>, PrepareError> {
     let v = validate_user_config(user_json)?;
@@ -824,7 +824,7 @@ mod tests {
     fn prepare_preserves_control_interface_siblings_and_other_keys() {
         let src = r#"{
             "control_interface":{"restful":{"host":"0.0.0.0","port":12345},"ttrpc":{"path":"/tmp/x"}},
-            "add_ingress":[{"mapping":{"in":{"port":10001},"out":{"host":"127.0.0.1","port":30001}},"no_ra":true,"tngui_outward":{"host":"127.0.0.1","port":9443}}]
+            "add_ingress":[{"mapping":{"in":{"port":10001},"out":{"host":"127.0.0.1","port":30001}},"no_ra":true,"client_outward":{"host":"127.0.0.1","port":9443}}]
         }"#;
         let v = prepare_config(src, 40010).unwrap();
         assert_eq!(v["control_interface"]["restful"]["host"], "127.0.0.1");
@@ -853,7 +853,10 @@ mod tests {
 
     #[test]
     fn write_runtime_config_creates_file_with_localhost() {
-        let dir = std::env::temp_dir().join(format!("tngui-cfg-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "confidential-inference-cfg-test-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let v = prepare_config(
             r#"{"control_interface":{"restful":{"host":"0.0.0.0","port":7}}}"#,
@@ -869,7 +872,7 @@ mod tests {
 
     #[test]
     fn prepare_drops_add_egress() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"0.0.0.0","port":1},"out":{"host":"1.1.1.1","port":2}}]},"no_ra":true,"tngui_outward":{"host":"127.0.0.1","port":9443}}],"add_egress":[{"mapping":{"rules":[{"in":{"port":3},"out":{"host":"127.0.0.1","port":4}}]}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"0.0.0.0","port":1},"out":{"host":"1.1.1.1","port":2}}]},"no_ra":true,"client_outward":{"host":"127.0.0.1","port":9443}}],"add_egress":[{"mapping":{"rules":[{"in":{"port":3},"out":{"host":"127.0.0.1","port":4}}]}}]}"#;
         let v = prepare_config(src, 40030).unwrap();
         assert!(v.get("add_egress").is_none(), "add_egress 应被丢弃");
         assert_eq!(v["control_interface"]["restful"]["port"], 40030);
@@ -877,7 +880,7 @@ mod tests {
 
     #[test]
     fn prepare_forces_mapping_listen_host_loopback() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"0.0.0.0","port":1},"out":{"host":"10.0.0.1","port":2}}]},"no_ra":true,"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"0.0.0.0","port":1},"out":{"host":"10.0.0.1","port":2}}]},"no_ra":true,"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let v = prepare_config(src, 40031).unwrap();
         assert_eq!(
             v["add_ingress"][0]["mapping"]["rules"][0]["in"]["host"],
@@ -891,7 +894,7 @@ mod tests {
 
     #[test]
     fn prepare_forces_http_proxy_listen_host_loopback() {
-        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{"host":"10.0.0.1","port":18443},"dst_filters":[{"domain":"x.example.com","port":8443}]},"no_ra":true,"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{"host":"10.0.0.1","port":18443},"dst_filters":[{"domain":"x.example.com","port":8443}]},"no_ra":true,"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let v = prepare_config(src, 40032).unwrap();
         assert_eq!(
             v["add_ingress"][0]["http_proxy"]["proxy_listen"]["host"],
@@ -911,7 +914,7 @@ mod tests {
     #[test]
     fn prepare_rejects_empty_mapping_out_host() {
         // 默认模板场景：out.host 留空 → tng 加载期 MappingDe 拒掉（host: Option<Ipv4Addr>）
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":18443},"out":{"host":"","port":10000}}]},"verify":{"model":"passport","as_provider":"tpm"},"ohttp":{"header_passthrough":{"request_headers":["authorization"]}},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":18443},"out":{"host":"","port":10000}}]},"verify":{"model":"passport","as_provider":"tpm"},"ohttp":{"header_passthrough":{"request_headers":["authorization"]}},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let err = prepare_config(src, 40050).unwrap_err();
         assert!(matches!(err, PrepareError::IngressInvalid(_)), "{err}");
         assert!(err.to_string().contains("out.host"), "{err}");
@@ -920,7 +923,7 @@ mod tests {
 
     #[test]
     fn prepare_rejects_non_ipv4_mapping_out_host() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"example.com","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"example.com","port":2}}]},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         assert!(
             prepare_config(src, 40051)
                 .unwrap_err()
@@ -941,12 +944,12 @@ mod tests {
     #[test]
     fn prepare_accepts_valid_mapping_out_host_rules_and_legacy() {
         assert!(prepare_config(
-            r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#,
+            r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#,
             40053
         )
         .is_ok());
         assert!(prepare_config(
-            r#"{"add_ingress":[{"mapping":{"in":{"port":10001},"out":{"host":"127.0.0.1","port":30001}},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#,
+            r#"{"add_ingress":[{"mapping":{"in":{"port":10001},"out":{"host":"127.0.0.1","port":30001}},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#,
             40054
         )
         .is_ok());
@@ -955,7 +958,7 @@ mod tests {
     #[test]
     fn prepare_accepts_http_proxy_empty_domain() {
         // http_proxy 空 domain 也能加载（tng 接受）→ 不拦
-        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{"host":"127.0.0.1","port":18443},"dst_filters":[{"domain":""}]},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{"host":"127.0.0.1","port":18443},"dst_filters":[{"domain":""}]},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         assert!(prepare_config(src, 40055).is_ok());
     }
 
@@ -966,7 +969,7 @@ mod tests {
 
     #[test]
     fn prepare_launch_returns_routes_and_injects_internal_port() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"0.0.0.0","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"0.0.0.0","port":8443},"no_ra":true}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"0.0.0.0","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"0.0.0.0","port":8443},"no_ra":true}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (v, routes, _) = prepare_launch(src, 40100, &ports).unwrap();
         assert_eq!(routes.len(), 1);
@@ -982,14 +985,14 @@ mod tests {
             "127.0.0.1"
         );
         assert!(
-            v["add_ingress"][0].get("tngui_outward").is_none(),
-            "tngui_outward 应被剥离"
+            v["add_ingress"][0].get("client_outward").is_none(),
+            "client_outward 应被剥离"
         );
     }
 
     #[test]
     fn prepare_launch_http_proxy_route() {
-        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{"host":"10.0.0.1","port":1},"dst_filters":{"domain":"x.example.com"}},"tngui_outward":{"host":"127.0.0.1","port":18443}}]}"#;
+        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{"host":"10.0.0.1","port":1},"dst_filters":{"domain":"x.example.com"}},"client_outward":{"host":"127.0.0.1","port":18443}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (v, routes, _) = prepare_launch(src, 40101, &ports).unwrap();
         assert_eq!(routes[0].out_host, "127.0.0.1");
@@ -1010,7 +1013,7 @@ mod tests {
 
     #[test]
     fn prepare_launch_rejects_invalid_outward_host() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"8.8.8.8","port":1}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"8.8.8.8","port":1}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let err = prepare_launch(src, 40102, &ports).unwrap_err();
         assert!(matches!(err, PrepareError::IngressInvalid(_)), "{err}");
@@ -1019,21 +1022,21 @@ mod tests {
 
     #[test]
     fn prepare_launch_rejects_missing_outward_port() {
-        // 用户配置不含 tngui_outward → 不静默回退；启动前明确报错。
+        // 用户配置不含 client_outward → 不静默回退；启动前明确报错。
         let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let err = prepare_launch(src, 40103, &ports).unwrap_err();
-        assert!(err.to_string().contains("tngui_outward.port"), "{err}");
+        assert!(err.to_string().contains("client_outward.port"), "{err}");
     }
 
     #[test]
     fn validate_ports_rejects_required_zero_small_and_big_values() {
-        let zero_outward = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":0}}]}"#;
+        let zero_outward = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"127.0.0.1","port":0}}]}"#;
         let err = validate_user_config(zero_outward).unwrap_err();
-        assert!(err.to_string().contains("tngui_outward.port"), "{err}");
+        assert!(err.to_string().contains("client_outward.port"), "{err}");
         assert!(err.to_string().contains("1~65535"), "{err}");
 
-        let big_mapping = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":65536}}]},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let big_mapping = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":65536}}]},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let err = validate_user_config(big_mapping).unwrap_err();
         assert!(
             err.to_string().contains("mapping.rules[0].out.port"),
@@ -1047,7 +1050,7 @@ mod tests {
         let ok = r#"{"add_ingress":[{
             "mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":65535}}]},
             "http_proxy":{"proxy_listen":{},"dst_filters":[{"domain":"x.example.com","port":1},{"domain":"y.example.com"}]},
-            "tngui_outward":{"host":"127.0.0.1","port":65535}
+            "client_outward":{"host":"127.0.0.1","port":65535}
         }]}"#;
         assert!(validate_user_config(ok).is_ok());
 
@@ -1060,7 +1063,7 @@ mod tests {
             let src = serde_json::json!({
                 "add_ingress": [{
                     "mapping": {"rules": [{"in": {}, "out": {"host": "10.0.0.1", "port": port}}]},
-                    "tngui_outward": {"host": "127.0.0.1", "port": 9443},
+                    "client_outward": {"host": "127.0.0.1", "port": 9443},
                 }],
             })
             .to_string();
@@ -1075,15 +1078,15 @@ mod tests {
 
     #[test]
     fn validate_ports_accepts_missing_http_proxy_port() {
-        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{},"dst_filters":[{"domain":"x.example.com"}]},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{},"dst_filters":[{"domain":"x.example.com"}]},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         assert!(validate_user_config(src).is_ok());
     }
 
     #[test]
     fn prepare_launch_multiple_ingress_each_gets_internal_port() {
         let src = r#"{"add_ingress":[
-            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":18443}},
-            {"http_proxy":{"proxy_listen":{"host":"127.0.0.1","port":3},"dst_filters":{"domain":"y"}},"tngui_outward":{"host":"127.0.0.1","port":18444}}
+            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"127.0.0.1","port":18443}},
+            {"http_proxy":{"proxy_listen":{"host":"127.0.0.1","port":3},"dst_filters":{"domain":"y"}},"client_outward":{"host":"127.0.0.1","port":18444}}
         ]}"#;
         let ports = pick_free_ports(2).unwrap();
         let (v, routes, _) = prepare_launch(src, 40104, &ports).unwrap();
@@ -1095,13 +1098,13 @@ mod tests {
         assert_eq!(routes[0].out_port, 18443);
         assert_eq!(routes[1].out_port, 18444);
         for i in 0..2 {
-            assert!(v["add_ingress"][i].get("tngui_outward").is_none());
+            assert!(v["add_ingress"][i].get("client_outward").is_none());
         }
     }
 
     #[test]
     fn ra_required_false_when_all_ingress_no_ra() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"no_ra":true,"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"no_ra":true,"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (_, _, ra_required) = prepare_launch(src, 40200, &ports).unwrap();
         assert!(!ra_required, "全部 no_ra=true 时应使用普通版");
@@ -1110,7 +1113,7 @@ mod tests {
     #[test]
     fn ra_required_true_for_verify_entry_without_no_ra() {
         // 前端序列化 RA 开的形态：verify 存在、无 no_ra
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"verify":{"model":"passport","as_provider":"tpm"},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"verify":{"model":"passport","as_provider":"tpm"},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (_, _, ra_required) = prepare_launch(src, 40201, &ports).unwrap();
         assert!(ra_required, "verify 条目应要求 RA 版");
@@ -1119,7 +1122,7 @@ mod tests {
     #[test]
     fn ra_required_true_when_no_ra_and_verify_both_missing() {
         // 高级 JSON 双缺省：与前端 parse 一致，默认视为 RA 开
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (_, _, ra_required) = prepare_launch(src, 40202, &ports).unwrap();
         assert!(ra_required, "双缺省条目默认 RA 开");
@@ -1129,9 +1132,9 @@ mod tests {
     fn ra_required_true_for_false_or_mixed_ingress() {
         // no_ra:false 显式写 false 仍视为开（前端仅 no_ra === true 才算关）；混合条目任一开即开
         let src = r#"{"add_ingress":[
-            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"no_ra":false,"tngui_outward":{"host":"127.0.0.1","port":18443}},
-            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":3},"out":{"host":"10.0.0.2","port":4}}]},"no_ra":true,"tngui_outward":{"host":"127.0.0.1","port":18444}},
-            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":5},"out":{"host":"10.0.0.3","port":6}}]},"verify":{"model":"passport","as_provider":"tpm"},"tngui_outward":{"host":"127.0.0.1","port":18445}}
+            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"no_ra":false,"client_outward":{"host":"127.0.0.1","port":18443}},
+            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":3},"out":{"host":"10.0.0.2","port":4}}]},"no_ra":true,"client_outward":{"host":"127.0.0.1","port":18444}},
+            {"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":5},"out":{"host":"10.0.0.3","port":6}}]},"verify":{"model":"passport","as_provider":"tpm"},"client_outward":{"host":"127.0.0.1","port":18445}}
         ]}"#;
         let ports = pick_free_ports(3).unwrap();
         let (_, _, ra_required) = prepare_launch(src, 40203, &ports).unwrap();
@@ -1139,13 +1142,13 @@ mod tests {
     }
 
     #[test]
-    fn prepare_launch_strips_tngui_rvs_url_for_tng_schema() {
-        let src = r#"{"tngui_rvs_url":"https://private-rvs.example.com:8443","add_ingress":[{"mapping":{"rules":[{"in":{},"out":{"host":"10.0.0.1","port":2}}]},"verify":{"model":"passport","as_provider":"tpm"},"ohttp":{"header_passthrough":{"request_headers":["authorization"]}},"tngui_outward":{"host":"127.0.0.1","port":9443}}]}"#;
+    fn prepare_launch_strips_client_rvs_url_for_tng_schema() {
+        let src = r#"{"client_rvs_url":"https://private-rvs.example.com:8443","add_ingress":[{"mapping":{"rules":[{"in":{},"out":{"host":"10.0.0.1","port":2}}]},"verify":{"model":"passport","as_provider":"tpm"},"ohttp":{"header_passthrough":{"request_headers":["authorization"]}},"client_outward":{"host":"127.0.0.1","port":9443}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (v, _, ra_required) = prepare_launch(src, 40206, &ports).unwrap();
         assert!(ra_required);
         assert!(
-            v.get(TNGUI_RVS_URL_FIELD).is_none(),
+            v.get(CLIENT_RVS_URL_FIELD).is_none(),
             "tng-runtime.json 不允许携带 GUI 侧 RVS 字段"
         );
         assert_eq!(
@@ -1157,14 +1160,14 @@ mod tests {
     #[test]
     fn sanitize_user_config_for_tng_strips_gui_rvs_and_evidence_ca_fields() {
         let src = serde_json::json!({
-            "tngui_rvs_url": "https://private-rvs.example.com:8443",
-            "tngui_evidence_ca_id": "/obsolete/selection.pem",
+            "client_rvs_url": "https://private-rvs.example.com:8443",
+            "client_evidence_ca_id": "/obsolete/selection.pem",
             "add_ingress": [],
             "custom": 1
         });
         let v = sanitize_user_config_for_tng(&src.to_string()).unwrap();
-        assert!(v.get(TNGUI_RVS_URL_FIELD).is_none());
-        assert!(v.get("tngui_evidence_ca_id").is_none());
+        assert!(v.get(CLIENT_RVS_URL_FIELD).is_none());
+        assert!(v.get("client_evidence_ca_id").is_none());
         assert_eq!(v["custom"], 1);
     }
 
@@ -1193,7 +1196,7 @@ mod tests {
 
     #[test]
     fn pick_launch_ports_avoids_outward_port() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":18443}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"127.0.0.1","port":18443}}]}"#;
         let (ctrl, internal) = pick_launch_ports(src).unwrap();
         assert_ne!(ctrl, 18443);
         assert_eq!(internal.len(), 1);
@@ -1203,7 +1206,7 @@ mod tests {
 
     #[test]
     fn pick_launch_ports_multiple_distinct_and_avoid_outward() {
-        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"tngui_outward":{"host":"127.0.0.1","port":18443}},{"http_proxy":{"proxy_listen":{"host":"127.0.0.1","port":3},"dst_filters":{"domain":"y"}},"tngui_outward":{"host":"127.0.0.1","port":18444}}]}"#;
+        let src = r#"{"add_ingress":[{"mapping":{"rules":[{"in":{"host":"127.0.0.1","port":1},"out":{"host":"10.0.0.1","port":2}}]},"client_outward":{"host":"127.0.0.1","port":18443}},{"http_proxy":{"proxy_listen":{"host":"127.0.0.1","port":3},"dst_filters":{"domain":"y"}},"client_outward":{"host":"127.0.0.1","port":18444}}]}"#;
         let (ctrl, internal) = pick_launch_ports(src).unwrap();
         let mut all = vec![ctrl];
         all.extend(internal.iter());
@@ -1226,8 +1229,8 @@ mod tests {
                     {"domain": "inference.example.com", "port": 30733}
                 ]},
                 "ohttp": {"tls": true},
-                "tngui_outward": {"host": "127.0.0.1", "port": 18080},
-                "tngui_entry_ca": {
+                "client_outward": {"host": "127.0.0.1", "port": 18080},
+                "client_entry_ca": {
                     "id": "a".repeat(64),
                     "name": "inference.crt",
                     "origin": "https://inference.example.com:30733"
@@ -1250,8 +1253,8 @@ mod tests {
                     {"domain": "inference.example.com", "port": 30733}
                 ]},
                 "ohttp": {"tls": true},
-                "tngui_outward": {"host": "127.0.0.1", "port": 18080},
-                "tngui_entry_ca": {
+                "client_outward": {"host": "127.0.0.1", "port": 18080},
+                "client_entry_ca": {
                     "id": id,
                     "name": "inference.crt",
                     "origin": "https://inference.example.com:30733"
@@ -1267,7 +1270,7 @@ mod tests {
                 .and_then(Value::as_str),
             Some(path.as_str())
         );
-        assert!(config.pointer("/add_ingress/0/tngui_entry_ca").is_none());
+        assert!(config.pointer("/add_ingress/0/client_entry_ca").is_none());
         let (_, routes, _) = prepare_launch(&config.to_string(), 40200, &[40201]).unwrap();
         assert_eq!(routes[0].models_ca_files, vec![path]);
     }
@@ -1282,8 +1285,8 @@ mod tests {
                         {"domain": "inference.example.com", "port": 30733}
                     ]},
                     "ohttp": {"tls": true},
-                    "tngui_outward": {"host": "127.0.0.1", "port": 18080},
-                    "tngui_entry_ca": {"id": id, "name": "ca.crt", "origin": origin}
+                    "client_outward": {"host": "127.0.0.1", "port": 18080},
+                    "client_entry_ca": {"id": id, "name": "ca.crt", "origin": origin}
                 }]
             })
         };
@@ -1307,7 +1310,7 @@ mod tests {
 
     #[test]
     fn prepare_launch_derives_https_models_origin() {
-        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{},"dst_filters":[{"domain":"inference.cloud.misuan.com","port":443}]},"ohttp":{"tls":true},"tngui_outward":{"host":"127.0.0.1","port":18080}}]}"#;
+        let src = r#"{"add_ingress":[{"http_proxy":{"proxy_listen":{},"dst_filters":[{"domain":"inference.cloud.misuan.com","port":443}]},"ohttp":{"tls":true},"client_outward":{"host":"127.0.0.1","port":18080}}]}"#;
         let ports = pick_free_ports(1).unwrap();
         let (_, routes, _) = prepare_launch(src, 40200, &ports).unwrap();
         assert_eq!(
@@ -1327,7 +1330,7 @@ mod tests {
                     ]
                 },
                 "ohttp": {},
-                "tngui_outward": {"host": "127.0.0.1", "port": 18081}
+                "client_outward": {"host": "127.0.0.1", "port": 18081}
             }]
         })
         .to_string();
@@ -1349,7 +1352,7 @@ mod tests {
                     ]
                 },
                 "ohttp": {},
-                "tngui_outward": {"host": "127.0.0.1", "port": 18082}
+                "client_outward": {"host": "127.0.0.1", "port": 18082}
             }]
         })
         .to_string();
@@ -1387,7 +1390,7 @@ mod tests {
                     "dst_filters": [{"domain": ""}]
                 },
                 "ohttp": {"tls": true},
-                "tngui_outward": {"host": "127.0.0.1", "port": 18083}
+                "client_outward": {"host": "127.0.0.1", "port": 18083}
             }]
         })
         .to_string();

@@ -601,7 +601,7 @@ function assistantBubbleClass(status: RunStatus): string {
             v-if="activeTab !== 'security-demo'"
             class="proxy-stats"
             aria-label="代理统计"
-            :title="'仅当前 tngui 反代会话的进程内观测，不外发 collector，不代表模型授权或远端健康。'"
+            :title="'仅当前客户端反代会话的进程内观测，不外发 collector，不代表模型授权或远端健康。'"
           >
             <span class="proxy-stats-title" aria-hidden="true">
               <span>代理</span>

@@ -54,17 +54,17 @@
 
 ### Requirement: 控制面 host 强制走回环地址
 
-系统须（SHALL）在拉起 tng 时由 tngui 自行注入 `control_interface.restful`：`host` 强制为 `127.0.0.1`、`port` 为 tngui 自动选取的空闲回环端口（见"管控端口自动选取"），无论用户配置中是否提供或写为何值，一律以此注入值覆盖。`control_interface.restful` 不出现在任何用户可见的配置控件或原始 JSON 视图中（tng 控制面无鉴权，须仅回环可达且对用户隐藏）。
+系统须（SHALL）在拉起 tng 时由 客户端 自行注入 `control_interface.restful`：`host` 强制为 `127.0.0.1`、`port` 为 客户端 自动选取的空闲回环端口（见"管控端口自动选取"），无论用户配置中是否提供或写为何值，一律以此注入值覆盖。`control_interface.restful` 不出现在任何用户可见的配置控件或原始 JSON 视图中（tng 控制面无鉴权，须仅回环可达且对用户隐藏）。
 
 #### Scenario: 用户缺省或写非回环 host
 
 - **WHEN** 用户配置中 `control_interface.restful.host` 缺省或被设为 `127.0.0.1` 以外的值
-- **THEN** 传给 tng 的配置将控制面绑定到 `127.0.0.1`（tngui 注入覆盖）
+- **THEN** 传给 tng 的配置将控制面绑定到 `127.0.0.1`（客户端 注入覆盖）
 
 #### Scenario: 用户提供的端口被覆盖
 
 - **WHEN** 用户配置中 `control_interface.restful.port` 存在为某值
-- **THEN** 传给 tng 的配置使用 tngui 自动选取的空闲回环端口，而非用户提供的值
+- **THEN** 传给 tng 的配置使用 客户端 自动选取的空闲回环端口，而非用户提供的值
 
 #### Scenario: 管控面对用户不可见
 
@@ -127,11 +127,11 @@
 
 系统须（SHALL）在"设置"视图提供结构化控件，仅承载唯一客户端 ingress（`add_ingress` 中只保留一个元素），不承载 `add_egress`。当前唯一 ingress 锁定为客户端 OHTTP 形态：
 - 远端类型二选一：`地址端口`（`mapping`，`out = {host:<IP>, port:<port>}`，`host` 须为 IP）或 `域名`（`http_proxy`，`dst_filters = [{domain:<主机名>, port:<端口号>}]`，主机名与端口分两个控件、主机名仅含主机名不含端口、端口走独立 `port` 字段；域名框接受可选 `http://` / `https://` 前缀，前缀触发 `ohttp.tls` 派生并剥离进 `domain`——`https://` 派生 `tls: true`，`http://` 或无前缀不派生）；`socks5`/`netfilter`/`hook`/`mapping_udp` 不作为 ingress 模式提供。
-- tng 本地监听 `host`/`port` 由 tngui 自动注入并对用户隐藏；ingress 编辑器行 1 改为呈现 tngui 反代对外绑定——`host` 在 `127.0.0.1`（仅本机）/`0.0.0.0`（对外网卡）间 toggle、`port` 可配（默认 `127.0.0.1`），作为 tngui 侧设置不进 tng 配置（见"tngui 反向代理作为 pre-TNG path 注入代理"）。
-- `ohttp` 永远开，且当前唯一 ingress 的 `ohttp.path_rewrites` 与 `ohttp.header_passthrough.request_headers` 锁定为 tngui 本地 path-model 反代注入所需配置（见"客户端 ingress 锁定 OHTTP 配置"），用户不可关闭、不可编辑。
+- tng 本地监听 `host`/`port` 由 客户端 自动注入并对用户隐藏；ingress 编辑器行 1 改为呈现 客户端 反代对外绑定——`host` 在 `127.0.0.1`（仅本机）/`0.0.0.0`（对外网卡）间 toggle、`port` 可配（默认 `127.0.0.1`），作为 客户端 侧设置不进 tng 配置（见"客户端 反向代理作为 pre-TNG path 注入代理"）。
+- `ohttp` 永远开，且当前唯一 ingress 的 `ohttp.path_rewrites` 与 `ohttp.header_passthrough.request_headers` 锁定为 客户端 本地 path-model 反代注入所需配置（见"客户端 ingress 锁定 OHTTP 配置"），用户不可关闭、不可编辑。
 - 保留 `no_ra` 开关；其与 `verify` 的序列化语义见"ingress 的 no_ra 与 verify 互斥序列化"。
 
-系统绝不（MUST NOT）提供 `control_interface.restful`（host 或 port）、`path_rewrites`、`header_passthrough.request_headers` 的任何结构化控件。系统绝不（MUST NOT）提供 `add_egress` 的任何结构化控件——客户端侧不承载 egress。系统绝不（MUST NOT）提供 tng ingress 本地监听 `host`/`port` 的任何结构化控件或可编辑字段（由 tngui 启动时注入）。
+系统绝不（MUST NOT）提供 `control_interface.restful`（host 或 port）、`path_rewrites`、`header_passthrough.request_headers` 的任何结构化控件。系统绝不（MUST NOT）提供 `add_egress` 的任何结构化控件——客户端侧不承载 egress。系统绝不（MUST NOT）提供 tng ingress 本地监听 `host`/`port` 的任何结构化控件或可编辑字段（由 客户端 启动时注入）。
 
 #### Scenario: 选择远端类型
 - **WHEN** 用户在"设置"视图当前唯一 ingress 上选择远端类型
@@ -143,7 +143,7 @@
 
 #### Scenario: 本地监听 host 锁死回环
 - **WHEN** 用户编辑 ingress 的本机端口
-- **THEN** 行 1 以 tngui 反代对外绑定呈现：`host` 在 `127.0.0.1`/`0.0.0.0` 间 toggle、`port` 可配；tng ingress 本地监听 `host`/`port` 不出现、不可编辑
+- **THEN** 行 1 以 客户端 反代对外绑定呈现：`host` 在 `127.0.0.1`/`0.0.0.0` 间 toggle、`port` 可配；tng ingress 本地监听 `host`/`port` 不出现、不可编辑
 
 #### Scenario: 密态推理连接信息单一来源
 - **WHEN** 渲染"设置"视图的密态推理卡片
@@ -166,8 +166,8 @@
 - **THEN** 系统回填前端内部 `tls=true` 并在域名框以 `https://` 前缀回显；`ohttp.tls` 在下次序列化时按前缀派生语义回写
 
 #### Scenario: 反代转发 Host 含 dst 端口
-- **WHEN** tngui 反代把请求转发给 tng 内部 `http_proxy` ingress
-- **THEN** 请求 `Host` 头使用 tngui 远端目标；`dst_filters` 配了有效端口时为 `<domain>:<port>`，未配有效端口时为 `<domain>`
+- **WHEN** 客户端 反代把请求转发给 tng 内部 `http_proxy` ingress
+- **THEN** 请求 `Host` 头使用 客户端 远端目标；`dst_filters` 配了有效端口时为 `<domain>:<port>`，未配有效端口时为 `<domain>`
 
 #### Scenario: 推理响应按 Content-Length 或 chunked 成帧均可解析
 - **WHEN** tng/上游以 `Transfer-Encoding: chunked` 成帧返回 OpenAI 兼容 SSE 流（`Content-Type: text/event-stream`），或以 `Content-Length` 成帧 / EOF 结尾返回非 SSE body（如网关错误 JSON、WAF HTML 拦截页）
@@ -258,7 +258,7 @@
 
 ### Requirement: 默认开局模板
 
-系统须（SHALL）以内置默认配置模板初始化"设置"视图的 TNG 配置：一条锁定形态的 OHTTP `mapping` ingress，行 1 为 tngui 反代对外绑定（默认 `127.0.0.1` 和内置默认 port），远端 `out` 为占位；`no_ra=false` 并带默认 `verify`，且含锁定 OHTTP `path_rewrites` 与 credential passthrough。模板不含 `add_egress`、`control_interface.restful`、`x-model` 或 tng ingress 本地监听 `host`/`port`。该模板仅在设置缓存缺失、不支持、损坏或未通过设置缓存校验时使用；存在有效设置缓存时，GUI 须（SHALL）改为恢复缓存中的设置状态。
+系统须（SHALL）以内置默认配置模板初始化"设置"视图的 TNG 配置：一条锁定形态的 OHTTP `mapping` ingress，行 1 为 客户端 反代对外绑定（默认 `127.0.0.1` 和内置默认 port），远端 `out` 为占位；`no_ra=false` 并带默认 `verify`，且含锁定 OHTTP `path_rewrites` 与 credential passthrough。模板不含 `add_egress`、`control_interface.restful`、`x-model` 或 tng ingress 本地监听 `host`/`port`。该模板仅在设置缓存缺失、不支持、损坏或未通过设置缓存校验时使用；存在有效设置缓存时，GUI 须（SHALL）改为恢复缓存中的设置状态。
 
 #### Scenario: 全新开局
 
@@ -352,7 +352,7 @@
 
 系统须（SHALL）在密态推理视图提供当前 GUI 会话内的多轮对话请求面板。面板的“可发”门锁须（SHALL）同时满足：概览“运行状态”为“运行”、本机已配置 api-key、模型发现请求成功返回至少一个模型，且当前选中模型属于最新模型清单。
 
-发送时按 OpenAI compatible 格式 POST 到 tngui 反代对外端点，携带 `Authorization: Bearer <apiKey>` 与 `{model, messages, stream: true, reasoning_effort}` body。`stream` 恒为 `true`。`messages` 须（SHALL）逐字携带当前共享会话中此前已完整完成的 user 消息、assistant 最终 `content` 与其 `tool_calls`、以及 `role:"tool"` 的工具结果消息，并追加本轮用户输入原文；两种运行模式共用该上下文，不因模式切换清空或裁剪。assistant 的 `reasoning` 绝不（MUST NOT）进入后续请求上下文，失败、中断或用户主动停止的 assistant 消息也不得作为已完成上下文传给模型。系统不得（MUST NOT）对用户输入内容做 trim 或其他本地格式化。系统绝不（MUST NOT）在前端或反代中另发 `x-model` 头；模型身份由反代按 body.model 改写请求 path。
+发送时按 OpenAI compatible 格式 POST 到 客户端 反代对外端点，携带 `Authorization: Bearer <apiKey>` 与 `{model, messages, stream: true, reasoning_effort}` body。`stream` 恒为 `true`。`messages` 须（SHALL）逐字携带当前共享会话中此前已完整完成的 user 消息、assistant 最终 `content` 与其 `tool_calls`、以及 `role:"tool"` 的工具结果消息，并追加本轮用户输入原文；两种运行模式共用该上下文，不因模式切换清空或裁剪。assistant 的 `reasoning` 绝不（MUST NOT）进入后续请求上下文，失败、中断或用户主动停止的 assistant 消息也不得作为已完成上下文传给模型。系统不得（MUST NOT）对用户输入内容做 trim 或其他本地格式化。系统绝不（MUST NOT）在前端或反代中另发 `x-model` 头；模型身份由反代按 body.model 改写请求 path。
 
 响应须（SHALL）按 OpenAI compatible SSE 数据流逐事件处理，并保留事件到达顺序：每节非空 `choices[0].delta.reasoning` 和每节非空 `choices[0].delta.content` 均须（SHALL）作为带类型的增量交给聊天 UI，`choices[0].delta.tool_calls` 增量须（SHALL）作为工具调用事件按到达顺序交给聊天 UI；不含 reasoning/content/tool_calls、或对应字段为空的事件须（SHALL）跳过。收到 `data: [DONE]` 时标记当次响应完整完成。推理流在 `[DONE]` 前中断（连接断开、提前 EOF 或事件解析失败）时，系统须（SHALL）保留已到达的 reasoning 与 content、标注当次响应不完整并给出失败摘要，绝不（MUST NOT）清空或改写已到达文本。失败诊断中的 Authorization 须（SHALL）脱敏。
 
@@ -441,7 +441,7 @@
 #### Scenario: 真发送经 tng 透明代理
 
 - **WHEN** 用户点击发送 AND 概览显示“运行” AND api-key 已配置 AND 模型在下拉清单中被选中
-- **THEN** 系统向 tngui 反代对外端点发 POST，不直连 tng 内部 ingress 端口；请求经 pre-TNG path 注入代理进入 TNG
+- **THEN** 系统向 客户端 反代对外端点发 POST，不直连 tng 内部 ingress 端口；请求经 pre-TNG path 注入代理进入 TNG
 
 #### Scenario: 请求体携带 stream true
 
@@ -732,7 +732,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: 设置页网关状态卡与概览同源
 
-系统须（SHALL）在设置页 TNG Gateway 区域展示与概览视图第 1、3、4 张状态卡相同的“运行状态”“远端链路”“远端证明”三张卡。三张卡的状态判定、状态文本、副标题和颜色语义须（SHALL）与概览对应卡完全同源；设置页“远端证明”卡 SHALL 具有与概览相同的图标-only 导出报告动作，且可用性、报告来源与导出结果语义与概览完全一致。设置页绝不（MUST NOT）另行使用独立的就绪判定、展示“控制信道已连接/已断开”摘要，或展示 TNG 版本概要。设置页 Gateway 区域不展示概览第 2 张“入口信息”卡，也不因此新增配置编辑控件。三张状态卡与反代诊断快照是 tngui 进程内的本地物理观察：不表示远端网关、远端授权、远端模型健康、TNG key rotation 或跨实例 key 一致性。
+系统须（SHALL）在设置页 TNG Gateway 区域展示与概览视图第 1、3、4 张状态卡相同的“运行状态”“远端链路”“远端证明”三张卡。三张卡的状态判定、状态文本、副标题和颜色语义须（SHALL）与概览对应卡完全同源；设置页“远端证明”卡 SHALL 具有与概览相同的图标-only 导出报告动作，且可用性、报告来源与导出结果语义与概览完全一致。设置页绝不（MUST NOT）另行使用独立的就绪判定、展示“控制信道已连接/已断开”摘要，或展示 TNG 版本概要。设置页 Gateway 区域不展示概览第 2 张“入口信息”卡，也不因此新增配置编辑控件。三张状态卡与反代诊断快照是 客户端 进程内的本地物理观察：不表示远端网关、远端授权、远端模型健康、TNG key rotation 或跨实例 key 一致性。
 
 #### Scenario: 设置页三卡与概览一致
 
@@ -837,7 +837,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: Ingress 初始化与重置默认远端端口
 
-当 GUI 初始化默认模板或用户切换当前唯一 ingress 的远端类型并重置远端字段时，mapping 形态的远端 `out.port` 须（SHALL）默认填充 `80`，http_proxy 形态的远端 `dst_filters.port` 须（SHALL）默认填充 `443`。该默认值只作用于远端目标端口，绝不（MUST NOT）改变 tngui 反代对外绑定默认端口 `9443` 或 TNG 内部注入端口。导入 JSON、用户显式修改后的端口和已有配置中的显式端口不被该默认值覆盖；http_proxy 域名前缀决定 `ohttp.tls` 的语义保持不变。
+当 GUI 初始化默认模板或用户切换当前唯一 ingress 的远端类型并重置远端字段时，mapping 形态的远端 `out.port` 须（SHALL）默认填充 `80`，http_proxy 形态的远端 `dst_filters.port` 须（SHALL）默认填充 `443`。该默认值只作用于远端目标端口，绝不（MUST NOT）改变 客户端 反代对外绑定默认端口 `9443` 或 TNG 内部注入端口。导入 JSON、用户显式修改后的端口和已有配置中的显式端口不被该默认值覆盖；http_proxy 域名前缀决定 `ohttp.tls` 的语义保持不变。
 
 #### Scenario: 默认模板使用 mapping 80
 
@@ -914,7 +914,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: 管控端口自动选取
 
-系统须（SHALL）在拉起 tng 前由 tngui 自行选取一个空闲的回环端口（绑定 `127.0.0.1` 探测得到），将其作为 `control_interface.restful.port` 注入传给 tng 的配置；`control_interface` 的其余同级字段（如 `ttrpc` 等）保留不变。若 tngui 无法分配空闲回环端口，系统须（SHALL）拒绝启动 tng 并在界面展示说明性错误。
+系统须（SHALL）在拉起 tng 前由 客户端 自行选取一个空闲的回环端口（绑定 `127.0.0.1` 探测得到），将其作为 `control_interface.restful.port` 注入传给 tng 的配置；`control_interface` 的其余同级字段（如 `ttrpc` 等）保留不变。若 客户端 无法分配空闲回环端口，系统须（SHALL）拒绝启动 tng 并在界面展示说明性错误。
 
 #### Scenario: 选取空闲端口并注入
 
@@ -923,12 +923,12 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 #### Scenario: 无法分配端口则拒绝启动
 
-- **WHEN** tngui 未能分配到空闲回环端口（绑定探测失败）
+- **WHEN** 客户端 未能分配到空闲回环端口（绑定探测失败）
 - **THEN** 系统不拉起 tng，并在界面中展示说明性错误
 
 ### Requirement: 客户端 ingress 锁定 OHTTP 协议
 
-系统须（SHALL）对当前唯一 ingress 强制启用 seg1 的 OHTTP 加密与 tngui 本地 path-model 反代注入约定：`ohttp.path_rewrites` 固定为
+系统须（SHALL）对当前唯一 ingress 强制启用 seg1 的 OHTTP 加密与 客户端 本地 path-model 反代注入约定：`ohttp.path_rewrites` 固定为
 `[{ "match_regex": "^/models/([^/]+)(?:/.*)?$", "substitution": "/models/$1" }]`；`ohttp.header_passthrough.request_headers` 固定为 `["authorization","x-api-key"]`。系统绝不（MUST NOT）将 `x-model` 写入透传白名单，也绝不（MUST NOT）向用户提供关闭 `ohttp`、编辑 `path_rewrites` 或编辑请求头白名单的控件。导入/回填中出现的 ingress `ohttp` 字段一律被丢弃，并由锁定值取代。
 
 #### Scenario: ohttp 常开且 header_passthrough 写死
@@ -949,7 +949,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: ingress 本地监听强制走回环
 
-系统须（SHALL）将当前唯一 ingress 的本地监听 `host` 强制为 `127.0.0.1`、`port` 由 tngui 自动选取并注入——处理 `mapping` 的 `in`、`http_proxy` 的 `proxy_listen`：tngui 在拉起 tng 前以批探测选取空闲回环端口并先验避让对外端口（见"注入端口批探测并避让对外端口"；与"控制面 host 强制走回环地址""管控端口自动选取"同向）注入为该 ingress 本地监听 `port`、host 强制 `127.0.0.1`，覆盖用户任何 host/port 输入。ingress 本地监听 `host`/`port` 不出现在用户配置、结构化控件与原始 JSON 视图（与 `control_interface.restful` 同向向用户隐藏）；外部客户端不直连该 ingress 本地监听端口，而经 tngui 反向代理对外入口（见"tngui 反向代理作为 pre-TNG path 注入代理"）。用户在 ingress 编辑器行 1 所配的"本机端口 + 对外绑定 host"是 tngui 反代对外绑定，非 tng ingress 本地监听。
+系统须（SHALL）将当前唯一 ingress 的本地监听 `host` 强制为 `127.0.0.1`、`port` 由 客户端 自动选取并注入——处理 `mapping` 的 `in`、`http_proxy` 的 `proxy_listen`：客户端 在拉起 tng 前以批探测选取空闲回环端口并先验避让对外端口（见"注入端口批探测并避让对外端口"；与"控制面 host 强制走回环地址""管控端口自动选取"同向）注入为该 ingress 本地监听 `port`、host 强制 `127.0.0.1`，覆盖用户任何 host/port 输入。ingress 本地监听 `host`/`port` 不出现在用户配置、结构化控件与原始 JSON 视图（与 `control_interface.restful` 同向向用户隐藏）；外部客户端不直连该 ingress 本地监听端口，而经 客户端 反向代理对外入口（见"客户端 反向代理作为 pre-TNG path 注入代理"）。用户在 ingress 编辑器行 1 所配的"本机端口 + 对外绑定 host"是 客户端 反代对外绑定，非 tng ingress 本地监听。
 
 #### Scenario: 用户缺省或写非回环 listen host
 
@@ -959,17 +959,17 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 #### Scenario: 结构化控件中 host 只读
 
 - **WHEN** 渲染 ingress 的结构化控件
-- **THEN** tng ingress 本地监听 `host`/`port` 不在结构化控件出现、不可编辑（由 tngui 启动时注入），不再以"host 只读、port 可编辑"形式呈现；行 1 呈现的是 tngui 反代对外绑定（`host` `127.0.0.1`/`0.0.0.0` toggle + 对外 `port`）
+- **THEN** tng ingress 本地监听 `host`/`port` 不在结构化控件出现、不可编辑（由 客户端 启动时注入），不再以"host 只读、port 可编辑"形式呈现；行 1 呈现的是 客户端 反代对外绑定（`host` `127.0.0.1`/`0.0.0.0` toggle + 对外 `port`）
 
 #### Scenario: 用户提供的 listen port 被覆盖
 
 - **WHEN** 用户配置中 ingress 本地监听 `port` 存在为某值
-- **THEN** 传给 tng 的配置使用 tngui 自动选取的空闲回环端口，而非用户提供的值
+- **THEN** 传给 tng 的配置使用 客户端 自动选取的空闲回环端口，而非用户提供的值
 
 #### Scenario: ingress 本地监听对用户不可见
 
 - **WHEN** 渲染"设置"视图的结构化控件或原始 JSON 视图
-- **THEN** 界面不展示 tng ingress 本地监听的 `host` 或 `port`（对用户隐藏，由 tngui 启动时注入）；用户可见的"本机端口"是 tngui 反代对外绑定
+- **THEN** 界面不展示 tng ingress 本地监听的 `host` 或 `port`（对用户隐藏，由 客户端 启动时注入）；用户可见的"本机端口"是 客户端 反代对外绑定
 
 ### Requirement: ingress 的 no_ra 与 verify 互斥序列化
 
@@ -1103,7 +1103,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: ingress 控件按行分组呈现
 
-系统须（SHALL）在设置页为当前唯一 ingress 呈现结构化编辑控件：卡片标题行显示“入口配置”标识与远程证明开关；内容第一行为本机端口/反代对外绑定（`host` 在 `127.0.0.1`（仅本机）/`0.0.0.0`（对外网卡）间 toggle + 对外 `port`，为 tngui 反代对外绑定、非 tng ingress 本地监听），独占一行；内容第二行为远端类型选择与其当前远端类型对应的远端字段，二者在同一横排依次出现。远端类型选项须（SHALL）为中文文案“端点映射”与“域名代理”，且不显示英文 `mapping` / `http_proxy`。系统默认须（SHALL）选中“域名代理”，并默认填写 `https://inference.cloud.misuan.com` 与远端端口 `443`。远端类型切换须（SHALL）即时生效，直接切换控件显示状态与对应字段值，绝不（MUST NOT）弹窗要求确认。系统绝不（MUST NOT）渲染独立的远程证明/verify 内容行，也绝不（MUST NOT）渲染 `verify.model` / `verify.as_provider` 输入框；设置页不得（MUST NOT）显示 `add_ingress` 管理层级、说明性文字 `（客户端 OHTTP 形态）`、新增 ingress 操作或删除 ingress 操作。
+系统须（SHALL）在设置页为当前唯一 ingress 呈现结构化编辑控件：卡片标题行显示“入口配置”标识与远程证明开关；内容第一行为本机端口/反代对外绑定（`host` 在 `127.0.0.1`（仅本机）/`0.0.0.0`（对外网卡）间 toggle + 对外 `port`，为 客户端 反代对外绑定、非 tng ingress 本地监听），独占一行；内容第二行为远端类型选择与其当前远端类型对应的远端字段，二者在同一横排依次出现。远端类型选项须（SHALL）为中文文案“端点映射”与“域名代理”，且不显示英文 `mapping` / `http_proxy`。系统默认须（SHALL）选中“域名代理”，并默认填写 `https://inference.cloud.misuan.com` 与远端端口 `443`。远端类型切换须（SHALL）即时生效，直接切换控件显示状态与对应字段值，绝不（MUST NOT）弹窗要求确认。系统绝不（MUST NOT）渲染独立的远程证明/verify 内容行，也绝不（MUST NOT）渲染 `verify.model` / `verify.as_provider` 输入框；设置页不得（MUST NOT）显示 `add_ingress` 管理层级、说明性文字 `（客户端 OHTTP 形态）`、新增 ingress 操作或删除 ingress 操作。
 
 #### Scenario: 远端类型与远端字段同行
 
@@ -1133,7 +1133,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 #### Scenario: 本地监听独立成行
 
 - **WHEN** 渲染当前唯一 ingress 的内容第一行
-- **THEN** 该行独占一行，呈现 tngui 反代对外绑定（`host` `127.0.0.1`/`0.0.0.0` toggle + 对外 `port`），不与远端类型/远端字段或远程证明开关同行；tng ingress 本地监听不在此行出现
+- **THEN** 该行独占一行，呈现 客户端 反代对外绑定（`host` `127.0.0.1`/`0.0.0.0` toggle + 对外 `port`），不与远端类型/远端字段或远程证明开关同行；tng ingress 本地监听不在此行出现
 
 #### Scenario: 不显示 add_ingress 管理层级
 
@@ -1142,12 +1142,12 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: 设置页客户端信息展示编译期版本与操作系统
 
-系统须（SHALL）在设置页“客户端信息”中以编译期变量驱动“客户端版本”与“操作系统”两项，不得写硬编码业务字面量：客户端版本取自编译期 `CARGO_PKG_VERSION`（`tngui-app` crate 版本）；操作系统取自编译期平台常量，并以平台友好名展示（windows→Windows、macos→macOS、linux→Linux；可附带架构）。该两项经系统对外命令暴露给前端，前端在渲染“客户端信息”时取自该命令返回值而非硬编码字面量。客户端信息 SHALL 只包含“客户端版本”和“操作系统”两项，绝不（MUST NOT）展示“更新通道”“稳定版(OTA)”或其他渠道字段。
+系统须（SHALL）在设置页“客户端信息”中以编译期变量驱动“客户端版本”与“操作系统”两项，不得写硬编码业务字面量：客户端版本取自编译期 `CARGO_PKG_VERSION`（`confidential-inference-client` crate 版本）；操作系统取自编译期平台常量，并以平台友好名展示（windows→Windows、macos→macOS、linux→Linux；可附带架构）。该两项经系统对外命令暴露给前端，前端在渲染“客户端信息”时取自该命令返回值而非硬编码字面量。客户端信息 SHALL 只包含“客户端版本”和“操作系统”两项，绝不（MUST NOT）展示“更新通道”“稳定版(OTA)”或其他渠道字段。
 
 #### Scenario: 客户端版本取自编译期变量
 
 - **WHEN** 渲染“客户端信息”的“客户端版本”
-- **THEN** 展示值等于编译期 `CARGO_PKG_VERSION`（当前 `tngui-app` workspace 版本），非任何硬编码字面量
+- **THEN** 展示值等于编译期 `CARGO_PKG_VERSION`（当前 `confidential-inference-client` workspace 版本），非任何硬编码字面量
 
 #### Scenario: 操作系统取自编译期平台常量
 
@@ -1164,20 +1164,20 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 - **WHEN** 在 Windows/Linux/macOS 任一平台编译并运行相应构建产物
 - **THEN** 该产物“客户端版本”一致（同一 `CARGO_PKG_VERSION`），“操作系统”反映其编译期平台
 
-### Requirement: tngui 反向代理作为 pre-TNG path 注入代理
+### Requirement: 客户端 反向代理作为 pre-TNG path 注入代理
 
-系统须（SHALL）在 tng 运行期间由 tngui 自身运行常驻 HTTP 反向代理作为推理对外入口。反代随 tng 启动/停止而启/停，并把推理请求转发到 tng 内部 ingress 本地监听，按本规格记录的 client-side pre-TNG path 注入行为执行模型 path 注入；tngui 不另设模型注册或授权语义，tngui 不定义、不判定、不重写远端授权或路由，实际行为由 TNG / 下游服务侧决定；响应回传给客户端。系统绝不（MUST NOT）把 tng ingress 本地监听端口直接暴露给外部客户端，也绝不（MUST NOT）链接任何 tng crate。
+系统须（SHALL）在 tng 运行期间由 客户端 自身运行常驻 HTTP 反向代理作为推理对外入口。反代随 tng 启动/停止而启/停，并把推理请求转发到 tng 内部 ingress 本地监听，按本规格记录的 client-side pre-TNG path 注入行为执行模型 path 注入；客户端 不另设模型注册或授权语义，客户端 不定义、不判定、不重写远端授权或路由，实际行为由 TNG / 下游服务侧决定；响应回传给客户端。系统绝不（MUST NOT）把 tng ingress 本地监听端口直接暴露给外部客户端，也绝不（MUST NOT）链接任何 tng crate。
 
-tngui 反代当前支持的模型 path 注入端点为 `POST /v1/chat/completions`、`POST /v1/messages` 与 `POST /v1/responses` 三类。对这三类端点，反代须（SHALL）将 body 按 UTF-8 JSON object 解析，读取顶层字符串 `model`，把该确切字符串做单一路径 segment percent-encoding，并把 path 改写为 `/models/{encoded-model-segment}{original-path}`。反代不得对 `body.model` 执行 trim、大小写转换或其他本地格式化。除“反代向推理端点注入 cache_salt”定义的顶层 `cache_salt` 注入外，请求 body 字节、query、method 以及 `Authorization`、`x-api-key`、`Content-Type` 须保留；加盐只新增该字段，不改动 body 其余字节、字段顺序、空白与转义。三者在 tngui 边界内都按无状态、自包含请求处理——反代不引入本地会话或后台任务，多轮上下文由调用方在请求体中完整携带。反代须（SHALL）在 `model` 缺失、不是字符串、为空字符串、或 body 不是合法 UTF-8 JSON object 时返回 400；超过 10 MiB 返回 413；以上失败均不得转发 TNG。
+客户端 反代当前支持的模型 path 注入端点为 `POST /v1/chat/completions`、`POST /v1/messages` 与 `POST /v1/responses` 三类。对这三类端点，反代须（SHALL）将 body 按 UTF-8 JSON object 解析，读取顶层字符串 `model`，把该确切字符串做单一路径 segment percent-encoding，并把 path 改写为 `/models/{encoded-model-segment}{original-path}`。反代不得对 `body.model` 执行 trim、大小写转换或其他本地格式化。除“反代向推理端点注入 cache_salt”定义的顶层 `cache_salt` 注入外，请求 body 字节、query、method 以及 `Authorization`、`x-api-key`、`Content-Type` 须保留；加盐只新增该字段，不改动 body 其余字节、字段顺序、空白与转义。三者在 客户端 边界内都按无状态、自包含请求处理——反代不引入本地会话或后台任务，多轮上下文由调用方在请求体中完整携带。反代须（SHALL）在 `model` 缺失、不是字符串、为空字符串、或 body 不是合法 UTF-8 JSON object 时返回 400；超过 10 MiB 返回 413；以上失败均不得转发 TNG。
 
-对精确的 `GET /v1/models`，反代须（SHALL）作为模型发现例外直接发往按当前 ingress 结构派生的 capi origin——`mapping` 形态从首条规则远端 host:port 派生 HTTP origin，`http_proxy` 形态按 `ohttp.tls` 与 `dst_filters[0].domain[:port]` 派生 HTTP/HTTPS origin——不建立到 tng 内部 ingress 本地监听的连接，也不走 OHTTP/path-model 链路。该直连分支是 tngui 的本地模型发现例外，不是模型授权链路：反代须（SHALL）保留原始 `/v1/models` path 与 query，不做模型 path 注入，不生成、读取或使用 `x-model`，并把 capi 响应返回给客户端。该直连分支的本地请求头规则是确定的：本地剔除 hop-by-hop 头、`host`、`content-length` 与 `x-model`；若请求中已有 `Authorization` 或 `x-api-key`，按原样透传到 capi origin。tngui 不新增业务凭证，不校验业务凭证语义，也不剥离业务凭证；透传凭证头不表示 tngui 参与授权，剥离或校验授权凭证由服务端授权边界处理，不属 tngui 职责。tngui 不把凭证头用于模型授权。发现请求不属于模型授权链路；tngui 不得据此声明远端模型健康、可用性或授权能力。若无法从当前 ingress 得出有效 capi origin，或 capi 连接失败，反代须（SHALL）返回明确的模型发现失败响应，绝不（MUST NOT）静默改经 tng 转发。
+对精确的 `GET /v1/models`，反代须（SHALL）作为模型发现例外直接发往按当前 ingress 结构派生的 capi origin——`mapping` 形态从首条规则远端 host:port 派生 HTTP origin，`http_proxy` 形态按 `ohttp.tls` 与 `dst_filters[0].domain[:port]` 派生 HTTP/HTTPS origin——不建立到 tng 内部 ingress 本地监听的连接，也不走 OHTTP/path-model 链路。该直连分支是 客户端 的本地模型发现例外，不是模型授权链路：反代须（SHALL）保留原始 `/v1/models` path 与 query，不做模型 path 注入，不生成、读取或使用 `x-model`，并把 capi 响应返回给客户端。该直连分支的本地请求头规则是确定的：本地剔除 hop-by-hop 头、`host`、`content-length` 与 `x-model`；若请求中已有 `Authorization` 或 `x-api-key`，按原样透传到 capi origin。客户端 不新增业务凭证，不校验业务凭证语义，也不剥离业务凭证；透传凭证头不表示 客户端 参与授权，剥离或校验授权凭证由服务端授权边界处理，不属 客户端 职责。客户端 不把凭证头用于模型授权。发现请求不属于模型授权链路；客户端 不得据此声明远端模型健康、可用性或授权能力。若无法从当前 ingress 得出有效 capi origin，或 capi 连接失败，反代须（SHALL）返回明确的模型发现失败响应，绝不（MUST NOT）静默改经 tng 转发。
 
 反代绝不（MUST NOT）将 `x-model` 用作模型身份；客户端携带的 `x-model` 不得影响 path 注入结果。非模型推理端点的请求不产生模型语义，可按通用反代规则转发。
 
 #### Scenario: 反代随 tng 生命周期启停
 
 - **WHEN** 用户启动或停止 tng
-- **THEN** tngui 反向代理随 tng 生命周期启停；未启动时不监听
+- **THEN** 客户端 反向代理随 tng 生命周期启停；未启动时不监听
 
 #### Scenario: OpenAI 请求注入模型路径
 
@@ -1221,18 +1221,18 @@ tngui 反代当前支持的模型 path 注入端点为 `POST /v1/chat/completion
 
 #### Scenario: 模型发现直接发往 capi
 
-- **WHEN** 客户端向 tngui 反代请求 `GET /v1/models`
+- **WHEN** 客户端向 客户端 反代请求 `GET /v1/models`
 - **THEN** 反代使用当前生效 ingress 的 capi origin 发起模型发现请求，不连接 tng 内部 ingress 本地监听，并把 capi 响应返回给客户端
 
 #### Scenario: 模型发现直连分支按原样透传业务凭证头
 
-- **WHEN** 客户端向 tngui 反代请求 `GET /v1/models?trace=1` 并携带 `Authorization` 或 `x-api-key`
-- **THEN** 反代保留 `/v1/models?trace=1` path 与 query；本地剔除 hop-by-hop 头、`host`、`content-length` 与 `x-model`，已有的 `Authorization`、`x-api-key` 按原样透传到 capi origin。tngui 不新增业务凭证，不校验业务凭证语义，也不剥离业务凭证
+- **WHEN** 客户端向 客户端 反代请求 `GET /v1/models?trace=1` 并携带 `Authorization` 或 `x-api-key`
+- **THEN** 反代保留 `/v1/models?trace=1` path 与 query；本地剔除 hop-by-hop 头、`host`、`content-length` 与 `x-model`，已有的 `Authorization`、`x-api-key` 按原样透传到 capi origin。客户端 不新增业务凭证，不校验业务凭证语义，也不剥离业务凭证
 
 #### Scenario: 模型发现不构成授权判定
 
 - **WHEN** 精确 `GET /v1/models` 直连请求成功
-- **THEN** tngui 把该结果仅用作本地模型清单展示边界，不据此判定远端授权、远端模型健康、TNG key rotation 或跨实例 key 一致性
+- **THEN** 客户端 把该结果仅用作本地模型清单展示边界，不据此判定远端授权、远端模型健康、TNG key rotation 或跨实例 key 一致性
 
 #### Scenario: 模型发现失败不伪装成空列表
 
@@ -1252,11 +1252,11 @@ tngui 反代当前支持的模型 path 注入端点为 `POST /v1/chat/completion
 #### Scenario: 不直连 tng ingress 端口
 
 - **WHEN** 外部客户端请求推理入口
-- **THEN** 客户端连接的是 tngui 反代对外端点，而非 tng 的内部 ingress 本地监听端口
+- **THEN** 客户端连接的是 客户端 反代对外端点，而非 tng 的内部 ingress 本地监听端口
 
 ### Requirement: 反代本地诊断快照与 UI 状态
 
-系统须（SHALL）在 tngui 进程内存中为当前 per-TNG 反代维护只读诊断快照，并在“密态推理”视图展示互斥的反代状态：反代未启动时显示“未运行”；反代监听器存在时显示“运行”；上游或本地处理出现失败计数大于零时同时显示“有失败”。快照须（SHALL）至少包含固定类别计数：身份通过、身份拒绝、请求过大、模型发现成功、模型发现失败和上游失败。反代随 tng 会话重启时，诊断快照须（SHALL）重置；系统不得（MUST NOT）把该快照持久化，不得（MUST NOT）把快照发送给外部 collector。
+系统须（SHALL）在 客户端 进程内存中为当前 per-TNG 反代维护只读诊断快照，并在“密态推理”视图展示互斥的反代状态：反代未启动时显示“未运行”；反代监听器存在时显示“运行”；上游或本地处理出现失败计数大于零时同时显示“有失败”。快照须（SHALL）至少包含固定类别计数：身份通过、身份拒绝、请求过大、模型发现成功、模型发现失败和上游失败。反代随 tng 会话重启时，诊断快照须（SHALL）重置；系统不得（MUST NOT）把该快照持久化，不得（MUST NOT）把快照发送给外部 collector。
 
 快照的类别与 UI 标签须（SHALL）为固定诊断类别，不得（MUST NOT）携带 prompt、模型输出、raw API key、raw attestation token、模型名或其他业务载荷作为诊断标签。现有模型发现状态不得因诊断快照缺失而变成“空模型清单”；这些计数是本地物理观察，不得（MUST NOT）被 UI 或文档表达为模型授权结果、远端模型健康、TNG key rotation 或跨实例 key 一致性。
 
@@ -1292,12 +1292,12 @@ tngui 反代当前支持的模型 path 注入端点为 `POST /v1/chat/completion
 
 #### Scenario: 重启反代重置快照
 
-- **WHEN** tng 与 tngui 反代一起重启
+- **WHEN** tng 与 客户端 反代一起重启
 - **THEN** 新反代会话的本地诊断计数从零开始，旧计数不出现在新 UI 快照中
 
 ### Requirement: 注入端口批探测并避让对外端口
 
-tngui 须（SHALL）以批探测为拉起 tng 注入的全部回环端口——`control_interface.restful` 的管控端口与当前唯一 ingress 的内部本地监听端口——一次性取齐：在同一回环面上**顺序 `bind` `127.0.0.1:0` 共 n 个 listener 并同时持住**（n = 2：1 个管控端口 + 1 个唯一 ingress 内部端口），收集各自分配的端口后**整批统一释放**。因 n 个 listener 同时持在，系统绝不（MUST NOT）出现两个注入端口取到同一端口号。系统须（SHALL）将当前唯一 ingress 的反代对外端口（用户"本机端口"，见"tngui 反向代理作为 pre-TNG path 注入代理"）列为禁止集合：注入的管控端口与唯一 ingress 内部端口绝不（MUST NOT）等于该对外端口。若某次批探测结果命中禁止集合，系统须（SHALL）整批丢弃并重试批探测（有界重试，避免死循环），直到全部不命中为止；重试耗尽则启动失败并明示。
+客户端 须（SHALL）以批探测为拉起 tng 注入的全部回环端口——`control_interface.restful` 的管控端口与当前唯一 ingress 的内部本地监听端口——一次性取齐：在同一回环面上**顺序 `bind` `127.0.0.1:0` 共 n 个 listener 并同时持住**（n = 2：1 个管控端口 + 1 个唯一 ingress 内部端口），收集各自分配的端口后**整批统一释放**。因 n 个 listener 同时持在，系统绝不（MUST NOT）出现两个注入端口取到同一端口号。系统须（SHALL）将当前唯一 ingress 的反代对外端口（用户"本机端口"，见"客户端 反向代理作为 pre-TNG path 注入代理"）列为禁止集合：注入的管控端口与唯一 ingress 内部端口绝不（MUST NOT）等于该对外端口。若某次批探测结果命中禁止集合，系统须（SHALL）整批丢弃并重试批探测（有界重试，避免死循环），直到全部不命中为止；重试耗尽则启动失败并明示。
 
 #### Scenario: 批取端口互不相同
 
@@ -1379,7 +1379,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 #### Scenario: 重启后恢复设置
 
 - **WHEN** GUI 正常关闭前成功 flush AND 用户重新打开 GUI AND 缓存 schema 与内容均有效
-- **THEN** 设置视图恢复关闭前的 TNG 配置（含 `tngui_outward`、ingress、no_ra/verify 状态）与 API Key，且 tng 不会被自动拉起
+- **THEN** 设置视图恢复关闭前的 TNG 配置（含 `client_outward`、ingress、no_ra/verify 状态）与 API Key，且 tng 不会被自动拉起
 
 #### Scenario: 不合理配置不恢复
 
@@ -1546,8 +1546,8 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 - Hermes Agent 标题与简要介绍，说明其为 Nous Research 开发的开源自主 AI Agent，并概括其持久记忆、技能自学习、工具调用和多种对话平台能力。
 - 指向 Hermes Agent 官方主页 `https://hermes-agent.nousresearch.com/` 的可访问链接。
-- 配置 Hermes Agent custom endpoint 的操作步骤：执行 `hermes model`、选择 `Custom endpoint`、填写 tngui 反代 API Base URL、填写 API Key 和服务端返回的 Model ID。
-- 与当前 tngui 反代端点一致的 Hermes 配置示例。
+- 配置 Hermes Agent custom endpoint 的操作步骤：执行 `hermes model`、选择 `Custom endpoint`、填写 客户端 反代 API Base URL、填写 API Key 和服务端返回的 Model ID。
+- 与当前 客户端 反代端点一致的 Hermes 配置示例。
 - Hermes Agent 配置截图。
 - 继续强调客户端必须使用本地 TNG 地址，不得填写云端服务地址。
 
@@ -1560,7 +1560,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 #### Scenario: 使用本地端点和已发现模型生成配置示例
 
-- **WHEN** tngui 反代端点已可用且当前模型清单包含用户选中的模型
+- **WHEN** 客户端 反代端点已可用且当前模型清单包含用户选中的模型
 - **THEN** Hermes 配置示例使用该反代端点作为 `base_url`、使用 `provider: custom`、使用 API Key 占位说明，并把服务端返回的模型 ID 原样用作模型值
 - **WHEN** 反代端点不可用或模型未成功发现
 - **THEN** 配置示例在对应字段显示明确的未配置或未发现状态，不伪造可用端点或模型 ID
@@ -1596,7 +1596,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 ### Requirement: 反代向推理端点注入 cache_salt
 
-tngui 反代须（SHALL）对 `POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/responses` 三类端点，在按 `body.model` 解析出有效模型身份之后、把请求转发给 tng 内部 ingress 之前，按盐模式处理请求体顶层的 `cache_salt`：添加模式只在该字段缺失时写入当前盐，覆盖模式无论是否已有该字段都写入当前盐，忽略模式不读也不写。盐处理只作用于请求体，不改动 `body.model` 的 path 注入结果，也不改动非法/缺失 `model` 的 fail-closed 判定、10 MiB 上限与非推理端点的透传。
+客户端 反代须（SHALL）对 `POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/responses` 三类端点，在按 `body.model` 解析出有效模型身份之后、把请求转发给 tng 内部 ingress 之前，按盐模式处理请求体顶层的 `cache_salt`：添加模式只在该字段缺失时写入当前盐，覆盖模式无论是否已有该字段都写入当前盐，忽略模式不读也不写。盐处理只作用于请求体，不改动 `body.model` 的 path 注入结果，也不改动非法/缺失 `model` 的 fail-closed 判定、10 MiB 上限与非推理端点的透传。
 
 #### Scenario: 三类端点默认注入顶层 cache_salt
 
@@ -1782,7 +1782,7 @@ tngui 反代须（SHALL）对 `POST /v1/chat/completions`、`POST /v1/messages`�
 
 ### Requirement: 盐不构成请求准入条件
 
-tngui 须（SHALL）在不检查、不要求盐的前提下照常处理请求，绝不（MUST NOT）因缺少 `cache_salt` 而拒绝或降级。盐模式为忽略时请求照常转发；添加或覆盖模式下反代补盐后同样照常转发。盐的有无与取值由调用侧和本地配置决定，不构成 tngui 的准入条件。
+客户端 须（SHALL）在不检查、不要求盐的前提下照常处理请求，绝不（MUST NOT）因缺少 `cache_salt` 而拒绝或降级。盐模式为忽略时请求照常转发；添加或覆盖模式下反代补盐后同样照常转发。盐的有无与取值由调用侧和本地配置决定，不构成 客户端 的准入条件。
 
 #### Scenario: 忽略盐模式照常转发
 
@@ -1791,7 +1791,7 @@ tngui 须（SHALL）在不检查、不要求盐的前提下照常处理请求，
 
 #### Scenario: 缺少盐不构成拒绝理由
 
-- **WHEN** 到达 tngui 的推理请求最终不含 `cache_salt`
+- **WHEN** 到达 客户端 的推理请求最终不含 `cache_salt`
 - **THEN** 反代不拒绝该请求，行为与未启用加盐时一致
 
 ### Requirement: 密态推理运行模式切换

@@ -55,7 +55,7 @@ export interface VerifyConfig {
 /** verify 默认值（no_ra=false 时用）。 */
 export const DEFAULT_VERIFY: VerifyConfig = { model: "passport", as_provider: "tpm" };
 /** 反代对外绑定（D1：host 在 127.0.0.1/0.0.0.0 间 toggle；port 为用户可配的「本机端口」）。
- * tngui 侧字段——不进 tng `add_ingress[].mapping.rules[].in`（tng 本地监听由 tngui 启动时注入）。
+ * 客户端 侧字段——不进 tng `add_ingress[].mapping.rules[].in`（tng 本地监听由 客户端 启动时注入）。
  */
 export interface OutwardBind {
   host: "127.0.0.1" | "0.0.0.0";
@@ -86,7 +86,7 @@ export interface DstFilters {
 }
 
 /** 一条 ingress 条目的模型。fields 为各模式的嵌套字段；`no_ra` 是唯一远程证明配置控件；
- * `outward` 为 tngui 反代对外绑定（tngui 侧、不进 tng 配置）；
+ * `outward` 为 客户端 反代对外绑定（客户端 侧、不进 tng 配置）；
  * `tls` 仅 http_proxy 使用——由域名框的 `https://` 前缀派生
  * （`http://`/无前缀均 false）；serialize 时据此决定是否在 `ohttp` 注入 `tls: true`。 */
 export interface EntryCa {
@@ -105,12 +105,12 @@ export interface EntryModel {
   extra: Record<string, unknown>;
 }
 
-/** 配置模型。control_interface 仅留同级 extra（ttrpc 等），restful 子段由 tngui 启动时注入（auto-manage-control-port）。 */
+/** 配置模型。control_interface 仅留同级 extra（ttrpc 等），restful 子段由 客户端 启动时注入（auto-manage-control-port）。 */
 export interface ConfigModel {
   control_interface_extra: Record<string, unknown>;
   /** GUI 侧仅保留一条 ingress；序列化时包装为 TNG 兼容的单元素 add_ingress 数组。 */
   ingress: EntryModel;
-  /** GUI 侧全局 RVS 地址。序列化为用户态 `tngui_rvs_url`，启动 tng 前由后端剥离。 */
+  /** GUI 侧全局 RVS 地址。序列化为用户态 `client_rvs_url`，启动 tng 前由后端剥离。 */
   rvsUrl: string;
   extra: Record<string, unknown>;
 }
@@ -155,7 +155,7 @@ export function defaultFields(mode: string): Record<string, unknown> {
 }
 
 /** 内置默认开局模板：一条锁定形态的 OHTTP 域名代理 ingress（no_ra=false → RA on）。
- * 不含 add_egress、不含 control_interface.restful（restful 由 tngui 拉起 tng 时注入）。 */
+ * 不含 add_egress、不含 control_interface.restful（restful 由 客户端 拉起 tng 时注入）。 */
 export function defaultModel(): ConfigModel {
   return {
     control_interface_extra: {},

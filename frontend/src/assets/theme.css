@@ -1,10 +1,10 @@
 @import "tailwindcss";
 
 /* ================================================================
- * Design Tokens (tngui 原有 + tng-client 追加)
+ * Design Tokens (客户端 原有 + tng-client 追加)
  * ================================================================ */
 :root {
-    /* tngui 原有 Token */
+    /* 客户端 原有 Token */
     --color-primary: #1677ff;
     --color-success: #52c41a;
     --color-warning: #faad14;

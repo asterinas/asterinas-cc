@@ -22,7 +22,7 @@ pub use cache_salt::{
     DEFAULT_REFRESH_MINUTES, SaltDecision, normalize_count_threshold, normalize_refresh_minutes,
 };
 pub use config::{
-    PrepareError, TNGUI_RVS_URL_FIELD, control_port, pick_free_port, pick_free_ports,
+    CLIENT_RVS_URL_FIELD, PrepareError, control_port, pick_free_port, pick_free_ports,
     pick_launch_ports, prepare_config, prepare_launch, sanitize_user_config_for_tng,
     validate_user_config, write_runtime_config,
 };

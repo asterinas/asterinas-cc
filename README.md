@@ -1,21 +1,21 @@
-# 密态推理客户端
+# Confidential-Inference-Client
 
-密态推理客户端（仓库名 `tngui`）是 TNG（可信网络网关）的桌面应用，提供配置编辑、启停、状态和日志查看。
-与 tng **松耦合**——不链接任何 tng 代码，仅通过 (A) `tng launch` CLI、(B) 只读控制面 REST、(C) 子进程输出捕获 三条契约对接。tngui 是图形操作系统上的 client-side pre-TNG 反向代理与 tng-ingress 本地包装器：它只写本地配置、启动子进程并把观测结果展示给用户，不定义服务端授权、全局模型注册或远端路由。
+Confidential-Inference-Client（密态推理客户端）是 TNG（可信网络网关）的桌面应用，提供配置编辑、启停、状态和日志查看。
+与 tng **松耦合**——不链接任何 tng 代码，仅通过 (A) `tng launch` CLI、(B) 只读控制面 REST、(C) 子进程输出捕获 三条契约对接。客户端是图形操作系统上的 client-side pre-TNG 反向代理与 tng-ingress 本地包装器：它只写本地配置、启动子进程并把观测结果展示给用户，不定义服务端授权、全局模型注册或远端路由。
 
 
-tngui 自带本机 pre-TNG reverse proxy。对 `POST /v1/chat/completions`、`POST /v1/messages` 与 `POST /v1/responses` 三类端点，它读取请求体顶层字符串 `body.model`，把该确切模型字符串编码为单一 URI path segment 生成 `/models/{encoded-model-segment}{original-path}`，并保留 query、credential header 和原始 body 字节（唯一的 body 增量是下文的缓存盐注入）。path 生成不做本地认证或路由决策；`x-model` 不作为模型身份。例如：`{"model":"auto"}` 对应 `/models/auto/...`；`{"model":"provider/model"}` 对应 `/models/provider%2Fmodel/...`。`POST /v1/responses` 在当前边界中服务于无状态、自包含的模型请求形态：每次发送完整输入与模型身份，不引入 tngui 侧本地会话或后台任务；多轮上下文由调用方在请求体中自行携带。
+客户端自带本机 pre-TNG reverse proxy。对 `POST /v1/chat/completions`、`POST /v1/messages` 与 `POST /v1/responses` 三类端点，它读取请求体顶层字符串 `body.model`，把该确切模型字符串编码为单一 URI path segment 生成 `/models/{encoded-model-segment}{original-path}`，并保留 query、credential header 和原始 body 字节（唯一的 body 增量是下文的缓存盐注入）。path 生成不做本地认证或路由决策；`x-model` 不作为模型身份。例如：`{"model":"auto"}` 对应 `/models/auto/...`；`{"model":"provider/model"}` 对应 `/models/provider%2Fmodel/...`。`POST /v1/responses` 在当前边界中服务于无状态、自包含的模型请求形态：每次发送完整输入与模型身份，不引入客户端侧本地会话或后台任务；多轮上下文由调用方在请求体中自行携带。
 
-对精确的 `GET /v1/models`，本地模型发现例外的请求头规则是确定的：本地剔除 hop-by-hop 头、`host`、`content-length` 与 `x-model`；若请求中已有 `Authorization` 或 `x-api-key`，按原样透传到 capi origin（`mapping` 形态派生的 origin 从远端 host:port 得出；`http_proxy` 形态按 `ohttp.tls` 与 `dst_filters[0].domain[:port]` 得出 HTTP 或 HTTPS origin）。tngui 不新增业务凭证，不校验业务凭证语义，也不剥离业务凭证；透传凭证头不表示 tngui 参与授权，剥离或校验授权凭证由服务端授权边界处理。该直连分支不经 tng ingress，也不进入 OHTTP / RA 链路，不做模型 path 注入或 body 改写；发现请求不属于模型授权链路，模型清单也不构成远端可用性或授权能力。若 capi origin 缺失、无效或不可达，返回明确的模型发现失败响应，而不是空模型清单。推理请求仍通过 TNG 加密与远程证明链路转发；tngui 不定义、不判定、不重写远端授权或路由，实际行为由 TNG / 下游服务侧决定。
+对精确的 `GET /v1/models`，本地模型发现例外的请求头规则是确定的：本地剔除 hop-by-hop 头、`host`、`content-length` 与 `x-model`；若请求中已有 `Authorization` 或 `x-api-key`，按原样透传到 capi origin（`mapping` 形态派生的 origin 从远端 host:port 得出；`http_proxy` 形态按 `ohttp.tls` 与 `dst_filters[0].domain[:port]` 得出 HTTP 或 HTTPS origin）。客户端不新增业务凭证，不校验业务凭证语义，也不剥离业务凭证；透传凭证头不表示客户端参与授权，剥离或校验授权凭证由服务端授权边界处理。该直连分支不经 tng ingress，也不进入 OHTTP / RA 链路，不做模型 path 注入或 body 改写；发现请求不属于模型授权链路，模型清单也不构成远端可用性或授权能力。若 capi origin 缺失、无效或不可达，返回明确的模型发现失败响应，而不是空模型清单。推理请求仍通过 TNG 加密与远程证明链路转发；客户端不定义、不判定、不重写远端授权或路由，实际行为由 TNG / 下游服务侧决定。
 
 对上述三类端点，反代默认在转发前（进入 TNG 链路加密之前）向请求体顶层写入字符串字段 `cache_salt`。它是本机侧持有的缓存分区键：只有盐相同的请求才可能复用彼此的前缀缓存。盐有三种模式——关闭、固定值、按周期自动刷新的随机值（默认 30 分钟）；默认不覆盖请求体里已有的 `cache_salt`，只在缺少时注入。
 
 盐配置在“设置”视图的“密态推理”功能卡中编辑，随设置缓存持久化，改动即时生效且不重启 tng。盐只进请求体：不写入任何请求头，也不进入进程日志、错误详情或诊断快照；自动模式的当前随机盐只存在于进程内存。关闭盐模式、或已有盐且不覆盖时请求体保持原始字节；注入时只在顶层 JSON object 首个 `{` 之后新增一个成员，其余字节与 `body.model` 的 path 注入结果不变。无盐请求照常转发，不被拒绝或降级。
 
 
-反代另有当前会话内的本地诊断快照（本地物理观察）：界面在选项卡行右侧以“代理状态”展示当前反代状态和身份通过/身份拒绝、请求过大、发现成功/发现失败、上游失败计数。固定计数语义是请求体中是否解析出可用模型身份，与认证、授权、凭证有效性或远端可访问性无关。快照只在 tngui 进程内存中随当前反代生命周期存在，重启重置，不发送到外部 collector；固定诊断类别不携带模型名、prompt、output、raw API key 或 attestation token，也不表示模型授权结果、远端模型健康、TNG key rotation 或跨实例 key 一致性。
+反代另有当前会话内的本地诊断快照（本地物理观察）：界面在选项卡行右侧以“代理状态”展示当前反代状态和身份通过/身份拒绝、请求过大、发现成功/发现失败、上游失败计数。固定计数语义是请求体中是否解析出可用模型身份，与认证、授权、凭证有效性或远端可访问性无关。快照只在客户端进程内存中随当前反代生命周期存在，重启重置，不发送到外部 collector；固定诊断类别不携带模型名、prompt、output、raw API key 或 attestation token，也不表示模型授权结果、远端模型健康、TNG key rotation 或跨实例 key 一致性。
 
-上述反代行为是 tngui 本地定义；OHTTP/HPKE、远程证明、TNG path rewrite、远端密钥生命周期等语义是外部 TNG 系统行为，tngui 只写本地配置并把观测结果展示给用户，不重新定义这些协议。
+上述反代行为是客户端本地定义；OHTTP/HPKE、远程证明、TNG path rewrite、远端密钥生命周期等语义是外部 TNG 系统行为，客户端只写本地配置并把观测结果展示给用户，不重新定义这些协议。
 
 
 ## 本机调用日志
@@ -24,7 +24,7 @@ tngui 自带本机 pre-TNG reverse proxy。对 `POST /v1/chat/completions`、`PO
 
 一次 Agent 操作可发出多次模型请求。代理对完整接收且可转发的请求逐次记录，每次实际发送的重试也有自己的状态、用量和计时。Token 用量取响应中的实际值，缺失时显示「未知」。日志只保存请求元数据与错误字段，采集异常不影响正常转发。
 
-调用日志页也支持查看成功率、首 Token 时延（TTFT）及可计算的 TPS、ITL，并按时间、模型和调用方式查看历史趋势。计时和样本条件见[调用日志使用说明](docs/tngui-ui-guide.md#23-调用日志)。
+调用日志页也支持查看成功率、首 Token 时延（TTFT）及可计算的 TPS、ITL，并按时间、模型和调用方式查看历史趋势。计时和样本条件见[调用日志使用说明](docs/confidential-inference-ui-guide.md#23-调用日志)。
 
 ## 开发
 
@@ -32,9 +32,9 @@ tngui 自带本机 pre-TNG reverse proxy。对 `POST /v1/chat/completions`、`PO
 # 前端
 cd frontend && npm install        # Vue 3 + Vite + Ant Design Vue
 # 核心 + 外壳（需 WebKitGTK/WebView2）
-cargo test -p tngui-core          # 核心逻辑单测
-cargo test -p tngui-chat          # 对话模式 SSE 客户端单测
-cargo test -p tngui-agent         # Agent 模式运行器单测
+cargo test -p confidential-inference-core          # 核心逻辑单测
+cargo test -p confidential-inference-chat          # 对话模式 SSE 客户端单测
+cargo test -p confidential-inference-agent         # Agent 模式运行器单测
 cargo tauri dev                   # 开发态开窗（开发期 tng 走 PATH 兜底）
 ```
 
@@ -42,12 +42,12 @@ cargo tauri dev                   # 开发态开窗（开发期 tng 走 PATH 兜
 
 | crate | 职责 | 依赖 rpi |
 | --- | --- | --- |
-| `tngui-core` | 与 tng 的三条契约：配置准备、子进程生命周期、只读状态轮询、本机 pre-TNG 反向代理、缓存盐（纯逻辑，可脱离 webview 编译与测试） | 否 |
-| `tngui-chat` | 对话模式的手写 OpenAI 兼容 SSE 客户端，以及两种运行模式共享的消息模型（含 `tool_calls` 与 `tool` 角色） | 否 |
-| `tngui-agent` | Agent 模式：基于 rpi（`rpi-ai` / `rpi-agent` / `rpi-tools` / `rpi-harness`）的单次多轮工具调用运行器 | 是 |
-| `tngui-app` | Tauri 外壳、命令层与事件桥，组合上面三个 crate（唯一组合根） | 间接 |
+| `confidential-inference-core` | 与 tng 的三条契约：配置准备、子进程生命周期、只读状态轮询、本机 pre-TNG 反向代理、缓存盐（纯逻辑，可脱离 webview 编译与测试） | 否 |
+| `confidential-inference-chat` | 对话模式的手写 OpenAI 兼容 SSE 客户端，以及两种运行模式共享的消息模型（含 `tool_calls` 与 `tool` 角色） | 否 |
+| `confidential-inference-agent` | Agent 模式：基于 rpi（`rpi-ai` / `rpi-agent` / `rpi-tools` / `rpi-harness`）的单次多轮工具调用运行器 | 是 |
+| `confidential-inference-client` | Tauri 外壳、命令层与事件桥，组合上面三个 crate（唯一组合根） | 间接 |
 
-依赖方向只有 `tngui-app → {tngui-core, tngui-chat, tngui-agent}`：这三个 crate **互为平行兄弟、互不依赖**，`tngui-core` 不链接 rpi，rpi 的整套依赖图只出现在 `tngui-agent` 上。Agent 模式与对话模式的会话上下文互通由 `tngui-app` 在命令层做机械转换完成。
+依赖方向只有 `confidential-inference-client → {confidential-inference-core, confidential-inference-chat, confidential-inference-agent}`：这三个 crate **互为平行兄弟、互不依赖**，`confidential-inference-core` 不链接 rpi，rpi 的整套依赖图只出现在 `confidential-inference-agent` 上。Agent 模式与对话模式的会话上下文互通由 `confidential-inference-client` 在命令层做机械转换完成。
 
 ### 密态推理调试页：对话模式与 Agent 模式
 
@@ -79,7 +79,7 @@ Agent 模式的行为边界：
 - **远程证明版（RA 版）**（当前唯一 ingress 开 RA 时使用）：直接储存在仓库 `resources/` 内（不入 CI 下载），按平台命名——Windows x64 为 `tng.exe`、Linux x86_64 为 `tng-linux-x86_64`、Linux aarch64 为 `tng-linux-aarch64`、macOS aarch64 为 `tng-aarch64-apple-darwin`；运行时从 `resource_dir` 按平台解析，不回退。
 - 随包打包（Tauri `bundle.resources = ["resources/tng*"]`）同时收入两套；CI 每目标构建前移除其他平台的 RA 文件（防安装包跨平台死重），并断言本平台 RA 文件存在。
 - CI（`.github/workflows/ci.yaml`）在 tag `v*.*.*` 触发：下载 TNG 官方普通版产物 → 放 `resources/tng-nora*` → `tauri-action` 打包上传草稿 release。
-- 普通版 tng 版本由仓库根 `TNG_VERSION` 钉定（当前 2.9.2），与 tngui 版本解耦，升 tng 改这一处；RA 版版本由 git 提交钉定。
+- 普通版 tng 版本由仓库根 `TNG_VERSION` 钉定（当前 2.9.2），与客户端版本解耦，升 tng 改这一处；RA 版版本由 git 提交钉定。
 
 ### 发布目标（4）
 

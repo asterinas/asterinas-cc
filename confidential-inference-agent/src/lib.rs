@@ -1,10 +1,10 @@
-//! TNG-GUI Agent 模式运行器：基于 rpi（`rpi-ai` / `rpi-agent` / `rpi-tools` /
+//! 密态推理客户端 Agent 模式运行器：基于 rpi（`rpi-ai` / `rpi-agent` / `rpi-tools` /
 //! `rpi-harness`）在单次用户交互内驱动"模型 ↔ 工具"多轮循环。
 //!
 //! 设计约束（见 `openspec/changes/inference-rpi-agent-mode/design.md`）：
 //!
-//! * 本 crate 是 `tngui-core` / `tngui-chat` 的**平行兄弟**，绝不依赖它们；rpi 的
-//!   整套依赖图只出现在这里。tngui 反代命令层（`tngui-app`）负责把中性消息模型与
+//! * 本 crate 是 `confidential-inference-core` / `confidential-inference-chat` 的**平行兄弟**，绝不依赖它们；rpi 的
+//!   整套依赖图只出现在这里。客户端 反代命令层（`confidential-inference-client`）负责把中性消息模型与
 //!   这里的事件做**机械转换**。
 //! * 只注册只读工具 `read` / `ls` / `grep` / `find`，不限制访问路径。
 //! * 会话由 `InMemorySessionStorage` 支撑，天然不落盘。
@@ -41,8 +41,8 @@ pub struct AgentToolCall {
     pub function: AgentToolCallFunction,
 }
 
-/// 中立的 OpenAI compatible 消息（与 `tngui-chat` 的消息模型同形，但本 crate 不
-/// 依赖它；两者由 `tngui-app` 机械互转）。
+/// 中立的 OpenAI compatible 消息（与 `confidential-inference-chat` 的消息模型同形，但本 crate 不
+/// 依赖它；两者由 `confidential-inference-client` 机械互转）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentMessage {
     pub role: AgentRole,
@@ -96,8 +96,8 @@ pub enum ToolStatus {
 
 /// Agent 模式暴露给前端的统一流式事件。
 ///
-/// 形状与 `tngui_chat::InferenceEvent` 保持一致（同一份前端 reducer 消费两者）；
-/// `tngui-app` 负责在命令层做一一对应的转换，本 crate 通过单测钉住这一形状。
+/// 形状与 `confidential_inference_chat::InferenceEvent` 保持一致（同一份前端 reducer 消费两者）；
+/// `confidential-inference-client` 负责在命令层做一一对应的转换，本 crate 通过单测钉住这一形状。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum InferenceEvent {
