@@ -45,7 +45,15 @@ def main():
         assert frame.locator('#c-speed').input_value() == '0.5'
         assert frame.locator('#m-pcie-forward').is_visible()
         assert frame.locator('#m-pcie-return').is_visible()
-        assert frame.locator('.demo-disclaimer').is_visible()
+        assert frame.locator('.c-canvas-head h3').get_attribute('title').startswith('模拟演示')
+        assert not frame.locator('.c-footnote').is_visible()
+        assert frame.locator('.c-toolbar select').evaluate_all(
+            "(selects) => selects.every(select => getComputedStyle(select).appearance === 'none')"
+        ), '工具栏下拉框应使用原型箭头，避免 WebView 原生外观'
+        assert frame.locator('.demo-api-node').count() == 0
+        assert frame.locator('.tee-glass-side').evaluate_all(
+            "(sides) => sides.every(side => getComputedStyle(side).display === 'none')"
+        ), 'CPU/GPU TEE 使用原型中的平面卡片'
         page.screenshot(path='/tmp/req001-client-1440.png')
 
         first_page = frame.locator('#v-client-rail').inner_text()
@@ -55,12 +63,10 @@ def main():
         assert '接收本地输入' in second_page
         frame.locator('#c-restart').click()
         frame.locator('[data-flowstage="1"]').click()
-        assert 'API 网关校验身份与路径' in frame.locator('#c-log-name').inner_text()
-        assert frame.locator('#c-world').get_attribute('data-api-action') == 'yes'
-        assert frame.locator('.demo-api-actions').is_visible()
-        frame.locator('.demo-api-actions [data-action="12"]').click()
-        assert 'API 网关校验模型与端点' in frame.locator('#c-log-name').inner_text()
-        assert frame.locator('#c-world').get_attribute('data-packet') == 'yes'
+        assert frame.locator('#c-log-name').inner_text() == '校验可信通路'
+        frame.locator('#c-tee-rail [data-action="12"]').click()
+        assert frame.locator('#c-log-name').inner_text() == '校验模型与端点'
+        assert frame.locator('#c-world').get_attribute('data-packet') == 'no'
         frame.locator('[data-flowstage="3"]').click()
         assert '引擎' in frame.locator('#c-log-name').inner_text()
         assert frame.locator('#c-tee-rail button').count() > 0
@@ -97,6 +103,7 @@ def main():
           window.__seenDemoSteps = [];
           window.__demoPacketStarts = [];
           window.__demoLogPhases = [];
+          window.__demoGlyphStarts = [];
           window.__demoLogGeometry = [];
           window.__demoLogSources = [];
           window.__demoScenes = {};
@@ -107,6 +114,11 @@ def main():
           const log = document.querySelector('#c-log');
           packet.addEventListener('animationstart', e => {
             if (e.target === packet) window.__demoPacketStarts.push(Number(world.dataset.action));
+          });
+          world.addEventListener('animationstart', event => {
+            if (event.animationName === 'action-before') {
+              window.__demoGlyphStarts.push(Number(event.target.closest('[data-action]').dataset.action));
+            }
           });
           const save = () => {
             const logBox = log.getBoundingClientRect();
@@ -134,24 +146,26 @@ def main():
         assert '本次请求完成' in summary.locator('.c-event').last.inner_text()
         assert summary.evaluate('(list) => list.scrollHeight <= list.clientHeight'), '收起态应完整展示最终动作的两条日志'
         assert child.evaluate('''() =>
-          document.querySelector('#c-log').getBoundingClientRect().bottom >
+          document.querySelector('#c-log').getBoundingClientRect().bottom <=
           document.querySelector('#c-world').getBoundingClientRect().bottom
-        '''), '日志卡片应使用动画下方的空间'
+        '''), '日志卡片应固定在主图内的底部'
         log_geometry = child.evaluate('() => window.__demoLogGeometry')
         for dimension, values in zip(('位置', '高度'), zip(*log_geometry)):
             movement = max(values) - min(values)
             assert movement <= 1, f'日志区{dimension}应在回放中保持稳定，实测变化 {movement:.1f}px'
         packets = child.evaluate('() => window.__demoPacketStarts')
-        assert packets == [0, 1, 9, 12, 20, 26, 29], f'传输动画应按动作顺序各播放一次，实际为 {packets}'
-        order = [0, 1, 2, 6, 8, 9, 11, 12, 10, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 31, 32, 33]
+        assert packets == [0, 1, 9, 20, 26, 29], f'传输动画应按动作顺序各播放一次，实际为 {packets}'
+        order = [0, 1, 2, 6, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 29, 31, 32, 33]
         assert child.evaluate('() => window.__demoLogPhases') == [[action, count] for action in order for count in (1, 2)]
         scenes = child.evaluate('() => window.__demoScenes')
-        assert scenes['8:1'] == ['yes', 'no', '明文请求 → OHTTP 密文']
-        assert scenes['9:1'] == ['no', 'yes', 'OHTTP 密文请求']
-        assert scenes['12:1'] == ['no', 'no', 'OHTTP 密文请求']
-        assert scenes['12:2'] == ['no', 'yes', 'OHTTP 密文请求']
+        assert scenes['8:1'][:2] == ['no', 'no']
+        assert scenes['9:1'] == ['yes', 'yes', 'OHTTP 密文请求']
+        assert scenes['12:1'][:2] == scenes['12:2'][:2] == ['no', 'no']
+        glyphs = child.evaluate('() => window.__demoGlyphStarts')
+        assert {8, 22, 25, 31} <= set(glyphs), f'关键加解密动作应有图标动效，实际为 {glyphs}'
+        assert len(glyphs) == len(set(glyphs)), f'同一动作的图标动效不得重播，实际为 {glyphs}'
         seen = child.evaluate('() => window.__seenDemoSteps')
-        expected = ['OHTTP 封装加密', '发送加密请求', 'API 网关校验身份与路径', 'API 网关校验模型与端点', '模型网关校验通路与配额', '校验组合度量', '查询 KV Cache', '调度已验证 GPU 节点', '确认 PCIe 加密链路', '引擎解密请求', '逐 Token 推理', '密文返回模型网关', '本地解密 Token']
+        expected = ['OHTTP 封装加密', '发送加密请求', '校验可信通路', '校验身份、路径与配额', '校验模型与端点', '校验组合度量', '查询 KV Cache', '调度已验证 GPU 节点', '确认 PCIe 加密链路', '引擎解密请求', '逐 Token 推理', '密文返回模型网关', '本地解密 Token']
         cursor = -1
         for name in expected:
             cursor = seen.index(name, cursor + 1)
@@ -190,6 +204,7 @@ def main():
         scenario = frame.locator('#c-scenario')
         scenario.evaluate("(select, value) => { select.value = value; select.dispatchEvent(new Event('change')); }", 'authbad')
         frame.locator('[data-flowstage="1"]').click()
+        frame.locator('#c-tee-rail [data-action="11"]').click()
         assert '当前身份没有调用权限' in summary.inner_text()
         assert frame.locator('[data-flowstage="2"]').is_disabled()
         frame.locator('#c-log-toggle').click()
@@ -214,10 +229,24 @@ def main():
         page.wait_for_function("document.querySelector('.security-demo-frame').classList.contains('focused')")
         frame.locator('#c-focus').click()
         page.wait_for_function("!document.querySelector('.security-demo-frame').classList.contains('focused')")
+        # The compact layout must also reserve space for both phases of each action.
+        page.set_viewport_size({'width': 1024, 'height': 760})
+        frame.locator('#c-restart').click()
+        child.evaluate('() => { window.__demoLogGeometry.length = 0; }')
+        frame.locator('#c-scenario').select_option('ok')
+        frame.locator('#c-speed').select_option('4')
+        frame.locator('#c-play').click()
+        child.wait_for_function("() => document.querySelector('#c-status').textContent.includes('推理完成')")
+        assert summary.evaluate('(list) => list.scrollHeight <= list.clientHeight')
+        compact_geometry = child.evaluate('() => window.__demoLogGeometry')
+        assert len(compact_geometry) >= len(order) * 2
+        for values in zip(*compact_geometry):
+            assert max(values) - min(values) <= 1, '紧凑窗口的日志区位置与高度应保持稳定'
+
         calls = page.evaluate('window.__demoTestCalls')
         assert not any('inference' in call or 'attestation' in call for call in calls), calls
         assert not errors, errors
-        print('Prototype and client captured at 1440×900; playback, slow pause, ordering, attack and focus passed.')
+        print('Playback, pause, action ordering and single-start animation, stable logs at 1440×900 and 1024×760, attack, and focus passed.')
         print('Observed steps:', ' → '.join(seen))
         browser.close()
 

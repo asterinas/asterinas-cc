@@ -19783,10 +19783,12 @@
 #tng-unified-gateway.c-animate .c-world[data-encrypt="yes"] .m-crypto-key{animation:m-key-apply var(--c-duration) ease-in-out both}
 #tng-unified-gateway.c-animate .c-world[data-encrypt="yes"] .m-crypto-prompt{animation:m-prompt-seal var(--c-duration) ease-in-out both}
 #tng-unified-gateway.c-animate .c-world[data-encrypt="yes"] .m-crypto-cipher{animation:m-cipher-ready var(--c-duration) ease-in-out both}
+#tng-unified-gateway.c-animate .c-world[data-encrypt="yes"] #c-packet{animation:m-encrypt-send var(--c-duration) ease-in-out both}
 #tng-unified-gateway .c-world.tee-zoom .m-request-encryption{display:none}
 @keyframes m-key-apply{0%,4%{transform:translateX(0) rotate(0);filter:none}14%{transform:translateX(17px) rotate(-12deg);filter:drop-shadow(0 0 4px #75b9ff)}26%,100%{transform:translateX(0) rotate(0);filter:none}}
 @keyframes m-prompt-seal{0%,5%{opacity:1;transform:scale(1)}19%{opacity:.3;transform:scale(.85)}30%,100%{opacity:.45;transform:scale(1)}}
 @keyframes m-cipher-ready{0%,12%{opacity:.2;transform:scale(.8)}26%{opacity:1;transform:scale(1.25);filter:drop-shadow(0 0 5px #61b8e7)}33%,100%{opacity:1;transform:scale(1);filter:none}}
+@keyframes m-encrypt-send{0%,29%{offset-distance:0;opacity:0;scale:.85}32%{offset-distance:0;opacity:1;scale:1}65%,90%{offset-distance:100%;opacity:1;scale:1}100%{offset-distance:100%;opacity:0;scale:1}}
 @media(max-width:650px){
  #tng-unified-gateway .m-tee-zone>span{font-size:10px;left:3px}
  #tng-unified-gateway .m-tee-zone small{font-size:9px}
@@ -20086,19 +20088,15 @@
 
    <div id="c-tabs" class="c-tabs" aria-label="调试视图"><button data-tab="chat">请求调试</button><button data-tab="access">AI 客户端接入</button><button data-tab="trust" class="active">安全验证</button></div>
    <section id="c-page-trust" class="c-page">
-    <div class="demo-disclaimer" role="note">模拟演示：事件、证明、攻击及标准标签均为示例，不关联真实推理或调用日志，也不构成验证或符合性结论。</div>
     <div class="c-toolbar"><label for="c-scenario">示例请求</label><select id="c-scenario" aria-label="选择演示场景"></select><label for="v-attack">安全挑战</label><select id="v-attack" aria-label="选择攻击模拟"><option value="tamper">密文篡改</option><option value="forged">伪造节点</option><option value="measure">环境篡改</option><option value="observe">链路窃听</option><option value="memory">宿主内存探测</option></select><button id="v-attack-run" class="c-button tiny"><i data-lucide="shield-alert" aria-hidden="true"></i>演示攻击</button>
 <code id="c-request-id"></code><button id="c-focus" class="c-button tiny"><i data-lucide="expand" aria-hidden="true"></i>专注演示</button></div>
     <div class="c-canvas">
-     <div class="c-canvas-head"><div><div class="c-eyebrow">CONFIDENTIAL INFERENCE</div><h3>安全推理 · 看得见的保护</h3></div><div id="c-status"></div></div>
-     <div class="demo-stage">
+     <div class="c-canvas-head"><div><div class="c-eyebrow">CONFIDENTIAL INFERENCE</div><h3 title="模拟演示，仅供说明，不关联真实推理或调用日志，不构成验证或符合性结论。">安全推理 · 看得见的保护</h3></div><div id="c-status"></div></div>
      <div id="c-world" class="c-world" role="group" aria-label="客户端与可展开的蓝白 TEE 保护舱，主流程、安全支线及日志在同一图中联动">
       <div class="x-client-domain"><div class="client-domain-head"><i data-lucide="monitor-check" aria-hidden="true"></i><div><strong>本地客户端</strong><small>本地加密与验收</small></div></div></div>
-<button id="x-send-port" class="x-port x-send" data-action="9" aria-label="01 客户端密文发出"><b>01</b>发出 →</button>
-<button id="x-receive-port" class="x-port x-receive" data-action="30" aria-label="08 同一客户端接收返回"><b>08</b>← 接收</button>
+<button id="x-send-port" class="x-port x-send" data-action="9" aria-label="01 客户端密文发出"><span class="v-port-icon"><i data-lucide="send" aria-hidden="true"></i></span><b>01</b><span class="v-port-label">发出 →</span></button>
+<button id="x-receive-port" class="x-port x-receive" data-action="30" aria-label="08 同一客户端接收返回"><span class="v-port-icon"><i data-lucide="download" aria-hidden="true"></i></span><b>08</b><span class="v-port-label">← 接收</span></button>
 <div id="x-current-pin" class="x-live-pin"><strong id="x-pin-code">准备 01.01</strong><small id="x-pin-label">从客户端开始</small></div>
-<div class="demo-api-node" aria-label="REE 中的 API 网关：调用权限检查与密文转发"><strong>API 网关 · REE</strong><small>鉴权 · 密文转发</small></div>
-<div class="demo-api-actions" aria-label="API 网关的模拟授权动作"><strong>API 网关 · REE</strong><button data-action="11">身份与路径授权</button><button data-action="12">模型与端点授权</button></div>
 <div hidden><span id="x-current-code" class="x-step-code"></span><span id="x-log-code" class="x-step-code"></span><span id="x-branch-code" class="x-step-code x-branch-code"></span></div>
 <svg class="x-svg-defs" aria-hidden="true"><defs><marker id="x-return-arrow" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1 L7 4 L1 7 Z" fill="#38a8bb"></path></marker></defs></svg>
 
@@ -20110,13 +20108,13 @@
       <section id="v-client-workbench" class="v-client-workbench" aria-label="客户端 TNG 的具体动作">
  <div class="v-client-head"><strong id="v-client-title">01 客户端准备</strong><div><button id="v-client-prev" aria-label="上一组客户端动作"><i data-lucide="chevron-left" aria-hidden="true"></i></button><span id="v-client-count"></span><button id="v-client-next" aria-label="下一组客户端动作"><i data-lucide="chevron-right" aria-hidden="true"></i></button></div></div>
  <div id="v-client-rail" class="v-client-rail"></div><small id="v-client-note">明文与解密结果留在本地</small>
- </section>
+</section>
 <div id="v-defense-effect" class="v-defense-effect" aria-hidden="true"><span class="v-probe"><i data-lucide="zap" aria-hidden="true"></i></span><span class="v-shield"><i data-lucide="shield-check" aria-hidden="true"></i></span><strong id="v-defense-label"></strong></div>
 <span class="b-flow-label request"><i data-lucide="lock-keyhole" aria-hidden="true"></i>密文进入</span><span class="b-flow-label return"><i data-lucide="lock-keyhole" aria-hidden="true"></i>密文返回</span>
-      <section id="b-tee" class="b-tee" aria-label="统一 TEE 保护边界内的处理过程"><svg id="tpm-measure-links" class="tpm-measure-links" aria-label="TPM 向 CPU TEE 和 GPU TEE 提供平台度量" role="img"><path class="cpu"/><path class="gpu"/><circle class="cpu" r="3"/><circle class="gpu" r="3"/><text></text></svg>
+      <section id="b-tee" class="b-tee" aria-label="统一 TEE 保护边界内的处理过程"><svg id="tpm-measure-links" class="tpm-measure-links" aria-label="TPM 向 CPU TEE 和 GPU TEE 提供平台度量" role="img"><path class="cpu"/><path class="gpu"/><circle class="cpu" r="2.5"/><circle class="gpu" r="2.5"/></svg>
        <div class="b-tee-header"><i data-lucide="shield-check" aria-hidden="true"></i><div><strong>TEE 受保护执行区</strong><small id="c-tee-trust">可信执行与使用中保护</small></div><div id="v-tpcm" class="v-tpcm" aria-label="TPM 芯片度量支撑">
- <button id="v-chip" aria-label="TPM 芯片，查看提供度量涉及的步骤" aria-expanded="false" aria-controls="v-tpm-steps"><span class="v-chip-face"><i data-lucide="microchip" aria-hidden="true"></i></span><span><strong>TPM 芯片</strong><small>GB/T 40650-2021</small></span></button>
- <div class="v-chip-links"><button data-root-action="13">↳ 组合度量</button><button data-root-action="1">↳ 可信报告</button></div>
+ <button id="v-chip" aria-label="TPM 芯片，GB/T 40650-2021，查看平台度量步骤" aria-expanded="false" aria-controls="v-tpm-steps"><span class="v-chip-face"><i data-lucide="microchip" aria-hidden="true"></i></span><span><strong>TPM 芯片<span> · 平台度量</span></strong><small>GB/T 40650-2021</small></span></button>
+
 <div id="v-tpm-steps" class="v-tpm-steps" role="dialog" aria-label="TPM 提供度量涉及的步骤" hidden>
  <div class="v-tpm-steps-head"><strong>TPM 提供度量涉及的步骤</strong><button id="v-tpm-close" aria-label="关闭 TPM 步骤">×</button></div>
  <button data-root-action="1"><b>01.02</b><span>建链时提供度量报告</span></button>
@@ -20144,16 +20142,15 @@
  <div class="m-crypto-row"><span class="m-crypto-key"><i data-lucide="key-round" aria-hidden="true"></i><small>公钥</small></span><span class="m-crypto-join">＋</span><span class="m-crypto-prompt"><i data-lucide="file-text" aria-hidden="true"></i><small>提示词</small></span><span class="m-crypto-join">→</span><span class="m-crypto-cipher"><i data-lucide="lock-keyhole" aria-hidden="true"></i><small>密文</small></span></div>
  <small class="m-crypto-origin">公钥来源：CPU TEE · 已验证</small>
 </div>
-<div id="c-packet" class="c-packet" aria-hidden="true"></div><div id="c-action-symbol" class="c-action-symbol" aria-hidden="true"></div><div id="c-local-object" class="c-transform" aria-hidden="true"><span class="plain"><i data-lucide="file-text" aria-hidden="true"></i></span><span class="locked"><i data-lucide="lock-keyhole" aria-hidden="true"></i></span></div>
-     </div>
-      <section id="c-log" class="c-log" aria-label="当前动作关联日志"><div class="c-log-top"><span class="c-log-light"></span><span id="c-log-mode">跟随当前动作</span><button id="c-log-follow" hidden>跟随当前</button><button id="c-log-toggle"><i data-lucide="maximize-2" aria-hidden="true"></i>详细日志</button></div><div class="c-log-title"><strong id="c-log-name"></strong><span id="c-log-status"></span></div><div id="v-payload-readout"></div><div id="c-log-meta" class="c-log-meta" hidden><span id="c-log-source"></span><code id="c-log-ref"></code></div><div id="c-log-summary" role="region" aria-label="当前动作日志" tabindex="0"></div><div id="c-detail-tools" class="c-detail-tools" hidden><label for="c-action-select" class="c-sr-only">查看同一支线的动作</label><select id="c-action-select" aria-label="查看同一支线的动作"></select><div class="c-log-tabs"><button data-logtab="logs" class="active">关联日志</button><button data-logtab="fields">字段与证据</button><button id="c-raw-toggle">原始事件</button></div></div><div id="c-detail-content" class="c-detail-content" hidden></div></section>
+<div id="c-packet" class="c-packet" aria-hidden="true"></div>
+      <section id="c-log" class="c-log" aria-label="当前动作关联日志"><div class="c-log-top"><span class="c-log-light"></span><span id="c-log-mode">跟随当前动作</span><button id="c-log-follow" hidden>跟随当前</button><button id="c-log-toggle"><i data-lucide="maximize-2" aria-hidden="true"></i>详细日志</button></div><div class="c-log-title"><strong id="c-log-name"></strong><span id="c-log-status"></span></div><div id="v-payload-readout"></div><div id="c-log-meta" class="c-log-meta" hidden><span id="c-log-source"></span><code id="c-log-ref"></code></div><div id="c-log-summary"></div><div id="c-detail-tools" class="c-detail-tools" hidden><label for="c-action-select" class="c-sr-only">查看同一支线的动作</label><select id="c-action-select" aria-label="查看同一支线的动作"></select><div class="c-log-tabs"><button data-logtab="logs" class="active">关联日志</button><button data-logtab="fields">字段与证据</button><button id="c-raw-toggle">原始事件</button></div></div><div id="c-detail-content" class="c-detail-content" hidden></div></section>
      </div>
      <div class="c-live-caption" aria-live="polite"><strong id="c-live-title">输入就绪</strong><span id="c-live-sub"></span></div><div class="c-progress"><div id="c-progress"></div></div>
      <div class="x-progress-wrap"><div id="c-beats" class="c-beats" aria-label="与图和日志同步的主步骤"></div></div>
 
 <div class="c-player"><button id="c-play" class="c-button primary"><i data-lucide="play" aria-hidden="true"></i>播放安全推理</button><button id="c-restart" class="c-button tiny" aria-label="重新开始"><i data-lucide="rotate-ccw" aria-hidden="true"></i></button><button id="c-follow" class="c-button tiny" hidden>跟随当前</button><label for="c-speed" class="x-speed-label">回放速度</label><select id="c-speed" aria-label="演示速度"><option value="0.25">0.25× · 很慢</option><option value="0.5" selected>0.5× · 慢速</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option></select>
 </div>
-    </div><div class="c-footnote"><span>点击客户端或 TEE 动作查看日志 · 攻防为机制模拟</span><button data-page="logs">查看调用日志 →</button></div>
+    </div>
    </section>
 <section id="c-page-logs" hidden></section><section id="c-page-chat" hidden></section><section id="c-page-access" hidden></section><section id="c-page-baseline" hidden></section><section id="c-page-certificates" hidden></section></div></main></div></div>
 <script>
@@ -20225,7 +20222,7 @@ const steps=[
 ].map((x,i)=>({id:i,name:x[0],phase:x[1],domain:x[2],kind:x[3],from:x[4],to:x[5],input:x[6],output:x[7],desc:x[8],event:x[9],ms:x[10],fields:x[11]}));
 
 // Setup is replayed before any business input is accepted.
-Object.assign(steps[0],{name:'TNG 启动并发起建立可信链路',input:'TNG 目标与连接配置',output:'已发送建链请求（含随机挑战）',desc:'TNG 启动后向 TEE 中的模型网关发起可信通路建立请求，携带本次随机挑战；此时不发送提示词。',event:'client.trusted_link_requested',fields:{nonce_ref:'nonce_demo_72',target:'gateway-demo-a',protocol:'OHTTP',business_payload_sent:false}});
+Object.assign(steps[0],{name:'TNG 启动并发起建立可信链路',input:'TNG 目标与连接配置',output:'可信通路建立请求（含随机挑战）',desc:'TNG 启动后向 TEE 中的模型网关发起可信通路建立请求，携带本次随机挑战；此时不发送提示词。',event:'client.trusted_link_requested',fields:{nonce_ref:'nonce_demo_72',target:'gateway-demo-a',protocol:'OHTTP',business_payload_sent:false}});
 Object.assign(steps[1],{name:'网关校验并返回公钥与证明',input:'可信通路建立请求＋随机挑战',output:'建链请求已校验，返回 OHTTP 公钥＋远程证明',desc:'网关在 TEE 内校验建链请求的目标、协议、随机挑战与策略，并返回 OHTTP 公钥配置及绑定的远程证明；校验细节放在关联日志中。',fields:{link_request_check:'通过（示例）',protocol:'OHTTP',policy:'link_policy_demo_v2',report_ref:'ra_gw_demo_18',public_key_ref:'pk_gw_demo_18',key_config:'OHTTP demo-v18',nonce_binding:'nonce_demo_72',issuer:'TEE 验证器（示例）',business_payload_received:false}});
 Object.assign(steps[2],{name:'TNG 验证公钥与报告并建立可信通路',input:'OHTTP 公钥＋远程证明报告',output:'验证通过，可信通路建立成功',desc:'TNG 验证签名链、挑战新鲜度、度量与公钥绑定，通过后接受公钥并绑定可信会话。验证不通过时无法建立可信通路，不进入业务输入、加密或推理。',event:'trusted_channel.established',fields:{...steps[2].fields,public_key_ref:'pk_gw_demo_18',session_ref:'ses_demo_a83c',binding_scope:'目标 / 证明 / OHTTP 公钥 / 当前会话'}});
 Object.assign(steps[8],{desc:'TNG 使用已验证公钥生成本次封装上下文，并在本地完成 OHTTP 请求加密；上下文生成细节记录在日志中。',fields:{...steps[8].fields,context_created:true,public_key_ref:'pk_gw_demo_18',key_material:'不记录'}});
@@ -20240,7 +20237,7 @@ const beats=[
 
 // Preserve existing contexts; fold omitted actions into the remaining audit records.
 Object.assign(steps[1].fields,{public_key_origin:'CPU TEE',public_key_visibility:'公钥可返回 TNG；私钥留在 CPU TEE'});
-Object.assign(steps[9].fields,{public_key_ref:'pk_gw_demo_18',context_ref:'ctx_ohttp_demo_21',key_origin:'CPU TEE · 远程证明绑定',encryption:'客户端使用已验证公钥建立的封装上下文',transport_payload:'ciphertext',plaintext_exported:false});
+Object.assign(steps[9],{desc:'发送前展示本次已验证公钥参与提示词封装的过程，再发送同一加密载荷；沿用本次 OHTTP 上下文，不生成第二份请求。',fields:{...steps[9].fields,public_key_ref:'pk_gw_demo_18',context_ref:'ctx_ohttp_demo_21',key_origin:'CPU TEE · 远程证明绑定',encryption:'客户端使用已验证公钥建立的封装上下文',transport_payload:'ciphertext',plaintext_exported:false}});
 Object.assign(steps[16],{desc:'CPU TEE 内完成密钥使用授权与请求解封装，然后检查缓存引用。明文只在 CPU TEE 内处理，后续跨 CPU/GPU 边界仍使用加密传输。',fields:{...steps[16].fields,execution_boundary:'CPU TEE',internal_key_authorization:'通过（示例）',internal_request_decapsulation:'CPU TEE 内完成',plaintext_scope:'仅 CPU TEE 内部',content_logging:false}});
 Object.assign(steps[17],{fields:{...steps[17].fields,execution_boundary:'CPU TEE',target_boundary:'GPU TEE',transfer_protection:'PCIe 加密链路'}});
 Object.assign(steps[18],{name:'确认 PCIe 加密链路',input:'CPU / GPU 证明与会话引用',output:'CPU TEE ↔ GPU TEE 加密链路就绪',desc:'关联 CPU 与 GPU 的可信证据和目标上下文，确认本次 PCIe 加密链路就绪。证明校验与链路保护分别记录引用。',event:'pcie.protected_link_ready',fields:{gateway_report:'ra_gw_demo_18',engine_report:'ra_gpu_demo_09',upstream_session:'ses_pcie_demo_09',interconnect:'PCIe',link_protection:'启用（示例）',source_boundary:'CPU TEE',target_boundary:'GPU TEE'}});
@@ -20259,16 +20256,7 @@ for(const b of beats){
  if(b.name==='安全返回')b.note='GPU TEE 输出经 PCIe 加密返回 CPU TEE，再按客户端响应上下文加密返回本地。';
 }
 
-// PRD v0.7：REE 先鉴权，CPU TEE 模型网关再检查通路、配额与基线。
-Object.assign(steps[0],{desc:'TNG 经 REE 中的 API 网关向模型网关发起可信建链请求；此时不发送提示词。'});
-Object.assign(steps[1],{desc:'模型网关在 CPU TEE 校验建链请求，公钥与绑定的证明经 API 网关返回客户端。'});
-Object.assign(steps[9],{output:'API 网关收到密文',desc:'TNG 将本地封装后的密文发送至 REE 中的 API 网关；业务明文不进入 REE。',event:'api.ciphertext_received',fields:{...steps[9].fields,destination:'api-gateway-demo',transport_payload:'ciphertext'}});
-Object.assign(steps[11],{name:'API 网关校验身份与路径',domain:'api',input:'身份与请求路径',output:'调用身份与路径授权结果',desc:'REE 中的 API 网关检查调用身份和接口路径权限，不解密提示词。',event:'api.identity_authorized',fields:{request_path:'/v1/chat/completions',authorization:'允许（示例）',execution_boundary:'REE',payload_type:'ciphertext'}});
-Object.assign(steps[12],{name:'API 网关校验模型与端点',domain:'api',input:'模型与候选端点',output:'授权后转发密文',desc:'API 网关检查模型、端点及二者映射的调用权限，通过后才向模型网关转发密文。',event:'api.target_authorized',fields:{model:'demo-model',endpoint:'engine-demo-02',authorization:'允许（示例）',execution_boundary:'REE',payload_type:'ciphertext'}});
-Object.assign(steps[10],{name:'模型网关校验通路与配额',input:'加密请求、会话与租户',output:'可信通路与配额结果',desc:'CPU TEE 模型网关校验可信通路与用户配额；调用方权限由前置 API 网关检查。',event:'gateway.channel_quota_checked',fields:{trusted_route:'通过（示例）',quota:'允许（示例）',execution_boundary:'CPU TEE'}});
-Object.assign(steps[17],{desc:'模型网关在授权、基线和健康条件满足的候选中，结合租户缓存亲和与负载选择实例。',fields:{...steps[17].fields,execution_boundary:'CPU TEE',target_boundary:'GPU TEE',transfer_protection:'PCIe 加密链路',tenant_scope:'已认证租户（示例）'}});
-Object.assign(steps[29],{desc:'CPU TEE 内完成响应转换，密文与证明引用经 REE API 网关转发至客户端；API 网关不解密响应。',fields:{...steps[29].fields,relay:'API 网关 · REE',payload_type:'ciphertext'}});
-const order=[0,1,2,6,8,9,11,12,10,13,...Array.from({length:20},(_,i)=>i+14).filter(id=>![14,15,27,28,30].includes(id))];
+const order=[0,1,2,6,8,9,...Array.from({length:24},(_,i)=>i+10).filter(id=>![14,15,27,28,30].includes(id))];
 const samples=[
  {key:'ok',name:'完整成功',id:'req_demo_7f2a',call:'成功',verify:'通过（示例）',tone:'good'},
  {key:'tampered',name:'密文篡改模拟',id:'req_demo_attack_t1',fail:22,error:'pcie.input_authentication_failed',call:'已拒绝',verify:'认证失败',tone:'bad',reason:'密文认证失败，未释放提示词明文，后续调度与推理未执行。'},
@@ -20280,7 +20268,7 @@ const samples=[
  {key:'interrupted',name:'响应不完整',id:'req_demo_7f25',fail:32,call:'流中断',verify:'不完整',tone:'bad',reason:'已接收的 24 个分块通过校验，最终完成凭证缺失。'},
  {key:'missing',name:'原始证明未取回',id:'req_demo_7f24',unknown:32,call:'成功',verify:'待核验',tone:'warn',reason:'响应已完成，但原始引擎证明未取回，安全验证保持待核验。'}
 ];
-const domains={client:'客户端 TNG',api:'API 网关 · REE',gateway:'模型网关 · TEE 内',engine:'推理引擎 · TEE 内',kms:'密钥管理'};
+const domains={client:'客户端 TNG',gateway:'模型网关 · TEE 内',engine:'推理引擎 · TEE 内',kms:'密钥管理'};
 const routes={
  proof:[0,1,2],key:[3,4,7,14,21],local:[6,8,31,32,33],request:[9],gate:[10,11,12,13],prepare:[15,16,17,18,19,20,22],inference:[23,24],return:[25,26,27,28,29],receipt:[30,31,32,33]
 };
@@ -20302,7 +20290,11 @@ const isCachedLinkStep=id=>req().key==='reuse'&&id<3;
 const stepInfo=id=>isCachedLinkStep(id)?cachedLinkSteps[id]:steps[id];
 const label=id=>stepInfo(id).name;
 const stepSource=id=>domains[isCachedLinkStep(id)?'client':steps[id].domain];
-const icons=()=>globalThis.lucide?.createIcons({attrs:{width:16,height:16}});
+function icons(){
+ globalThis.lucide?.createIcons({root,attrs:{width:16,height:16}});
+ // Lucide copies the marker onto its SVG. Clear it so later renders leave running icons mounted.
+ for(const glyph of root.querySelectorAll('svg[data-lucide]'))glyph.removeAttribute('data-lucide');
+}
 const badge=(t,c='')=>`<span class="c-badge ${c}">${esc(t)}</span>`;
 function known(id){return order.includes(id)&&order.indexOf(id)<=endPos();}
 function actionState(id){
@@ -20323,7 +20315,7 @@ function fieldsBase(id){
  };
  const f={...steps[id].fields};if('session_ref'in f)f.session_ref=session;
  if(r.key==='proofbad'&&id===2)f.measurement='不匹配';
- if(r.key==='authbad'&&id===11)Object.assign(f,{authorization:'拒绝（示例）',downstream_forwarded:false});
+ if(r.key==='authbad'&&id===11)return {authorization:'拒绝（示例）',downstream_forwarded:false,...f,quota:'未检查（示例）'};
  if(r.key==='measurebad'&&id===13)Object.assign(f,{measurement_result:'不匹配',failed_component:'GPU 驱动'});
  if(r.key==='missing'&&id===32)f.engine_report='引用存在，原始材料未取回';
  if(r.key==='missing'&&id===33)f.verification_status='待核验';
@@ -20376,7 +20368,7 @@ function renderLogBase(){
 }
 const flowStages=[
  {title:'建立可信链路',short:'建立可信链路',ids:[0,1,2,6,8,9],slot:'client'},
- {title:'API 授权与环境校验',short:'接入校验',ids:[11,12,10,13],slot:'gate'},
+ {title:'接入与环境校验',short:'接入校验',ids:[10,11,12,13],slot:'gate'},
  {title:'请求与调度',short:'请求与调度',ids:[16,17,18,19,20],subMap:{16:3,17:4,18:5,19:6,20:7},slot:'prepare'},
  {title:'引擎解密与推理',short:'引擎与推理',ids:[21,22,23,24],slot:'inference'},
  {title:'输出 Token 加密',short:'输出加密',ids:[25,26],slot:'output'},
@@ -20457,7 +20449,7 @@ function drawPathsV6(id){
  for(const [selector,p] of [['#x-send-port',send],['#x-receive-port',receive]]){$(selector).style.left=(p.x-5)+'px';$(selector).style.top=(p.y-8)+'px';}
  $('#c-local-button').style.left=(w<480?w*.46:Math.max(7,client.x-48))+'px';$('#c-local-button').style.top=(w<480?h*.12:client.y+67)+'px';
  $('.c-key-hot').style.left=(w<480?w*.46:Math.max(7,client.x-46))+'px';$('.c-key-hot').style.top=(w<480?h*.12:client.y+67)+'px';
- const local=point('#c-local-button','.c-object'),key=point('.c-key-hot','.c-object'),xy=p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+ const xy=p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`;
  const curve=(a,b,lift=0)=>`M${xy(a)} C${(a.x+(b.x-a.x)*.4).toFixed(1)},${(a.y+lift).toFixed(1)} ${(a.x+(b.x-a.x)*.7).toFixed(1)},${(b.y+lift).toFixed(1)} ${xy(b)}`;
  const info=flowInfo(id),slot=stationOf(id),owner=slot?nodes[slot.key]:info.index===7?receive:send,bench=$('#b-workbench').getBoundingClientRect();
  let shortBranch;
@@ -20469,8 +20461,6 @@ function drawPathsV6(id){
  let route=transfer||'branch',packetPath=transfer?paths[transfer]:shortBranch;if(id===20)packetPath=curve(nodes.prepare,nodes.inference);if(id===26)packetPath=curve(nodes.output,nodes.convert);
  $('#c-packet').style.offsetPath=`path("${packetPath}")`;$('#c-packet').style.animationDirection='normal';$('#c-packet').innerHTML=icon('lock-keyhole')+'<strong>'+info.code+'</strong>';
  world.dataset.branch=slot||info.index===0||info.index===7?'yes':'no';
- const micro=$(`#c-tee-rail [data-action="${id}"] .b-micro-icon`),microRect=micro?.getBoundingClientRect(),actionPoint=microRect?{x:microRect.left-frame.left+microRect.width/2,y:microRect.top-frame.top+microRect.height/2}:steps[id].kind==='key'?key:local;
- for(const sel of ['#c-action-symbol','#c-local-object']){$(sel).style.left=(actionPoint.x-15)+'px';$(sel).style.top=(actionPoint.y-15)+'px';}
  const flag=$('#x-current-pin'),flagWidth=114;let left=owner.x+31;if(left+flagWidth>w-9)left=owner.x-flagWidth-36;flag.style.left=Math.max(7,left)+'px';flag.style.top=Math.max(5,owner.y-41)+'px';
  const zoomClient=s.teeZoom&&(info.index===0||info.index===7);world.classList.toggle('x-client-context',zoomClient);if(zoomClient){flag.style.left='18px';flag.style.top=(h-88)+'px';}
  const requestLabel=$('.b-flow-label.request'),returnLabel=$('.b-flow-label.return');requestLabel.style.left=((send.x+nodes.gate.x)/2-20)+'px';requestLabel.style.top=(Math.min(send.y,nodes.gate.y)-20)+'px';returnLabel.style.left=((receive.x+nodes.exit.x)/2-21)+'px';returnLabel.style.top=((receive.y+nodes.exit.y)/2+8)+'px';
@@ -20479,7 +20469,7 @@ function drawPathsV6(id){
 }
 
 const stations=[
- {key:'gate',title:'API 授权与环境校验',sub:'API 网关 / 模型网关',ids:[11,12,10,13],icon:'shield-check'},
+ {key:'gate',title:'接入与环境校验',sub:'模型网关',ids:[10,11,12,13],icon:'shield-check'},
  {key:'prepare',title:'请求与调度',sub:'模型网关',ids:[16,17,18,19,20],icon:'route'},
  {key:'inference',title:'引擎解密与推理',sub:'推理引擎',ids:[21,22,23,24],icon:'cpu'},
  {key:'output',title:'输出 Token 加密',sub:'输出保护',ids:[25,26],icon:'lock-keyhole'},
@@ -20487,6 +20477,15 @@ const stations=[
  {key:'exit',title:'密文返回',sub:'安全返回',ids:[29],icon:'package-check'}
 ];
 const stationOf=id=>stations.find(x=>x.ids.includes(id));
+function actionGlyph(id,state,current,glyph=kindIcons[steps[id].kind]){
+ const kind=steps[id].kind;
+ if(state==='failed')glyph=req().key==='interrupted'?'circle-alert':'shield-x';
+ if(state==='failed'||!current||(kind!=='seal'&&kind!=='open')){
+  return `<span class="b-micro-icon" data-glyph="${glyph}">${icon(glyph)}<b></b></span>`;
+ }
+ const before=kind==='seal'?'file-text':'lock-keyhole',after=kind==='seal'?'lock-keyhole':'file-text';
+ return `<span class="b-micro-icon" data-glyph="${kind}:transition"><i class="action-before" data-lucide="${before}" aria-hidden="true"></i><i class="action-after" data-lucide="${after}" aria-hidden="true"></i><b></b></span>`;
+}
 function renderActionRail(rail,markup){
  const draft=document.createElement('template');
  draft.innerHTML=markup;
@@ -20503,6 +20502,8 @@ function renderActionRail(rail,markup){
    const value=button.getAttribute(name);
    if(existing.getAttribute(name)!==value)existing.setAttribute(name,value);
   }
+  const glyph=existing.querySelector('.b-micro-icon'),nextGlyph=button.querySelector('.b-micro-icon');
+  if(glyph.dataset.glyph!==nextGlyph.dataset.glyph)glyph.replaceWith(nextGlyph);
   for(const tag of ['strong','small']){
    const target=existing.querySelector(tag),value=button.querySelector(tag).textContent;
    if(target.textContent!==value)target.textContent=value;
@@ -20512,10 +20513,10 @@ function renderActionRail(rail,markup){
 function renderWorkbenchBase(id){
  const selected=stationOf(id),station=selected||stations[0],list=station.ids;
  const compact=$('#c-world').clientWidth<480,size=$('#c-world').clientWidth<700?1:s.teeZoom&&!compact?9:3,at=Math.max(0,list.indexOf(id)),page=Math.floor(at/size),chunk=list.slice(page*size,page*size+size);
- const shortNames={10:'通路与配额校验',11:'API 身份与路径授权',12:'API 模型端点授权',13:'组合度量校验',14:'网关解密授权',15:'网关请求解密',16:'查询缓存',17:'选择可信节点',18:'PCIe 加密链路',19:'PCIe 请求保护',20:'发送引擎',21:'引擎密钥校验',22:'引擎请求解密',23:'输入处理',24:'逐 Token 推理',25:'输出加密',26:'返回网关',27:'响应解密',28:'重新加密',29:'密文证明返回'};
+ const shortNames={10:'可信通路校验',11:'身份配额校验',12:'模型端点校验',13:'组合度量校验',14:'网关解密授权',15:'网关请求解密',16:'查询缓存',17:'选择可信节点',18:'PCIe 加密链路',19:'PCIe 请求保护',20:'发送引擎',21:'引擎密钥校验',22:'引擎请求解密',23:'输入处理',24:'逐 Token 推理',25:'输出加密',26:'返回网关',27:'响应解密',28:'重新加密',29:'密文证明返回'};
  $('#b-workbench-title').textContent=selected?station.title:'TEE 内部处理';
  $('#b-workbench-state').textContent=selected?(s.pinned?'点选动作':'当前展开'):id>=30?'密文已返回本地':'等待加密请求进入';
- renderActionRail($('#c-tee-rail'),chunk.map(x=>{const st=actionState(x),isCurrent=x===id&&selected;return`<button class="b-micro ${isCurrent?'current':''} ${st}" data-action="${x}" aria-pressed="${!!isCurrent}" aria-label="${esc(label(x))}，${stateNames[st]}，查看日志" data-tooltip="${esc(label(x))}"><span class="b-micro-icon">${icon(kindIcons[steps[x].kind])}<b></b></span><span><strong>${esc(compact?shortNames[x]||label(x):label(x))}</strong><small>${selected?stateNames[st]:'等待请求'}</small></span></button>`;}).join(''));
+ renderActionRail($('#c-tee-rail'),chunk.map(x=>{const st=actionState(x),isCurrent=x===id&&selected;return`<button class="b-micro ${isCurrent?'current':''} ${st}" data-action="${x}" aria-pressed="${!!isCurrent}" aria-label="${esc(label(x))}，${stateNames[st]}，查看日志" data-tooltip="${esc(label(x))}">${actionGlyph(x,st,isCurrent)}<span><strong>${esc(compact?shortNames[x]||label(x):label(x))}</strong><small>${selected?stateNames[st]:'等待请求'}</small></span></button>`;}).join(''));
  $('#b-workbench-prev').disabled=page===0;$('#b-workbench-next').disabled=(page+1)*size>=list.length;
  $('#b-workbench-prev').dataset.stationAction=String(list[Math.max(0,(page-1)*size)]);
  $('#b-workbench-next').dataset.stationAction=String(list[Math.min(list.length-1,(page+1)*size)]);
@@ -20544,29 +20545,10 @@ function renderSceneBase(){
  $('#c-play').innerHTML=icon(s.playing?'pause':'play')+(s.playing?'暂停':s.started?'继续':'播放');$('#c-follow').hidden=!s.pinned;$('#c-progress').style.width=((s.pos+1)/order.length*100)+'%';
  $('#c-beats').innerHTML=beats.map((b,i)=>`<button data-beat="${i}" class="${beatOf(focus)===i?'current':''} ${s.pos>=order.indexOf(b.ids.at(-1))?'complete':''}" aria-label="查看${b.name}"><span></span>${b.name}</button>`).join('');
 }
-function drawPathsOld(id){
- const world=$('#c-world'),w=world.clientWidth,h=world.clientHeight;if(!w||!h)return;
- const frame=world.getBoundingClientRect();const center=(selector,child)=>{const el=child?$(selector).querySelector(child):$(selector),r=el.getBoundingClientRect();return{x:r.left-frame.left+r.width/2,y:r.top-frame.top+r.height/2};};
- const client=center('#b-client','.b-laptop'),local=center('#c-local-button','.c-object'),receipt=center('#c-output','.c-object'),proof=center('.c-proof','.c-object'),key=center('.c-key-hot','.c-object');
- const nodes=Object.fromEntries(stations.map(st=>[st.key,center(`[data-station="${st.key}"]`,'.b-core')]));
- const xy=p=>`${p.x.toFixed(1)},${p.y.toFixed(1)}`;
- const curve=(a,b,lift=0)=>`M${xy(a)} C${(a.x+(b.x-a.x)*.38).toFixed(1)},${(a.y+lift).toFixed(1)} ${(a.x+(b.x-a.x)*.72).toFixed(1)},${(b.y+lift).toFixed(1)} ${xy(b)}`;
- const paths={request:curve(client,nodes.gate,-7),forward:`M${xy(nodes.gate)} L${xy(nodes.prepare)} L${xy(nodes.inference)}`,down:curve(nodes.inference,nodes.output,0),back:`M${xy(nodes.output)} L${xy(nodes.convert)} L${xy(nodes.exit)}`,return:curve(nodes.exit,receipt,8),proof:curve(proof,client,-12),proofBack:curve(nodes.gate,proof,-30),key:curve(key,nodes.prepare,-18),local:curve(client,local,10)};
- $('#c-paths').setAttribute('viewBox',`0 0 ${w} ${h}`);Object.entries(paths).forEach(([k,d])=>$('#c-path-'+k).setAttribute('d',d));
- let route=id===9?'request':id===29?'return':id===1?'proofBack':id<=2||id===5?'proof':id===3||id===4||id===7||id===14||id===21?'key':id===6||id===8||id>=30?'local':id>=25?'back':'forward';
- const slot=stationOf(id),at=slot?nodes[slot.key]:steps[id].domain==='kms'?key:client;
- let packetPath=paths[route];if(id===20)packetPath=curve(nodes.prepare,nodes.inference);if(id===26)packetPath=curve(nodes.output,nodes.convert);if(id===25)packetPath=paths.down;
- $('#c-packet').style.offsetPath=`path("${packetPath}")`;$('#c-packet').innerHTML=icon(id<=5?'file-check-2':id===9||id>=25&&id<=29?'lock-keyhole':kindIcons[steps[id].kind]);$('#c-packet').style.animationDirection=id===0?'reverse':'normal';
- world.dataset.packet=[0,1,3,4,5,9,14,18,20,21,26,29,30].includes(id)?'yes':'no';world.dataset.route=route;
- for(const sel of ['#c-action-symbol','#c-local-object']){$(sel).style.left=(at.x-16)+'px';$(sel).style.top=(at.y-16)+'px';}
- $('#b-workbench').dataset.kind=steps[id].kind;
-}
 function animate(id){
  const motion=s.playing||s.started||s.pulse>0;
  root.style.setProperty('--c-duration',(duration(id)/s.speed)+'ms');root.dataset.kind=steps[id].kind;
  root.classList.toggle('c-animate',motion&&actionState(id)!=='skipped');
- $('#c-local-object').className='c-transform '+(steps[id].kind==='open'?'open':'seal');$('#c-local-object').dataset.domain=steps[id].domain;
- const terminalError=s.finished&&req().fail!==undefined;$('#c-action-symbol').classList.toggle('terminal-error',terminalError);$('#c-action-symbol').innerHTML=icon(terminalError?req().key==='interrupted'?'circle-alert':'shield-x':kindIcons[steps[id].kind]);$('#c-action-symbol').dataset.domain=steps[id].domain;
 }
 
 function renderLogs(){window.tngCallMonitor?.renderFromHost(s.page);window.tngCertificateManager?.renderFromHost(s.page);}
@@ -20587,8 +20569,8 @@ function choose(key){halt();clearTimeout(pulseTimer);Object.assign(s,{attack:nul
 function inspectOld(id,group){s.inspect=id;s.pinned=true;s.group=group||groupOf(id);s.raw=false;s.rawPage=0;s.fieldPage=0;s.pulse=Date.now();clearTimeout(pulseTimer);render();save();pulseTimer=setTimeout(()=>{s.pulse=0;if(!s.started)root.classList.remove('c-animate');},duration(id)/s.speed);}
 // Each payload label describes data, while flow codes identify UI/log positions.
 const payloads={
- 0:['随机挑战','客户端 TNG → API 网关 → 模型网关','file-question'],
- 1:['可信报告＋公钥绑定','模型网关 → API 网关 → 客户端 TNG','file-check-2'],
+ 0:['随机挑战','客户端 TNG → TEE 证明服务','file-question'],
+ 1:['可信报告＋公钥绑定','TEE 证明服务 → 客户端 TNG','file-check-2'],
  2:['签名链／挑战／公钥绑定','客户端本地验证','scan-line'],
  3:['密钥使用许可','TEE 内密钥管理 → 模型网关','key-round'],
  4:['已验证公钥配置','客户端本地选择配置','key-round'],
@@ -20596,10 +20578,10 @@ const payloads={
  6:['本地提示词','用户应用 → 本地 TNG','file-text'],
  7:['OHTTP 封装上下文','客户端本地生成 · 不传递密钥值','key-round'],
  8:['明文请求 → OHTTP 密文','客户端本地封装','lock-keyhole'],
- 9:['OHTTP 密文请求','客户端 TNG → REE API 网关','lock-keyhole'],
- 10:['可信通路／会话／配额','CPU TEE 内模型网关检查','shield-check'],
- 11:['身份与请求路径','REE 内 API 网关授权','list-checks'],
- 12:['OHTTP 密文请求','REE API 网关 → CPU TEE 模型网关','lock-keyhole'],
+ 9:['OHTTP 密文请求','客户端 TNG → TEE 模型网关','lock-keyhole'],
+ 10:['可信通路与会话元数据','TEE 内模型网关检查','shield-check'],
+ 11:['身份／路径／配额','TEE 内模型网关检查','list-checks'],
+ 12:['模型与候选端点','TEE 内授权映射检查','scan-line'],
  13:['组合度量证据','平台可信根＋CPU/GPU 证明＋软件度量 → 网关验证','microchip'],
  14:['私钥句柄使用许可','TEE 内密钥管理 → 模型网关','key-round'],
  15:['OHTTP 密文 → TEE 内输入','TEE 内网关解封装 · 明文不出边界','lock-keyhole-open'],
@@ -20660,7 +20642,7 @@ function renderClientWorkbench(id){
  const stage=flowInfo(id).index===7?flowStages[7]:flowStages[0],list=stage.ids,isClient=flowInfo(id).index===0||flowInfo(id).index===7,at=isClient?Math.max(0,list.indexOf(id)):list.length-1,page=Math.floor(at/3),start=page*3,chunk=list.slice(start,start+3);
  $('#v-client-title').textContent=stage===flowStages[7]?'08 本地接收与验收':'01 客户端准备';
  $('#v-client-count').textContent=(page+1)+'/'+Math.ceil(list.length/3);
- renderActionRail($('#v-client-rail'),chunk.map(x=>{const st=actionState(x),current=isClient&&x===id,code=flowInfo(x).code;return`<button class="b-micro ${st} ${current?'current':''}" data-action="${x}" data-flow-code="${code}" ${!known(x)?'disabled':''} aria-pressed="${current}" aria-label="${code} ${esc(label(x))}，${stateNames[st]}"><span class="b-micro-icon">${icon(kindIcons[steps[x].kind])}<b></b></span><span><strong>${isCachedLinkStep(x)?label(x):shortClient[x]}</strong><small>${code} · ${stateNames[st]}</small></span></button>`;}).join(''));
+ renderActionRail($('#v-client-rail'),chunk.map(x=>{const st=actionState(x),current=isClient&&x===id,code=flowInfo(x).code;return`<button class="b-micro ${st} ${current?'current':''}" data-action="${x}" data-flow-code="${code}" ${!known(x)?'disabled':''} aria-pressed="${current}" aria-label="${code} ${esc(label(x))}，${stateNames[st]}">${actionGlyph(x,st,current)}<span><strong>${isCachedLinkStep(x)?label(x):shortClient[x]}</strong><small>${code} · ${stateNames[st]}</small></span></button>`;}).join(''));
  $('#v-client-workbench').classList.toggle('active',isClient);
  $('#v-client-prev').disabled=page===0;$('#v-client-next').disabled=(page+1)*3>=list.length;
  $('#v-client-prev').dataset.clientAction=String(list[Math.max(0,(page-1)*3)]);$('#v-client-next').dataset.clientAction=String(list[Math.min(list.length-1,(page+1)*3)]);
@@ -20693,7 +20675,6 @@ function drawPathsClientBase(id){
   $('#c-packet').style.offsetPath=`path("${id===0?proofOut:proofBack}")`;
  }
  const micro=$(`${['gateway','kms','engine'].includes(steps[id].domain)?'#c-tee-rail':'#v-client-rail'} [data-action="${id}"].b-micro .b-micro-icon`),microRect=micro?.getBoundingClientRect();
- if(microRect){for(const sel of ['#c-action-symbol','#c-local-object']){$(sel).style.left=(microRect.left-frame.left+microRect.width/2-15)+'px';$(sel).style.top=(microRect.top-frame.top+microRect.height/2-15)+'px';}}
  const clientPhase=flowInfo(id).index===0||flowInfo(id).index===7;
  $('#x-current-pin').style.visibility=clientPhase?'hidden':'';
  if(clientPhase){const a=microRect?{x:microRect.left-frame.left+microRect.width/2,y:microRect.top-frame.top+microRect.height/2}:client,b={x:a.x+15,y:a.y};$('#c-path-key').setAttribute('d',`M${xy(a)} L${xy(b)}`);}
@@ -20718,8 +20699,8 @@ root.addEventListener('click',e=>{
  }
 });
 $('#v-attack').addEventListener('change',e=>{s.attackSelection=e.target.value;});
-payloads[0]=['建链请求＋随机挑战','客户端 TNG → API 网关 → TEE 模型网关','shield-check'];
-payloads[1]=['OHTTP 公钥＋报告','模型网关 → API 网关 → 客户端 TNG','file-check-2'];
+payloads[0]=['建链请求＋随机挑战','客户端 TNG → TEE 模型网关','shield-check'];
+payloads[1]=['OHTTP 公钥＋报告','网关返回远程证明与公钥绑定 → 客户端 TNG','file-check-2'];
 payloads[2]=['OHTTP 公钥与证明报告','客户端验证 · 不通过则无法建立可信通路','scan-line'];
 Object.assign(shortClient,{0:'启动并发起建链',1:'接收公钥与证明',2:'验证并建立可信通路'});
 function placeCurrentCaption(){
@@ -20731,7 +20712,7 @@ function renderLinkWorkbench(id){
  if(![0,1,2].includes(id)||isCachedLinkStep(id)){renderWorkbenchBase(id);return;}
  const st=actionState(1),current=id===1;
  $('#b-workbench-title').textContent='可信建链 · 网关响应';$('#b-workbench-state').textContent=current?'TEE 内当前动作':'公钥与证明绑定返回';
- renderActionRail($('#c-tee-rail'),`<button class="b-micro ${st} ${current?'current':''}" data-action="1" aria-pressed="${current}"><span class="b-micro-icon">${icon('file-check-2')}<b></b></span><span><strong>校验建链并返回公钥与证明</strong><small>${flowInfo(1).code} · ${stateNames[st]}</small></span></button>`);
+ renderActionRail($('#c-tee-rail'),`<button class="b-micro ${st} ${current?'current':''}" data-action="1" aria-pressed="${current}">${actionGlyph(1,st,current,'file-check-2')}<span><strong>校验建链并返回公钥与证明</strong><small>${flowInfo(1).code} · ${stateNames[st]}</small></span></button>`);
  $('#b-workbench-prev').disabled=true;$('#b-workbench-next').disabled=true;$('#b-workbench-count').textContent='';$('#b-workbench').classList.toggle('is-waiting',!current);
 }
 function syncLinkSetup(){
@@ -20739,8 +20720,6 @@ function syncLinkSetup(){
  $('#c-world').dataset.linkState=failed?'failed':linked?'established':s.pos<0?'ready':'establishing';
  $('#c-world').classList.toggle('link-setup',preInput);
  delete $('#x-send-port').dataset.action;delete $('#x-receive-port').dataset.action;
- $('#x-send-port').innerHTML='<span class="v-port-icon">'+icon('send')+'</span><b>01</b><span class="v-port-label">发出 →</span>';
- $('#x-receive-port').innerHTML='<span class="v-port-icon">'+icon('download')+'</span><b>08</b><span class="v-port-label">← 接收</span>';
  $('#x-send-port').setAttribute('aria-label','01 发出 · 客户端可信建链与请求发送，查看对应日志');$('#x-receive-port').setAttribute('aria-label','08 接收 · 客户端接收、解密与验收，查看对应日志');
  $('#v-client-title').textContent=flowInfo(id).index===7?'08 本地接收与验收':'01 可信链路';
  if(preInput)$('#v-client-note').textContent=failed?'无法建立可信通路 · 业务请求未发送':linked?'可信通路已就绪 · 可发送业务请求':isCachedLinkStep(id)?'本地复核已验证会话':'先验证公钥与证明，再建立可信通路';
@@ -20771,13 +20750,11 @@ function drawPathsPorts(id){
  const port=(selector,fallback)=>$(selector).offsetWidth&&$(selector+' .v-port-icon')?point(selector+' .v-port-icon'):fallback;
  const send=port('#x-send-port',sendFallback),receive=port('#x-receive-port',receiveFallback),gate=point('[data-station="gate"] .b-core'),exit=point('[data-station="exit"] .b-core');
  const curve=(a,b,lift=0)=>`M${xy(a)} C${a.x+(b.x-a.x)*.4},${a.y+lift} ${a.x+(b.x-a.x)*.7},${b.y+lift} ${xy(b)}`;
- const api=point('.demo-api-node');
- const through=(from,via,to,lift)=>curve(from,via,lift)+curve(via,to,lift).replace(/^M[^C]+/,' ');
- const paths={request:through(send,api,gate,-4),return:through(exit,api,receive,6),proof:through(send,api,gate,-4),proofBack:through(gate,api,receive,-12)};
+ const paths={request:curve(send,gate,-4),return:curve(exit,receive,6),proof:curve(send,gate,-4),proofBack:curve(gate,receive,-12)};
  for(const [name,d] of Object.entries(paths))$('#c-path-'+name).setAttribute('d',d);
- const route=id===0?'proof':id===1?'proofBack':id===9||id===12?'request':id===29?'return':null;
- if(route)$('#c-packet').style.offsetPath=`path("${id===9?curve(send,api,-4):id===12?curve(api,gate,-4):paths[route]}")`;
- return id===12&&actionState(id)==='done'?'request':baseRoute;
+ const route=id===0?'proof':id===1?'proofBack':id===9?'request':id===29?'return':null;
+ if(route)$('#c-packet').style.offsetPath=`path("${paths[route]}")`;
+ return baseRoute;
 }
 root.addEventListener('click',e=>{
  const b=e.target.closest('button');
@@ -20789,7 +20766,7 @@ root.addEventListener('click',e=>{
 
 domains.gateway='模型网关 · CPU TEE';domains.engine='推理引擎 · GPU TEE';
 Object.assign(payloads,{
- 1:['公钥＋远程证明','CPU TEE 模型网关 → API 网关 → TNG','key-round'],
+ 1:['公钥＋远程证明','CPU TEE 模型网关 → TNG · 公钥与证明绑定','key-round'],
  16:['缓存引用与前缀摘要','CPU TEE 内处理 · 跨区链路保持密文','database'],
  17:['已验证 GPU 目标','CPU TEE 内调度 · 目标为 GPU TEE','git-branch'],
  18:['PCIe 加密链路就绪','CPU TEE ↔ GPU TEE · 可信证据关联','shield-check'],
@@ -20801,7 +20778,7 @@ Object.assign(payloads,{
  24:['GPU TEE 内输出 Token','受保护 GPU 内执行推理','cpu'],
  25:['输出 Token → 加密分块','GPU TEE 内输出保护','lock-keyhole'],
  26:['PCIe 加密输出','GPU TEE → CPU TEE 模型网关','lock-keyhole'],
- 29:['响应密文＋证明引用','CPU TEE → API 网关 → TNG','package-check']
+ 29:['响应密文＋证明引用','CPU TEE 内完成上下文转换 → TNG','package-check']
 });
 const tamperSample=samples.find(x=>x.key==='tampered');
 Object.assign(tamperSample,{fail:22,error:'pcie.input_authentication_failed',reason:'GPU TEE 入站密文认证失败，未向 GPU 推理释放输入，后续推理、输出与返回未执行。'});
@@ -20815,14 +20792,13 @@ function renderWorkbench(id){
  if(!gpu){renderLinkWorkbench(id);return;}
  const list=st.ids,index=Math.max(0,list.indexOf(id)),status=actionState(id);
  $('#b-workbench-title').textContent=st.title;$('#b-workbench-state').textContent=gpu?'GPU TEE 内处理':'CPU TEE 内处理';
- renderActionRail($('#c-tee-rail'),`<button class="b-micro current ${status}" data-action="${id}" aria-pressed="true"><span class="b-micro-icon">${icon(kindIcons[steps[id].kind])}<b></b></span><span><strong>${esc(label(id))}</strong><small>${flowInfo(id).code} · ${stateNames[status]}</small></span></button>`);
+ renderActionRail($('#c-tee-rail'),`<button class="b-micro current ${status}" data-action="${id}" aria-pressed="true">${actionGlyph(id,status,true)}<span><strong>${esc(label(id))}</strong><small>${flowInfo(id).code} · ${stateNames[status]}</small></span></button>`);
  $('#b-workbench-prev').disabled=index===0;$('#b-workbench-next').disabled=index===list.length-1;
  $('#b-workbench-prev').dataset.stationAction=String(list[Math.max(0,index-1)]);$('#b-workbench-next').dataset.stationAction=String(list[Math.min(list.length-1,index+1)]);
  $('#b-workbench-count').textContent=(index+1)+' / '+list.length;$('#b-workbench').classList.remove('is-waiting');
 }
 function drawPaths(id){
  const route=drawPathsPorts(id);
- if([11,12].includes(id)){const world=$('#c-world').getBoundingClientRect(),node=$('.demo-api-node').getBoundingClientRect();for(const sel of ['#c-action-symbol','#c-local-object']){$(sel).style.left=(node.left-world.left+node.width/2-15)+'px';$(sel).style.top=(node.top-world.top+node.height/2-15)+'px';}}
  const world=$('#c-world'),frame=world.getBoundingClientRect(),tee=$('#b-tee').getBoundingClientRect();
  if(!frame.width)return;
  const point=selector=>{const r=$(selector).getBoundingClientRect();return{x:r.left-frame.left+r.width/2,y:r.top-frame.top+r.height/2};};
@@ -20835,20 +20811,17 @@ function drawPaths(id){
  const compact=frame.width<640;
  encryption.style.left=(bench.left-frame.left+(compact?5:0))+'px';encryption.style.width=Math.max(120,bench.width-(compact?10:0))+'px';encryption.style.top=(bench.top-frame.top+(compact?38:-59))+'px';
  // Commit visibility after the final route is known so a redraw keeps in-flight motion.
- $('#c-packet').style.animationDuration=id===12&&!s.located?duration(id)/s.speed*resultPhaseRatio+'ms':'';
  world.dataset.route=route;
  world.dataset.packet=route==='branch'?'no':'yes';
  world.dataset.proof=route==='proof'||route==='proofBack'?'yes':'no';
 }
 function syncMeetingScene(){
- const id=active(),info=flowInfo(id),encrypt=id===8&&(s.started||s.pulse>0);
- $('#c-world').dataset.apiAction=[11,12].includes(id)?'yes':'no';
- $$('.demo-api-actions [data-action]').forEach(button=>button.classList.toggle('current',Number(button.dataset.action)===id));
+ const id=active(),info=flowInfo(id),encrypt=id===9&&(s.started||s.pulse>0);
  $('#c-world').dataset.encrypt=encrypt?'yes':'no';$('#m-request-encryption').setAttribute('aria-hidden',String(!encrypt));
  const keyReady=order.indexOf(2)<s.pos||id===2&&actionState(2)==='done';
  $('#m-key-ready').classList.toggle('ready',keyReady);
  $('#m-pcie-forward').classList.toggle('active',[18,19,20].includes(id));$('#m-pcie-return').classList.toggle('active',id===26);
- $('.m-cpu-zone').classList.toggle('active',([1,2,6].includes(info.index)||id===1&&!isCachedLinkStep(id))&&![11,12].includes(id));
+ $('.m-cpu-zone').classList.toggle('active',[1,2,6].includes(info.index)||id===1&&!isCachedLinkStep(id));
  $('.m-gpu-zone').classList.toggle('active',[3,4].includes(info.index));
  $('#b-tee-toggle').setAttribute('aria-label',s.teeZoom?'返回 CPU / GPU TEE 全景':'展开 CPU / GPU TEE');
 }
@@ -20985,7 +20958,9 @@ render();
  #tng-unified-gateway #v-client-note{display:none!important}
  #tng-unified-gateway .c-proof,#tng-unified-gateway #c-output,#tng-unified-gateway .b-flow-label{visibility:hidden!important}
  #tng-unified-gateway .b-tee{height:69%;left:27%;top:4%;border-top-color:#a6c9f6;background:linear-gradient(165deg,#fff,#f3f9ff);box-shadow:0 5px 0 #e3eefb,0 9px 0 #d0e1f6,0 15px 25px #4f7fa519}
+ #tng-unified-gateway .c-log:not(.expanded){top:77%;bottom:6px;left:2%;right:2%;width:auto;height:auto;border-radius:10px;box-shadow:0 3px 15px #477db114}
  #tng-unified-gateway .c-world.tee-zoom .b-tee{top:3%;height:70%}
+ #tng-unified-gateway .c-world.tee-zoom .c-log:not(.expanded){left:2%;right:2%;width:auto}
 }
 #tng-unified-gateway .m-tee-zone{overflow:visible;border-radius:12px;border:1px solid #9dbfe9;background:linear-gradient(160deg,#fff 0%,#f4f9ff 48%,#deecfc 100%);box-shadow:0 2px 0 #fafdff,0 6px 0 #c9def6,0 10px 0 #aec9eb,0 17px 24px #2c639526}
 #tng-unified-gateway .m-gpu-zone{border-color:#98cbd4;background:linear-gradient(160deg,#fff 0%,#f1fbfc 46%,#d8f0f2 100%);box-shadow:0 2px 0 #f9ffff,0 6px 0 #c2e3e9,0 10px 0 #9ecdd6,0 17px 24px #226f8024}
@@ -21105,65 +21080,275 @@ render();
 #tng-unified-gateway #v-chip[aria-expanded=true] .v-chip-face{border-color:#3288f3;box-shadow:0 0 0 4px #e6f2ff}
 </style>
 <script id="tee-tpm-panel-dismiss">(()=>{const chip=document.querySelector('#v-chip'),panel=document.querySelector('#v-tpm-steps');function close(){panel.hidden=true;chip.setAttribute('aria-expanded','false')}document.addEventListener('click',e=>{if(!e.target.closest('#v-tpcm'))close()});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){close();chip.focus()}})})();</script>
-<style id="tpm-platform-layout">#tng-unified-gateway .b-tee-header .v-tpcm{position:absolute;left:50%;top:0;transform:translateX(-50%);margin-left:0;z-index:8;padding:2px 6px;background:#f9fcff;border-radius:7px}
-#tng-unified-gateway .b-tee-header #b-tee-toggle{margin-left:auto}
-#tng-unified-gateway #v-chip small{display:block;font-size:9px}
-#tng-unified-gateway .v-tpm-steps{right:auto;left:50%;transform:translateX(-50%)}
-#tng-unified-gateway .tpm-measure-links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:1}
-#tng-unified-gateway .tpm-measure-links path{fill:none;stroke-width:1.5;stroke-dasharray:4 3;stroke-linecap:round;stroke-linejoin:round}
-#tng-unified-gateway .tpm-measure-links .cpu{stroke:#77a9e5}
-#tng-unified-gateway .tpm-measure-links .gpu{stroke:#60b5c0}
-#tng-unified-gateway .tpm-measure-links circle{fill:#fff;stroke-width:1.5}
-#tng-unified-gateway .tpm-measure-links text{font-size:9px;fill:#789bc2;text-anchor:middle;paint-order:stroke;stroke:#f8fcff;stroke-width:4px;stroke-linejoin:round}
-@media(max-width:1100px){#tng-unified-gateway #v-chip small{font-size:8px}#tng-unified-gateway .b-tee-header .v-tpcm{gap:4px}}
-</style>
-<script id="tpm-platform-position">(()=>{
- const root=document.querySelector('#tng-unified-gateway'),tee=root.querySelector('#b-tee'),chip=root.querySelector('.v-chip-face'),svg=root.querySelector('#tpm-measure-links');let scheduled=false;
- function draw(){scheduled=false;if(!tee.getClientRects().length)return;const frame=tee.getBoundingClientRect(),a=chip.getBoundingClientRect();const x=a.left+a.width/2-frame.left,y=a.bottom-frame.top+5;
-  svg.setAttribute('viewBox',`0 0 ${frame.width} ${frame.height}`);
-  for(const [zone,key]of[['.m-cpu-zone','cpu'],['.m-gpu-zone','gpu']]){const z=root.querySelector(zone).getBoundingClientRect(),endX=z.left+z.width/2-frame.left,endY=z.top-frame.top-10,bendY=y+Math.max(7,(endY-y)*.55);
-   svg.querySelector(`path.${key}`).setAttribute('d',`M${x},${y} V${bendY} H${endX} V${endY}`);const dot=svg.querySelector(`circle.${key}`);dot.setAttribute('cx',endX);dot.setAttribute('cy',endY);
+<style id="tpm-platform-layout">
+/* The client and protected area share a quiet outer frame. */
+#tng-unified-gateway :is(.x-client-domain, .b-tee),
+#tng-unified-gateway:is([data-flow="1"], [data-flow="8"]) .x-client-domain {
+  border: 1px solid #ccdaeb;
+  border-radius: 13px;
+  background: linear-gradient(155deg, #fff 35%, #f5f8fc);
+  box-shadow: 0 3px 10px #263f6510;
+}
+#tng-unified-gateway:is([data-flow="1"], [data-flow="8"]) .x-client-domain {
+  border-color: #85b2ef;
+}
+#tng-unified-gateway .b-tee::before, #tng-unified-gateway .b-tee::after,
+#tng-unified-gateway .m-tee-zone::before, #tng-unified-gateway .m-tee-zone::after,
+#tng-unified-gateway .tee-glass-side, #tng-unified-gateway .tee-perimeter,
+#tng-unified-gateway .tee-zone-emblem::after {
+  display: none;
+}
+#tng-unified-gateway .m-cpu-zone {
+  --edge: #b0c9e8; --active-edge: #4287df; --surface: #edf4fc; --header: #dfedfd;
+}
+#tng-unified-gateway .m-gpu-zone {
+  --edge: #a4cdd1; --active-edge: #268c98; --surface: #edf8f8; --header: #dbefef;
+}
+#tng-unified-gateway .m-tee-zone, #tng-unified-gateway .m-tee-zone.active {
+  background: linear-gradient(140deg, #fff, var(--surface));
+  border: 1px solid var(--edge);
+  border-radius: 11px;
+  box-shadow: inset 0 -2px 0 var(--edge), 0 4px 9px #324d6a12;
+}
+#tng-unified-gateway .m-tee-zone.active {
+  border-color: var(--active-edge);
+  box-shadow: inset 0 -2px 0 var(--active-edge), 0 4px 10px #324d6a19;
+}
+#tng-unified-gateway .tee-glass { inset: 0; border-radius: 10px; }
+#tng-unified-gateway .m-tee-zone .tee-glass-back {
+  background: linear-gradient(105deg, var(--header), transparent);
+  border: 0;
+  box-shadow: none;
+}
+#tng-unified-gateway .tee-floor { opacity: .44; }
+#tng-unified-gateway .tee-zone-head { top: 8px; }
+#tng-unified-gateway .m-tee-zone .tee-zone-emblem,
+#tng-unified-gateway .b-client-platform {
+  box-shadow: 0 2px 4px #345a8021;
+}
+#tng-unified-gateway .tee-zone-title strong { letter-spacing: .01em; }
+#tng-unified-gateway .tee-zone-subtitle, #tng-unified-gateway .client-domain-head small { color: #627d99; }
+#tng-unified-gateway .m-gpu-zone .tee-zone-subtitle { color: #597e83; }
+
+#tng-unified-gateway .b-tee-header .v-tpcm {
+  --chip-size: 28px;
+  position: absolute; left: var(--measure-x, 65.5%); top: 1px;
+  width: var(--chip-size); transform: translateX(-50%); margin: 0; padding: 0;
+  z-index: 8; background: transparent;
+}
+#tng-unified-gateway #v-chip {
+  position: relative; width: var(--chip-size); border-radius: 5px;
+}
+#tng-unified-gateway #v-chip .v-chip-face {
+  width: var(--chip-size); height: var(--chip-size); border: 1px solid #82a9cf;
+  border-radius: 6px; outline: 0; background: linear-gradient(145deg, white, #e0eefb);
+  color: #45769f; box-shadow: inset 0 -2px 0 #ccdeef;
+}
+#tng-unified-gateway #v-chip > span:last-child {
+  position: absolute; right: calc(100% + 7px); text-align: right; white-space: nowrap;
+}
+#tng-unified-gateway #v-chip strong { font-size: 11px; line-height: 1.4; color: #456588; }
+#tng-unified-gateway #v-chip small { display: block; font-size: 9px; line-height: 1.4; color: #647d99; }
+#tng-unified-gateway #v-chip:is(:hover,[aria-expanded=true]) .v-chip-face,
+#tng-unified-gateway .v-tpcm.supporting #v-chip .v-chip-face {
+  color: #146dc7; border-color: #418add; background: #e3f1ff;
+}
+#tng-unified-gateway .b-tee-header #b-tee-toggle { margin-left: auto; }
+#tng-unified-gateway .v-chip-links { display: none; }
+#tng-unified-gateway .v-tpm-steps {
+  left: var(--panel-shift, 50%); right: auto; transform: translateX(-50%);
+  width: min(306px, calc(100vw - 24px));
+}
+#tng-unified-gateway .tpm-measure-links {
+  position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;
+}
+#tng-unified-gateway .tpm-measure-links path {
+  fill: none; stroke-width: 1.4; stroke-dasharray: 3 3; stroke-linecap: round;
+}
+#tng-unified-gateway .tpm-measure-links .cpu { stroke: #6998c7; }
+#tng-unified-gateway .tpm-measure-links .gpu { stroke: #55979e; }
+#tng-unified-gateway .tpm-measure-links circle { fill: white; stroke-width: 1.5; }
+
+/* Keep the label, hit area and step number still throughout playback. */
+#tng-unified-gateway .b-micro > span:last-child { min-width: 0; }
+#tng-unified-gateway .b-micro-icon {
+  overflow: hidden; isolation: isolate; flex: none; align-self: center;
+}
+#tng-unified-gateway .b-micro-icon > svg { grid-area: 1 / 1; }
+#tng-unified-gateway .b-micro-icon .action-before { visibility: hidden; }
+#tng-unified-gateway.c-animate .b-micro.current .action-before {
+  animation: action-before var(--c-duration) both;
+}
+#tng-unified-gateway.c-animate .b-micro.current .action-after {
+  animation: action-after var(--c-duration) both;
+}
+#tng-unified-gateway.c-animate .b-micro.current .b-micro-icon b { box-shadow: none; }
+#tng-unified-gateway .b-micro.failed.current .b-micro-icon { color: #b24d65; background: #fff0f3; }
+#tng-unified-gateway.c-animate .b-station.x-flow-active .b-core,
+#tng-unified-gateway.c-animate[data-kind] .b-station.working .b-core,
+#tng-unified-gateway.c-animate .x-port.active,
+#tng-unified-gateway.c-animate .v-tpcm.supporting .v-chip-face,
+#tng-unified-gateway.c-animate .m-tee-zone.active .tee-zone-emblem { animation: none; }
+#tng-unified-gateway.c-animate .b-station.x-flow-active .b-core > svg,
+#tng-unified-gateway.c-animate .x-port.active .v-port-icon > svg,
+#tng-unified-gateway.c-animate .v-tpcm.supporting .v-chip-face > svg,
+#tng-unified-gateway.c-animate .b-micro.current .b-micro-icon > svg:only-of-type {
+  animation: action-glyph var(--c-duration) ease-in-out both;
+}
+#tng-unified-gateway .c-world.paused :is(.b-micro-icon,.b-core,.v-port-icon,.v-chip-face) > svg {
+  animation-play-state: paused;
+}
+@keyframes action-glyph { 0%,100% { transform: scale(1); } 30%,70% { transform: scale(.81); } 50% { transform: scale(1); } }
+@keyframes action-before { 0%,32% { visibility: visible; opacity: 1; } 51%,100% { visibility: hidden; opacity: 0; } }
+@keyframes action-after { 0%,38% { opacity: 0; } 65%,100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  #tng-unified-gateway.c-animate .c-world :is(.b-micro-icon,.b-core,.v-port-icon,.v-chip-face) > svg { animation: none; }
+}
+@media (min-width: 901px) {
+  #tng-unified-gateway .b-tee { --module-top: clamp(49px, 16%, 74px); }
+  #tng-unified-gateway .c-world .m-tee-zone { top: var(--module-top); }
+  #tng-unified-gateway .c-world .b-station:is(.gate,.prepare,.inference) { top: calc(var(--module-top) + 54px); }
+  #tng-unified-gateway .c-world .b-station:is(.exit,.output) { top: auto; bottom: calc(3.5% + 10px); }
+  #tng-unified-gateway .c-world .b-workbench { top: calc(48% + 15px); }
+}
+@media (min-width: 901px) and (max-height: 810px) {
+  #tng-unified-gateway .c-world .b-workbench { height: 64px; padding: 5px 7px; }
+  #tng-unified-gateway .c-world .b-workbench-head { height: 13px; margin-bottom: 3px; }
+  #tng-unified-gateway .c-world .c-tee-rail { height: 36px; grid-auto-rows: minmax(0, 1fr); }
+  #tng-unified-gateway .c-world .tee-zone-head { top: 6px; }
+  #tng-unified-gateway .c-world .tee-glass-back { height: 37px; }
+  #tng-unified-gateway .c-world .tee-zone-subtitle { display: none; }
+  #tng-unified-gateway .c-world .b-station:is(.gate,.prepare,.inference) { top: calc(var(--module-top) + 44px); }
+  #tng-unified-gateway .c-world .b-core { width: 28px; }
+  #tng-unified-gateway .c-world .b-core > svg { width: 17px; height: 17px; }
+  #tng-unified-gateway .c-world .b-core::after { width: 16px; height: 16px; right: -7px; top: -7px; }
+  #tng-unified-gateway .c-world .b-micro { padding-block: 1px; }
+  #tng-unified-gateway .b-client { top: 17%; gap: 6px; }
+  #tng-unified-gateway .v-client-workbench { top: auto; bottom: calc(27% + 9px); min-height: 130px; }
+}
+@media (min-width: 651px) and (max-width: 900px) {
+  #tng-unified-gateway :is(.x-client-domain,.b-tee) { top: 4%; height: 69%; }
+  #tng-unified-gateway .x-client-domain .client-domain-head {
+    position: absolute; left: 8px; top: 9px; display: flex; align-items: center; gap: 4px;
+    font-size: 10px; color: #3c6fa9;
   }
-  const text=svg.querySelector('text');text.setAttribute('x',x);text.setAttribute('y',y+11);text.textContent='平台度量';
- }
- function schedule(){if(!scheduled){scheduled=true;requestAnimationFrame(draw)}}
- new ResizeObserver(schedule).observe(tee);new ResizeObserver(schedule).observe(root.querySelector('#v-tpcm'));
- new MutationObserver(schedule).observe(root.querySelector('#c-world'),{attributes:true,attributeFilter:['class']});window.addEventListener('resize',schedule);schedule();
+  #tng-unified-gateway .client-domain-head > svg { width: 14px; }
+  #tng-unified-gateway .client-domain-head small { display: none; }
+  #tng-unified-gateway .b-client { top: 22%; left: 3%; width: 9%; gap: 5px; }
+  #tng-unified-gateway .b-client-platform { width: 50px; transform: none; }
+  #tng-unified-gateway .b-client strong { font-size: 9px; white-space: nowrap; }
+  #tng-unified-gateway .b-flow-label, #tng-unified-gateway .c-proof, #tng-unified-gateway #c-output { visibility: hidden; }
+  #tng-unified-gateway .x-port { left: calc(25% - 61px) !important; width: 57px; padding: 3px 1px; gap: 1px; font-size: 9px; }
+  #tng-unified-gateway #x-send-port { top: 21% !important; }
+  #tng-unified-gateway #x-receive-port { top: 29% !important; }
+  #tng-unified-gateway .v-client-workbench { left: 3%; width: 21%; top: 40%; height: 31%; padding: 4px; }
+  #tng-unified-gateway .v-client-rail .b-micro { min-height: 23px; padding: 1px; }
+  #tng-unified-gateway .v-client-rail .b-micro strong { font-size: 9px; }
+  #tng-unified-gateway .v-client-rail .b-micro small { font-size: 8px; }
+  #tng-unified-gateway .c-world .c-log:not(.expanded) { inset: 77% 2% 6px; width: auto; height: auto; }
+  #tng-unified-gateway .c-world .m-tee-zone { top: 17%; }
+  #tng-unified-gateway .c-world .b-workbench { top: 52%; height: 56px; padding: 3px 5px; }
+  #tng-unified-gateway .c-world .b-workbench-head { height: 13px; margin-bottom: 2px; }
+  #tng-unified-gateway .c-world .c-tee-rail { height: 30px; grid-auto-rows: 30px; }
+  #tng-unified-gateway .c-world .b-micro { min-height: 0; }
+  #tng-unified-gateway .c-world .b-core { width: 23px; }
+  #tng-unified-gateway .c-world .b-core svg { width: 15px; height: 15px; }
+  #tng-unified-gateway .c-world .b-station:is(.exit,.output) { top: auto; bottom: calc(3.5% + 7px); }
+  #tng-unified-gateway .c-world .tee-zone-head { top: 5px; }
+  #tng-unified-gateway .tee-zone-subtitle { display: none; }
+}
+@media (max-width: 650px) {
+  #tng-unified-gateway .b-tee-header .v-tpcm { --chip-size: 22px; }
+  #tng-unified-gateway #v-chip strong { font-size: 9px; }
+  #tng-unified-gateway #v-chip strong span { display: none; }
+  #tng-unified-gateway #v-chip small { font-size: 8px; }
+  #tng-unified-gateway #c-tee-trust { max-width: 88px; }
+  #tng-unified-gateway .c-world .b-station:is(.exit,.output) { top: auto; bottom: calc(3.5% + 6px); }
+}
+@media (min-width: 651px) and (max-width: 900px) {
+  #tng-unified-gateway .b-laptop, #tng-unified-gateway .b-client-platform { transform: none; }
+  #tng-unified-gateway .v-client-workbench { min-height: 0; }
+}
+@media (max-width: 650px) {
+  #tng-unified-gateway .c-world .b-workbench { top: 59.5%; height: 49px; padding: 3px 4px; }
+  #tng-unified-gateway .c-world .b-workbench-head { height: 13px; margin-bottom: 2px; }
+  #tng-unified-gateway .c-world .c-tee-rail { height: 26px; grid-auto-rows: 26px; }
+  #tng-unified-gateway .c-world .b-workbench .b-micro { min-height: 0; padding: 1px 2px; }
+}
+</style>
+<script id="tpm-platform-position">
+(() => {
+  const tee = document.querySelector('#b-tee');
+  const header = tee.querySelector('.b-tee-header');
+  const tpm = tee.querySelector('#v-tpcm');
+  const svg = tee.querySelector('#tpm-measure-links');
+  const cpu = tee.querySelector('.m-cpu-zone');
+  const gpu = tee.querySelector('.m-gpu-zone');
+  let pending = false;
+
+  function draw() {
+    pending = false;
+    const frame = svg.getBoundingClientRect();
+    if (!frame.width || !frame.height) return;
+    const left = cpu.getBoundingClientRect();
+    const right = gpu.getBoundingClientRect();
+    const middle = (left.right + right.left) / 2;
+    const headerBox = header.getBoundingClientRect();
+    tpm.style.setProperty('--measure-x', (100 * (middle - headerBox.left) / headerBox.width) + '%');
+    const face = tpm.querySelector('.v-chip-face').getBoundingClientRect();
+    const x = middle - frame.left;
+    const y = face.bottom - frame.top;
+    const inset = Math.min(46, right.width * .16);
+    svg.setAttribute('viewBox', `0 0 ${frame.width} ${frame.height}`);
+
+    function connect(side, endX, endY, direction) {
+      const start = x + direction * face.width * .22;
+      const midY = y + (endY - y) * .52;
+      svg.querySelector('path.' + side).setAttribute('d',
+        `M ${start} ${y} C ${start} ${midY}, ${endX} ${midY}, ${endX} ${endY}`);
+      const socket = svg.querySelector('circle.' + side);
+      socket.setAttribute('cx', endX);
+      socket.setAttribute('cy', endY);
+    }
+    connect('cpu', left.right - inset - frame.left, left.top - frame.top, -1);
+    connect('gpu', right.left + inset - frame.left, right.top - frame.top, 1);
+    const halfPanel = Math.min(306, window.innerWidth - 24) / 2;
+    const panelCenter = Math.max(halfPanel + 8, Math.min(middle, window.innerWidth - halfPanel - 8));
+    tpm.style.setProperty('--panel-shift', (panelCenter - face.left) + 'px');
+  }
+
+  function schedule() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(draw);
+  }
+  const resize = new ResizeObserver(schedule);
+  for (const element of [header, cpu, gpu, tee]) resize.observe(element);
+  new MutationObserver(schedule).observe(tee.closest('#c-world'), {
+    attributes: true, attributeFilter: ['class']
+  });
+  window.addEventListener('resize', schedule);
+  schedule();
 })();
 </script>
 <style id="embedded-security-demo">
 html,body{margin:0;padding:0;background:#fff;overflow-x:hidden}
 #demo-shell{max-width:none}
 #tng-unified-gateway{border:0;border-radius:0;background:#fff}
-#tng-unified-gateway .c-windowbar,#tng-unified-gateway .c-sidebar,#tng-unified-gateway #c-tabs,#tng-unified-gateway .unified-mobile-nav,#tng-unified-gateway .c-footnote button{display:none!important}
+#tng-unified-gateway .c-windowbar,#tng-unified-gateway .c-sidebar,#tng-unified-gateway #c-tabs,#tng-unified-gateway .unified-mobile-nav{display:none!important}
 #tng-unified-gateway .c-shell{display:block}
 #tng-unified-gateway .c-main{padding:0}
 #tng-unified-gateway .c-content{border:0;border-radius:0;box-shadow:none}
 #tng-unified-gateway #c-page-trust{padding:0}
-/* Use the space under the diagram for a stable log area. */
-#tng-unified-gateway .demo-stage {
-  position: relative;
-  padding-bottom: 60px;
-}
-#tng-unified-gateway .c-log:not(.expanded) {
-  inset: auto 2% 6px;
+/* At 77% the remaining band needs room for the header and both event rows. */
+#tng-unified-gateway .c-world { min-height: 575px; }
+#tng-unified-gateway .c-world .c-log:not(.expanded) {
+  inset: 77% 2% 6px;
   width: auto;
-  height: 126px;
-  border-radius: 10px;
-  box-shadow: 0 3px 15px #477db114;
+  height: auto;
 }
 #tng-unified-gateway #c-log-summary {
   flex: 1 1 auto;
-}
-@media (min-width: 651px) and (max-width: 900px) {
-  #tng-unified-gateway .demo-stage {
-    padding-bottom: 96px;
-  }
-}
-@media (max-width: 650px) {
-  #tng-unified-gateway .demo-stage {
-    padding-bottom: 32px;
-  }
 }
 #tng-unified-gateway #c-log-summary,
 #tng-unified-gateway #c-detail-content {
@@ -21177,19 +21362,19 @@ html,body{margin:0;padding:0;background:#fff;overflow-x:hidden}
   min-width: 0;
   overflow: visible;
 }
-#tng-unified-gateway .demo-disclaimer{margin:0 0 6px;padding:7px 10px;border:1px solid #cae1f9;border-radius:6px;background:#f1f8ff;color:#4a719d;font-size:11px;line-height:1.5}
-#tng-unified-gateway .demo-api-node{position:absolute;z-index:7;left:19%;top:4%;padding:4px 7px;border:1px solid #c6def8;border-radius:6px;background:#fff;color:#4b83bf;box-shadow:0 3px 9px #4b86ba18;font-size:9px;line-height:1.35;text-align:center}
-#tng-unified-gateway .demo-api-node strong,#tng-unified-gateway .demo-api-node small{display:block;white-space:nowrap}
-#tng-unified-gateway .demo-api-node small{font-size:9px;color:#83a2c5}
-#tng-unified-gateway .demo-api-actions{display:none;position:absolute;z-index:12;left:19%;top:10%;padding:7px;background:#fff;border:1px solid #8ebef4;border-radius:7px;box-shadow:0 4px 14px #4a8cce33;color:#477fb9;font-size:10px}
-#tng-unified-gateway .demo-api-actions strong,#tng-unified-gateway .demo-api-actions button{display:block;white-space:nowrap}
-#tng-unified-gateway .demo-api-actions button{padding:3px 5px;color:#7198bf}
-#tng-unified-gateway .demo-api-actions button.current{background:#eaf4ff;color:#1674d2;border-radius:4px}
-#tng-unified-gateway #c-world[data-api-action=yes] .demo-api-actions{display:block}
-#tng-unified-gateway #c-world[data-api-action=yes] #b-workbench{visibility:hidden}
-#tng-unified-gateway #c-world[data-api-action=yes] .b-station.gate{opacity:.35}
+/* Make selects look the same in the embedded WebKit view and the browser prototype. */
+#tng-unified-gateway .c-toolbar select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 21px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #385a83 50%),
+    linear-gradient(135deg, #385a83 50%, transparent 50%);
+  background-position: right 13px center, right 8px center;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
 #tng-unified-gateway.c-focused{position:fixed;inset:0;width:100%;height:100%;z-index:1000;overflow:auto;background:#fff}
-@media(max-width:700px){#tng-unified-gateway .demo-api-node{left:23%;top:2%}#tng-unified-gateway .demo-api-actions{left:23%;top:8%}}
 </style>
 </body>
 </html>
