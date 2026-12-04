@@ -1,0 +1,27 @@
+frontend/.prettierignore
+  s_2f32ff4e1b6707::t_93735fd10e1bd3 1-2
+  s_2f32ff4e1b6707::t_374017d0cc1404 3-6
+frontend/package.json
+  s_2f32ff4e1b6707::t_38a5e86c667608 26
+frontend/.prettierrc
+  s_2f32ff4e1b6707::t_1c1f30fd4db488 1-6
+  s_2f32ff4e1b6707::t_f47179d7084b47 7
+frontend/package-lock.json
+  s_2f32ff4e1b6707::t_b8743c5c723920 22,3092-3107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7e9ac57ab4de0b7952b59b39f4cb196b3bb00a7a",
+  "prompts": {},
+  "sessions": {
+    "s_2f32ff4e1b6707": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "7532f5f7-ed0c-45b3-8948-688113160d0f",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}
