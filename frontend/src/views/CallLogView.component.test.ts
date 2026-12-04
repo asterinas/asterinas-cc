@@ -232,7 +232,7 @@ describe("本机调用日志", () => {
     const wrapper = mount(CallLogView); await flushPromises();
     await wrapper.get('[data-test="records-tab"]').trigger('click');
     const list = wrapper.get('tbody');
-    expect(list.text()).toContain("密态网关处理失败");
+    expect(list.text()).toContain("密态网关返回错误");
     expect(list.text()).not.toContain(raw);
     await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
     const detail = wrapper.get('[role="dialog"]');
@@ -251,6 +251,40 @@ describe("本机调用日志", () => {
     expect(detail.text()).toContain("HttpCipherTextBadResponse");
     expect(detail.get('.metric-note').text()).toBe("错误摘要 · " + raw);
     expect(detail.find('details').exists()).toBe(false);
+    wrapper.unmount();
+  });
+  it.each([
+    { http_status: 400, error_code: "400", error_message: "1 validation error: thinking.budget_tokens must be less than max_tokens" },
+    { http_status: 200, error_code: "provider_unavailable", error_message: "The upstream service is unavailable" },
+    { http_status: 502, error_code: null, error_message: null },
+    { http_status: 200, error_code: null, error_message: null },
+  ])("收到 TNG 的错误响应时使用统一摘要（HTTP $http_status，错误码 $error_code）", async (error) => {
+    const failed = { ...record, ...error, status: "failure" };
+    mocks.listCalls.mockResolvedValue({ items: [failed], total: 1 });
+    mocks.getCall.mockResolvedValueOnce(failed);
+    const wrapper = mount(CallLogView); await flushPromises();
+    await wrapper.get('[data-test="records-tab"]').trigger('click');
+    expect(wrapper.get('tbody .badge + small').text()).toBe("密态网关返回错误");
+    await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
+    const detail = wrapper.get('[role="dialog"]');
+    const statusField = detail.findAll('.detail-grid > div').find(field => field.get('small').text() === "HTTP 状态");
+    expect(statusField?.get('strong').text()).toBe(String(error.http_status));
+    if (error.error_message) {
+      expect(detail.get('.metric-note').text()).toBe("错误摘要 · " + error.error_message);
+    }
+    wrapper.unmount();
+  });
+  it.each([
+    { http_status: null, error_code: "client_tng_connection_failed", error_message: "无法向本机 TNG 发送请求", summary: "连接 TNG 失败" },
+    { http_status: 200, error_code: "client_response_delivery_failed", error_message: "响应未完整返回", summary: "响应未完整返回" },
+    { http_status: 200, error_code: "client_response_delivery_failed", error_message: "响应无法解析", summary: "响应无法解析" },
+    { http_status: 200, error_code: "client_request_failed", error_message: "未知错误", summary: "未知异常" },
+    { http_status: null, error_code: null, error_message: null, summary: "未知异常" },
+  ])("保留代理感知的列表短文案（$summary）", async ({ summary, ...error }) => {
+    mocks.listCalls.mockResolvedValue({ items: [{ ...record, ...error, status: "failure" }], total: 1 });
+    const wrapper = mount(CallLogView); await flushPromises();
+    await wrapper.get('[data-test="records-tab"]').trigger('click');
+    expect(wrapper.get('tbody .badge + small').text()).toBe(summary);
     wrapper.unmount();
   });
   it("已有的响应超时记录分别展示列表摘要和检测事实", async () => {
@@ -363,7 +397,7 @@ describe("本机调用日志", () => {
       '全部调用结果', '成功', '失败', '主动取消', '进行中',
     ]);
     expect(wrapper.findAll('tbody .badge').map(badge => badge.text())).toEqual(['失败', '结果未知']);
-    expect(wrapper.get('tbody').text()).toContain('响应缺少正常结束事件');
+    expect(wrapper.get('tbody').text()).toContain('响应未完整返回');
     mocks.listCalls.mockResolvedValueOnce({ items: [interrupted], total: 1 });
     await select.setValue('failure'); await flushPromises();
     expect(mocks.listCalls.mock.calls.at(-1)?.[0].status).toBe('failure');
@@ -398,11 +432,11 @@ describe("本机调用日志", () => {
     expect(failed.text()).toContain("加载失败"); failed.unmount();
   });
   it("在列表展示请求 ID、失败摘要、窗口统计和条目范围", async () => {
-    mocks.listCalls.mockResolvedValueOnce({ items: [{ ...record, status: 'failure', error_code: '503', error_message: '上游返回 HTTP 503' }], total: 35, window_total: 50, window_success: 40, window_failure: 8 });
+    mocks.listCalls.mockResolvedValueOnce({ items: [{ ...record, status: 'failure', http_status: 503, error_code: '503', error_message: '上游返回 HTTP 503' }], total: 35, window_total: 50, window_success: 40, window_failure: 8 });
     mocks.getCallPerformance.mockResolvedValueOnce({ success: 40, failure: 8, cancelled: 2, running: 0, unknown: 0, success_rate: 83.33, ttft: { samples: 0, p50: null, p95: null }, proxy_tps: { samples: 0, p50: null, p95: null }, proxy_itl: { samples: 0, p50: null, p95: null }, buckets: [] });
     const wrapper = mount(CallLogView); await flushPromises();
     expect(wrapper.text()).toContain('local-123');
-    expect(wrapper.text()).toContain('上游返回 HTTP 503');
+    expect(wrapper.text()).toContain('密态网关返回错误');
     expect(wrapper.text()).toContain('50');
     expect(wrapper.text()).toContain('40');
     expect(wrapper.text()).toContain('8');

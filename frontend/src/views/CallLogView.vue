@@ -180,36 +180,27 @@ function callResult(record: CallRecord): CallRecord["status"] {
   if (record.status !== "interrupted") return record.status;
   return record.error_code === "process_stopped" ? "unknown" : "failure";
 }
-const tngInferenceErrorCodes = new Set([
-  "BadExpireTimeStamp",
-  "Base64DecodeError",
-  "BhttpError",
-  "ClaimsEncodeError",
-  "ClientGenerateClientKeyFailed",
-  "ClientRequestKeyConfigFailed",
-  "ClientSelectHpkeConfigurationFailed",
-  "CreateOHttpClientFailed",
-  "EvidenceVerifyError",
-  "HttpCipherTextBadResponse",
-  "HttpCipherTextForwardError",
-  "InvalidHttpResponse",
-  "InvalidOHttpResponse",
-  "InvalidParameter",
-  "MetadataEncodeError",
-  "MetadataTooLong",
-  "OhttpError",
-  "ShouldRequestNewKeyConfigFromServerError",
-  "TngEvidenceDecodeError",
-  "TngTokenDecodeError",
-]);
 function callErrorSummary(record: CallRecord, view: "list" | "detail"): string {
   if (record.error_code === "client_response_wait_failed") {
     return view === "list" ? "响应超时" : "本地代理连续 60 秒未收到响应数据";
   }
-  if (view === "list" && tngInferenceErrorCodes.has(record.error_code ?? "")) {
-    return "密态网关处理失败";
+  if (view === "detail" || callResult(record) === "unknown") {
+    return record.error_message ?? "未知错误";
   }
-  return record.error_message ?? "未知错误";
+  switch (record.error_code) {
+    case "client_tng_connection_failed":
+      return "连接 TNG 失败";
+    case "client_response_delivery_failed":
+      return record.error_message === "响应无法解析" ? "响应无法解析" : "响应未完整返回";
+    case "client_request_failed":
+      return "未知异常";
+  }
+  if (record.status === "interrupted") return "响应未完整返回";
+  // Locally detected failures have reserved codes. Other HTTP-backed failures
+  // reflect an error response from TNG, including explicit protocol errors on HTTP 200.
+  return record.status === "failure" && record.http_status != null
+    ? "密态网关返回错误"
+    : "未知异常";
 }
 
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -1121,6 +1112,12 @@ td small {
   margin-top: 3px;
   color: #a0b1c8;
   font-size: 10px;
+}
+
+td .badge + small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 td code {
