@@ -1,6 +1,7 @@
 confidential-inference-core/src/call_observer.rs
   s_2f32ff4e1b6707::t_66b0b286d4e630 350-352
   s_2f32ff4e1b6707::t_9ed50c4688c33c 353-361,364-374,389-390,392,399,413-423,428-429
+  s_2f32ff4e1b6707::t_8ae585351d5585 378-385,387-388,391,393-398,400-402,406-410,425
 src/resources.rs
   s_2f32ff4e1b6707::t_b75d31b7f0c0d5 1-120
   s_2f32ff4e1b6707::t_9ed50c4688c33c 121
@@ -66,6 +67,14 @@ src/commands/call_log.rs
   s_2f32ff4e1b6707::t_b2d7b8b5e4bcae 1-67
 openspec/changes/archive/2026-12-04-backend-runtime-hardening/.openspec.yaml
   s_2f32ff4e1b6707::t_7f0a05aeec1eeb 1-2
+openspec/changes/archive/2026-12-04-backend-runtime-hardening/design.md
+  s_2f32ff4e1b6707::t_0ea7d96f1388d5 1-98
+openspec/changes/archive/2026-12-04-backend-runtime-hardening/tasks.md
+  s_2f32ff4e1b6707::t_0ea7d96f1388d5 1-31
+openspec/changes/archive/2026-12-04-backend-runtime-hardening/proposal.md
+  s_2f32ff4e1b6707::t_0ea7d96f1388d5 1-28
+openspec/changes/archive/2026-12-04-backend-runtime-hardening/specs/gui-shell/spec.md
+  s_2f32ff4e1b6707::t_0ea7d96f1388d5 1-22
 ---
 {
   "schema_version": "authorship/3.0.0",
