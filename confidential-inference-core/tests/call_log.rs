@@ -500,7 +500,7 @@ fn reopens_dead_process_calls_with_unknown_result_without_touching_live_calls() 
 }
 
 #[test]
-fn cleans_expired_finished_calls_on_startup_but_keeps_running_and_recent() {
+fn cleans_expired_calls_by_start_time_regardless_of_status() {
     let path = temporary_db();
     let log = CallLog::open(&path).unwrap();
     let now = SystemTime::now()
@@ -508,7 +508,7 @@ fn cleans_expired_finished_calls_on_startup_but_keeps_running_and_recent() {
         .unwrap()
         .as_millis() as i64;
     let day = 24 * 60 * 60 * 1000;
-    for id in ["1", "2", "3", "4", "5"] {
+    for id in ["1", "2", "3", "4", "5", "6"] {
         start_fixture(
             &log,
             &id,
@@ -553,36 +553,68 @@ fn cleans_expired_finished_calls_on_startup_but_keeps_running_and_recent() {
     )
     .unwrap();
     conn.execute(
-        "UPDATE calls SET started_at_epoch_ms=?1,status='5',finished_at_epoch_ms=NULL WHERE id='5'",
+        "UPDATE calls SET started_at_epoch_ms=?1,status='unknown',finished_at_epoch_ms=NULL WHERE id='5'",
         [now - 31 * day],
     )
     .unwrap();
     drop(conn);
     let reopened = CallLog::open(&path).unwrap();
     reopened.flush().unwrap();
-    assert!(reopened.get("1").unwrap().is_none());
-    assert!(reopened.get("5").unwrap().is_none());
-    for id in ["2", "3", "4"] {
-        assert!(reopened.get(id).unwrap().is_some(), "{id} should remain");
+    for id in ["1", "3", "4", "5"] {
+        assert!(reopened.get(id).unwrap().is_none(), "{id} should expire");
     }
+    assert_eq!(reopened.get("2").unwrap().unwrap().status, "success");
+    assert_eq!(reopened.get("6").unwrap().unwrap().status, "running");
+
+    log.finish(CallUpdate {
+        id: "3".into(),
+        status: "success".into(),
+        finished_at_ms: now,
+        http_status: Some(200),
+        input_tokens: None,
+        output_tokens: None,
+        error_code: None,
+        error_message: None,
+        observation: CallObservation::default(),
+    })
+    .unwrap();
+    log.flush().unwrap();
+    assert!(log.get("3").unwrap().is_none());
+    assert_eq!(log.status().write_failures, 0);
 }
 
 #[test]
-fn expired_records_are_removed_in_multiple_background_batches() {
+fn shrinking_retention_cleans_multiple_batches_without_reopening() {
     let path = temporary_db();
-    let log = CallLog::open(&path).unwrap();
+    let log = CallLog::open_with_retention_days(&path, Some(60)).unwrap();
     log.flush().unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let day = 24 * 60 * 60 * 1000;
     let mut conn = rusqlite::Connection::open(&path).unwrap();
     let tx = conn.transaction().unwrap();
-    for _ in 0..505 {
-        tx.execute("INSERT INTO calls (api_path,is_stream,started_at_epoch_ms,status,finished_at_epoch_ms) VALUES ('/v1/messages',0,0,'success',0)", []).unwrap();
+    for age in std::iter::repeat_n(40, 505).chain([6]) {
+        tx.execute(
+            "INSERT INTO calls (api_path,is_stream,started_at_epoch_ms,status) VALUES ('/v1/messages',0,?1,'running')",
+            [now - age * day],
+        ).unwrap();
     }
     tx.commit().unwrap();
     drop(conn);
-    let reopened = CallLog::open(&path).unwrap();
+
+    let reopened = CallLog::open_with_retention_days(&path, Some(60)).unwrap();
+    reopened.flush().unwrap();
+    assert_eq!(reopened.list(&CallFilter::default()).unwrap().total, 506);
+    assert!(reopened.set_retention_days(Some(6)).is_err());
+    reopened.set_retention_days(Some(7)).unwrap();
+    reopened.flush().unwrap();
+    assert_eq!(reopened.list(&CallFilter::default()).unwrap().total, 6);
+
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
     loop {
-        if reopened.list(&CallFilter::default()).unwrap().total == 0 {
+        if reopened.list(&CallFilter::default()).unwrap().total == 1 {
             break;
         }
         assert!(
@@ -591,6 +623,34 @@ fn expired_records_are_removed_in_multiple_background_batches() {
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    assert!(reopened.get("506").unwrap().is_some());
+}
+
+#[test]
+fn disabled_cleanup_preserves_old_records_and_reenabling_cleans_them() {
+    let path = temporary_db();
+    let log = CallLog::open_with_retention_days(&path, None).unwrap();
+    start_fixture(
+        &log,
+        "1",
+        CallStart {
+            model: None,
+            api_path: "/v1/messages".into(),
+            stream: false,
+            started_at_ms: 0,
+        },
+    )
+    .unwrap();
+    log.flush().unwrap();
+    drop(log);
+
+    let reopened = CallLog::open_with_retention_days(&path, None).unwrap();
+    reopened.flush().unwrap();
+    assert!(reopened.get("1").unwrap().is_some());
+
+    reopened.set_retention_days(Some(7)).unwrap();
+    reopened.flush().unwrap();
+    assert!(reopened.get("1").unwrap().is_none());
 }
 
 #[test]

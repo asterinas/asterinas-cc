@@ -11,6 +11,7 @@ import {
   InputGroup,
   InputNumber,
   InputPassword,
+  Modal,
   RadioButton,
   RadioGroup,
   Select,
@@ -49,6 +50,8 @@ vi.mock("ant-design-vue", async () => {
 
 const tauriMocks = vi.hoisted(() => ({
   appInfo: vi.fn(),
+  getCallLogCleanupSettings: vi.fn(),
+  saveCallLogCleanupSettings: vi.fn(),
   openDataDirectory: vi.fn(),
   configureCacheSalt: vi.fn(),
   currentCacheSalt: vi.fn(),
@@ -93,6 +96,7 @@ const globalComponents = {
     "a-input-group": InputGroup,
     "a-input-number": InputNumber,
     "a-input-password": InputPassword,
+    "a-modal": Modal,
     "a-radio-button": RadioButton,
     "a-radio-group": RadioGroup,
     "a-select": Select,
@@ -130,6 +134,8 @@ beforeEach(() => {
   markSaved();
   cacheSalt.value = { ...DEFAULT_CACHE_SALT };
   tauriMocks.appInfo.mockResolvedValue({ version: "0.0.0-test", os: "Linux" });
+  tauriMocks.getCallLogCleanupSettings.mockResolvedValue({ enabled: true, retentionDays: 30 });
+  tauriMocks.saveCallLogCleanupSettings.mockResolvedValue(undefined);
   tauriMocks.getStatus.mockResolvedValue(statusReport);
   tauriMocks.getOutput.mockResolvedValue([]);
   tauriMocks.configureCacheSalt.mockResolvedValue(undefined);
@@ -148,6 +154,82 @@ async function selectSaltMode(wrapper: ReturnType<typeof mount>, mode: string) {
 }
 
 describe("SettingsView TNG 配置布局与默认值", () => {
+  it("修改日志保留天数时先确认，取消恢复原值", async () => {
+    const wrapper = await mountView();
+    await selectSaltMode(wrapper, "ignore");
+    const card = wrapper.get(".feature-card");
+    const input = card.get('[aria-label="客户端调用日志保存时间"]');
+    expect((input.element as HTMLInputElement).value).toBe("30");
+    expect(card.find('[data-test="save-call-log-retention"]').exists()).toBe(false);
+    expect(card.text()).not.toContain("至少保留 7 天");
+
+    await input.setValue("7");
+    expect(tauriMocks.saveCallLogCleanupSettings).not.toHaveBeenCalled();
+    await input.trigger("blur");
+    const modal = wrapper.getComponent(Modal);
+    expect(modal.props("open")).toBe(true);
+    expect(modal.text()).toContain("分批删除");
+    expect(tauriMocks.saveCallLogCleanupSettings).not.toHaveBeenCalled();
+    await modal.get(".ant-modal-footer button:not(.ant-btn-primary)").trigger("click");
+    expect((input.element as HTMLInputElement).value).toBe("30");
+
+    await input.setValue("7");
+    await input.trigger("keydown", { key: "Enter", which: 13 });
+    expect(modal.props("open")).toBe(true);
+    await modal.get(".ant-modal-footer .ant-btn-primary").trigger("click");
+    await flushPromises();
+
+    expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenCalledTimes(1);
+    expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenCalledWith({
+      enabled: true, retentionDays: 7,
+    });
+    expect(modal.props("open")).toBe(false);
+    expect((input.element as HTMLInputElement).value).toBe("7");
+    wrapper.unmount();
+  });
+
+  it("无文字清理开关可以在开启弹窗修改天数，确认后才生效", async () => {
+    const wrapper = await mountView();
+    const card = wrapper.get(".feature-card");
+    const toggle = card.get('[aria-label="客户端调用日志清理"]');
+
+    await toggle.trigger("click");
+    const modal = wrapper.getComponent(Modal);
+    expect(modal.props("open")).toBe(true);
+    expect(modal.text()).toContain("停止自动清理");
+    expect(toggle.attributes("aria-checked")).toBe("true");
+    expect(tauriMocks.saveCallLogCleanupSettings).not.toHaveBeenCalled();
+    await modal.get(".ant-modal-footer .ant-btn-primary").trigger("click");
+    await flushPromises();
+    expect(toggle.attributes("aria-checked")).toBe("false");
+    expect(card.find('[aria-label="客户端调用日志保存时间"]').exists()).toBe(false);
+    expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenLastCalledWith({
+      enabled: false, retentionDays: 30,
+    });
+
+    await toggle.trigger("click");
+    const daysInput = modal.get('[aria-label="日志保留天数"]');
+    const confirm = modal.get(".ant-modal-footer .ant-btn-primary");
+    expect((daysInput.element as HTMLInputElement).value).toBe("30");
+    await daysInput.setValue("");
+    expect(confirm.attributes("disabled")).toBeDefined();
+    await daysInput.setValue("6");
+    expect(confirm.attributes("disabled")).toBeDefined();
+    await daysInput.setValue("14");
+    expect(confirm.attributes("disabled")).toBeUndefined();
+    expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenCalledTimes(1);
+    await confirm.trigger("click");
+    await flushPromises();
+
+    const input = card.get('[aria-label="客户端调用日志保存时间"]');
+    expect((input.element as HTMLInputElement).value).toBe("14");
+    expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenLastCalledWith({
+      enabled: true, retentionDays: 14,
+    });
+    expect(toggle.text()).toBe("");
+    wrapper.unmount();
+  });
+
   it("从客户端信息打开数据目录，无需解锁配置", async () => {
     tauriMocks.openDataDirectory.mockResolvedValueOnce(undefined);
     const wrapper = await mountView();
@@ -418,11 +500,11 @@ describe("密态推理缓存盐配置", () => {
     wrapper.unmount();
   });
 
-  it("刷新设置的单位与输入框同一行，用正常字号与颜色，说明文案已移除", async () => {
+  it("刷新和保留期限的单位与输入框同一行，沿用表单字号与颜色", async () => {
     const wrapper = await mountView();
 
     const units = wrapper.findAll(".salt-unit");
-    expect(units.map((unit) => unit.text())).toEqual(["分钟", "个请求"]);
+    expect(units.map((unit) => unit.text())).toEqual(["分钟", "个请求", "天"]);
     for (const unit of units) {
       expect(unit.classes()).not.toContain("small-text");
       expect(unit.element.closest(".salt-refresh-row")).not.toBeNull();

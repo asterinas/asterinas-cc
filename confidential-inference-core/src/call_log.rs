@@ -1,4 +1,5 @@
 //! Client-local call metadata persistence with a single background writer.
+use jiff::Zoned;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,9 +17,10 @@ use crate::call_observer::ObservedResponse;
 use tokio::sync::oneshot;
 
 const NEW_RECORD_QUEUE_LIMIT: usize = 1024;
-const RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub const DEFAULT_RETENTION_DAYS: u32 = 30;
+pub const MIN_RETENTION_DAYS: u32 = 7;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH: usize = 500;
-const CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const ESTIMATED_FIRST_CHUNK_TOKENS: i64 = 1;
 const OUTPUT_USAGE_UNAVAILABLE: &str = "output_usage_unavailable";
 const OUTPUT_INTERVAL_UNAVAILABLE: &str = "output_interval_unavailable";
@@ -234,6 +236,7 @@ enum Command {
     ),
     Cancelled(String, i64),
     Finish(CallUpdate),
+    SetRetentionDays(Option<u32>, mpsc::Sender<()>),
     Flush(mpsc::Sender<()>),
 }
 
@@ -349,6 +352,16 @@ fn connect(path: &Path) -> Result<Connection, String> {
 
 impl CallLog {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
+        Self::open_with_retention_days(path, Some(DEFAULT_RETENTION_DAYS))
+    }
+
+    pub fn open_with_retention_days(
+        path: impl AsRef<Path>,
+        mut retention_days: Option<u32>,
+    ) -> Result<Self, String> {
+        if let Some(days) = retention_days {
+            validate_retention_days(days)?;
+        }
         let path = path.as_ref().to_path_buf();
         let mut random = [0u8; 16];
         getrandom::fill(&mut random).map_err(|_| "无法生成客户端日志采集标识".to_string())?;
@@ -380,10 +393,12 @@ impl CallLog {
         std::thread::Builder::new().name("call-log-writer".into()).spawn(move || {
             let mut next_cleanup = Instant::now();
             loop {
-                if Instant::now() >= next_cleanup {
-                    let delay = match clean_expired_calls(&conn) {
+                if let Some(days) = retention_days
+                    && Instant::now() >= next_cleanup
+                {
+                    let delay = match clean_expired_calls(&conn, days) {
                         Ok(count) if count == CLEANUP_BATCH => Duration::from_secs(1),
-                        Ok(_) => CLEANUP_INTERVAL,
+                        Ok(_) => delay_until_next_local_hour(&Zoned::now()),
                         Err(_) => {
                             thread_counters.failures.fetch_add(1, Ordering::Relaxed);
                             Duration::from_secs(60)
@@ -391,7 +406,12 @@ impl CallLog {
                     };
                     next_cleanup = Instant::now() + delay;
                 }
-                let command = match rx.recv_timeout(next_cleanup.saturating_duration_since(Instant::now())) {
+                let pending_command = if retention_days.is_some() {
+                    rx.recv_timeout(next_cleanup.saturating_duration_since(Instant::now()))
+                } else {
+                    rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+                };
+                let command = match pending_command {
                     Ok(command) => command,
                     Err(RecvTimeoutError::Timeout) => continue,
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -410,6 +430,16 @@ impl CallLog {
                             thread_counters.failures.fetch_add(1, Ordering::Relaxed);
                         }
                         let _ = done.send(result);
+                        Ok(())
+                    },
+                    Command::SetRetentionDays(days, applied) => {
+                        if let Some(days) = days
+                            && retention_days.is_none_or(|previous| days < previous)
+                        {
+                            next_cleanup = Instant::now();
+                        }
+                        retention_days = days;
+                        let _ = applied.send(());
                         Ok(())
                     },
                     Command::Flush(done) => { let _ = done.send(()); Ok(()) },
@@ -479,6 +509,17 @@ impl CallLog {
     pub fn finish(&self, call: CallUpdate) -> Result<(), String> {
         self.enqueue(Command::Finish(call))
     }
+    pub fn set_retention_days(&self, days: Option<u32>) -> Result<(), String> {
+        if let Some(days) = days {
+            validate_retention_days(days)?;
+        }
+        let (applied, result) = mpsc::channel();
+        self.enqueue(Command::SetRetentionDays(days, applied))?;
+        result
+            .recv()
+            .map_err(|_| "日志清理设置未应用，日志写入线程已停止".to_string())
+    }
+
     pub fn flush(&self) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         self.enqueue(Command::Flush(tx))?;
@@ -744,7 +785,8 @@ fn reserve_row(conn: &Connection, call: CallStart, source: &str) -> Result<Strin
 
 fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<()> {
     let observation = &call.observation;
-    let updated = conn.execute(
+    // The call may have expired while the request was still running.
+    conn.execute(
         "UPDATE calls SET
             status=CASE WHEN status='cancelled' THEN status ELSE ?2 END,
             finished_at_epoch_ms=CASE WHEN status='cancelled' THEN finished_at_epoch_ms ELSE ?3 END,
@@ -765,12 +807,8 @@ fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<
             observation.first_output_ms,
             observation.last_output_ms,
         ],
-    )?;
-    if updated == 1 {
-        Ok(())
-    } else {
-        Err(rusqlite::Error::QueryReturnedNoRows)
-    }
+    )
+    .map(|_| ())
 }
 
 const SCHEMA: &str = "
@@ -838,16 +876,112 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CallRecord> {
     })
 }
 
+pub fn validate_retention_days(days: u32) -> Result<(), String> {
+    if days < MIN_RETENTION_DAYS {
+        return Err(format!("调用日志最少保留 {MIN_RETENTION_DAYS} 天"));
+    }
+    Ok(())
+}
+
+fn delay_until_next_local_hour(now: &Zoned) -> Duration {
+    let hour = Duration::from_secs(3600);
+    let elapsed_in_hour = |local: &Zoned| {
+        Duration::new(
+            local.minute() as u64 * 60 + local.second() as u64,
+            local.subsec_nanosecond() as u32,
+        )
+    };
+    let zone = now.time_zone();
+    let mut delay = hour - elapsed_in_hour(now);
+    // A clock transition can skip or repeat the candidate local hour.
+    for transition in zone.following(now.timestamp()) {
+        let timestamp = transition.timestamp();
+        let until_transition = timestamp.duration_since(now.timestamp()).unsigned_abs();
+        if until_transition > delay {
+            break;
+        }
+        let elapsed = elapsed_in_hour(&timestamp.to_zoned(zone.clone()));
+        if elapsed.is_zero() {
+            return until_transition;
+        }
+        delay = until_transition + (hour - elapsed);
+    }
+    delay
+}
+
+#[cfg(test)]
+mod cleanup_schedule_tests {
+    use super::{Arc, CallLog, Counters, Duration, SendTokens, delay_until_next_local_hour, mpsc};
+
+    #[test]
+    fn changing_retention_waits_until_the_writer_handles_the_command() {
+        let (tx, commands) = mpsc::channel();
+        let log = CallLog {
+            path: Default::default(),
+            tx,
+            counters: Arc::new(Counters::default()),
+            source_marker: Arc::from("test"),
+            client_sends: Arc::new(SendTokens::default()),
+        };
+        let (result, results) = mpsc::channel();
+        let change = std::thread::spawn(move || {
+            result.send(log.set_retention_days(None)).unwrap();
+        });
+        let command = commands.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(
+            results.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+
+        drop(command);
+        assert!(results.recv_timeout(Duration::from_secs(2)).unwrap().is_err());
+        change.join().unwrap();
+    }
+
+    #[test]
+    fn cleanup_schedule_waits_for_the_next_local_hour() {
+        for (now, expected) in [
+            (
+                "2026-12-04T14:58:37.250+08:00[Asia/Shanghai]",
+                Duration::from_millis(82_750),
+            ),
+            (
+                "2026-12-04T15:00:00+08:00[Asia/Shanghai]",
+                Duration::from_secs(3600),
+            ),
+            (
+                "2026-12-04T14:45:00+05:45[Asia/Kathmandu]",
+                Duration::from_secs(900),
+            ),
+        ] {
+            let now = now.parse().unwrap();
+            assert_eq!(delay_until_next_local_hour(&now), expected);
+        }
+    }
+
+    #[test]
+    fn cleanup_schedule_accounts_for_local_clock_transitions() {
+        for (now, expected_minutes) in [
+            ("2026-03-08T01:50:00-05:00[America/New_York]", 10),
+            ("2026-11-01T01:50:00-04:00[America/New_York]", 10),
+            ("2026-10-04T01:50:00+10:30[Australia/Lord_Howe]", 40),
+        ] {
+            let now = now.parse().unwrap();
+            assert_eq!(delay_until_next_local_hour(&now), Duration::from_secs(expected_minutes * 60));
+        }
+    }
+}
+
 // Delete only a bounded batch on the writer thread, keeping the proxy independent of SQLite.
-fn clean_expired_calls(conn: &Connection) -> Result<usize, String> {
+fn clean_expired_calls(conn: &Connection, retention_days: u32) -> Result<usize, String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_millis()
         .min(i64::MAX as u128) as i64;
     conn.execute(
-        "DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE status != 'running' AND COALESCE(finished_at_epoch_ms, started_at_epoch_ms) < ?1 ORDER BY COALESCE(finished_at_epoch_ms, started_at_epoch_ms) LIMIT ?2)",
-        params![now.saturating_sub(RETENTION_MS), CLEANUP_BATCH as i64],
+        "DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE started_at_epoch_ms < ?1 ORDER BY started_at_epoch_ms LIMIT ?2)",
+        params![now.saturating_sub(i64::from(retention_days) * DAY_MS), CLEANUP_BATCH as i64],
     ).map_err(|e| e.to_string())
 }
 

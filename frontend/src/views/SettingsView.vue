@@ -9,6 +9,7 @@ import { parse } from "../configmodel";
 import {
   pickLogPath, exportTngLog, pickImportPath, pickExportPath,
   importConfig, exportConfig, appInfo, openDataDirectory,
+  getCallLogCleanupSettings, saveCallLogCleanupSettings, type CallLogCleanupSettings,
 } from "../tauri";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
@@ -62,6 +63,85 @@ const saltCountThreshold = computed({
     commitCacheSalt({ countThreshold: normalizeCountThreshold(value) }),
 });
 
+const MIN_CALL_LOG_RETENTION_DAYS = 7;
+const retentionDays = ref<number | null>(null);
+const savedCleanup = ref<CallLogCleanupSettings | null>(null);
+const pendingCleanup = ref<{ enabled: boolean; retentionDays: number | null } | null>(null);
+const savingCleanup = ref(false);
+const cleanupEnabled = computed(() => savedCleanup.value?.enabled ?? true);
+const cleanupControlsDisabled = computed(() => !savedCleanup.value || pendingCleanup.value !== null);
+const enablingCleanup = computed(() => savedCleanup.value?.enabled === false &&
+  pendingCleanup.value?.enabled === true);
+
+function validRetentionDays(days: number | null): days is number {
+  return days !== null && Number.isInteger(days) &&
+    days >= MIN_CALL_LOG_RETENTION_DAYS && days <= 0xffff_ffff;
+}
+
+const cleanupConfirmation = computed(() => {
+  const saved = savedCleanup.value;
+  const pending = pendingCleanup.value;
+  if (!saved || !pending) return "";
+  if (!pending.enabled) return "确认后将停止自动清理，客户端会继续记录调用日志。";
+  if (enablingCleanup.value) return "至少保留 7 天。确认后，后台将按调用开始时间分批删除过期日志。";
+  if (pending.retentionDays === null) return "";
+  if (pending.retentionDays < saved.retentionDays) {
+    return "确认后保留 " + pending.retentionDays + " 天，后台将按调用开始时间分批删除过期日志。";
+  }
+  return "保留期限将改为 " + pending.retentionDays + " 天，下次定期清理将按新的期限执行。";
+});
+
+async function loadCleanupSettings() {
+  try {
+    const settings = await getCallLogCleanupSettings();
+    retentionDays.value = settings.retentionDays;
+    savedCleanup.value = settings;
+  } catch (error) {
+    message.error("读取调用日志清理设置失败（" + String(error) + "）");
+  }
+}
+
+function confirmCleanupToggle(enabled: boolean) {
+  const saved = savedCleanup.value;
+  if (!saved || pendingCleanup.value || enabled === saved.enabled) return;
+  pendingCleanup.value = { ...saved, enabled };
+}
+
+function confirmRetentionChange() {
+  const saved = savedCleanup.value;
+  const days = retentionDays.value;
+  if (!saved?.enabled || pendingCleanup.value || days === saved.retentionDays) return;
+  if (!validRetentionDays(days)) {
+    message.warning("请输入至少 7 天的整数保留期限");
+    retentionDays.value = saved.retentionDays;
+    return;
+  }
+  pendingCleanup.value = { ...saved, retentionDays: days };
+}
+
+function dismissCleanupConfirmation() {
+  if (savingCleanup.value) return;
+  retentionDays.value = savedCleanup.value?.retentionDays ?? null;
+  pendingCleanup.value = null;
+}
+
+async function applyCleanupSettings() {
+  const pending = pendingCleanup.value;
+  if (!pending || savingCleanup.value || !validRetentionDays(pending.retentionDays)) return;
+  const settings = { enabled: pending.enabled, retentionDays: pending.retentionDays };
+  savingCleanup.value = true;
+  try {
+    await saveCallLogCleanupSettings(settings);
+    savedCleanup.value = settings;
+    message.success("已更新调用日志清理设置");
+  } catch (error) {
+    message.error("更新调用日志清理设置失败（" + String(error) + "）");
+  } finally {
+    savingCleanup.value = false;
+    dismissCleanupConfirmation();
+  }
+}
+
 // 盐值输入框的草稿只活在这一会话里：不落盘、不持久化。
 // 焦点只压住回填，压不住后台换盐——定时、定量渠道照常轮换并用新盐发请求。
 const saltDraft = ref("");
@@ -98,6 +178,7 @@ function generateSaltValue() {
 
 onMounted(() => {
   void syncSaltDraft();
+  void loadCleanupSettings();
   // 设置页可见期间轮询当前盐：后台轮换后回填；聚焦时 syncSaltDraft 自行跳过。
   saltPollTimer = window.setInterval(syncSaltDraft, 2000);
 });
@@ -226,7 +307,7 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
       <a-tag color="blue">已启用 1 个功能</a-tag>
     </div>
 
-    <!-- 密态推理 Feature Card：只保留 API Key（Model 已移至密态推理视图）；本地端口与远端取自结构化 ingress -->
+    <!-- 密态推理功能配置 -->
     <a-card class="feature-card">
       <template #title>
         <div style="display:flex;align-items:center;gap:12px">
@@ -301,6 +382,31 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
             </div>
           </a-form-item>
         </template>
+
+        <a-form-item label="客户端调用日志清理">
+          <div class="salt-refresh-row">
+            <a-switch
+              :checked="cleanupEnabled"
+              aria-label="客户端调用日志清理"
+              :disabled="cleanupControlsDisabled"
+              @change="confirmCleanupToggle($event === true)"
+            />
+            <template v-if="cleanupEnabled">
+              <span>保留</span>
+              <a-input-number
+                v-model:value="retentionDays"
+                aria-label="客户端调用日志保存时间"
+                :min="MIN_CALL_LOG_RETENTION_DAYS"
+                :step="1"
+                :disabled="cleanupControlsDisabled"
+                style="width:200px"
+                @blur="confirmRetentionChange"
+                @press-enter.prevent="confirmRetentionChange"
+              />
+              <span class="salt-unit">天</span>
+            </template>
+          </div>
+        </a-form-item>
       </a-form>
     </a-card>
 
@@ -337,6 +443,35 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
       :visible="showRemoteAttestationServiceConfig"
       :disabled="configLocked"
     />
+
+    <a-modal
+      :open="pendingCleanup !== null"
+      :get-container="false"
+      :title="enablingCleanup ? '开启调用日志清理' : '确认修改调用日志清理设置'"
+      ok-text="确认"
+      cancel-text="取消"
+      :confirm-loading="savingCleanup"
+      :closable="!savingCleanup"
+      :keyboard="!savingCleanup"
+      :mask-closable="false"
+      :cancel-button-props="{ disabled: savingCleanup }"
+      :ok-button-props="{ disabled: !validRetentionDays(pendingCleanup?.retentionDays ?? null) }"
+      @ok="applyCleanupSettings"
+      @cancel="dismissCleanupConfirmation"
+    >
+      <div v-if="enablingCleanup && pendingCleanup" class="salt-refresh-row" style="margin-bottom: 8px">
+        <label for="cleanup-enable-days">保留</label>
+        <a-input-number
+          id="cleanup-enable-days"
+          v-model:value="pendingCleanup.retentionDays"
+          aria-label="日志保留天数"
+          :step="1"
+          :disabled="savingCleanup"
+        />
+        <span class="salt-unit">天</span>
+      </div>
+      {{ cleanupConfirmation }}
+    </a-modal>
 
     <!-- 客户端信息 -->
     <a-card title="客户端信息" class="client-info-card">
