@@ -1,5 +1,5 @@
 // Port input draft preview and validity rules shared by structured form controls.
-import { PORT_MAX, PORT_MIN } from './formspec';
+import { PORT_MAX, PORT_MIN } from "./formspec";
 
 export const PORT_DRAFT_MAX_LENGTH = 5;
 
@@ -14,7 +14,7 @@ export interface PortInputEdit {
 
 /** Empty is a valid editing state. Other drafts must be a 1..65535 integer. */
 export function isValidPortDraft(draft: string): boolean {
-  if (draft === '') return true;
+  if (draft === "") return true;
   if (draft.length > PORT_DRAFT_MAX_LENGTH) return false;
   if (!/^[1-9][0-9]{0,4}$/.test(draft)) return false;
   const port = Number(draft);
@@ -26,16 +26,16 @@ export function previewPortDraft(edit: PortInputEdit): string | null {
   const before = edit.currentValue.slice(0, edit.selectionStart);
   const after = edit.currentValue.slice(edit.selectionEnd);
 
-  if (edit.inputType.startsWith('delete')) {
+  if (edit.inputType.startsWith("delete")) {
     if (
-      edit.inputType === 'deleteContentBackward' &&
+      edit.inputType === "deleteContentBackward" &&
       edit.selectionStart === edit.selectionEnd &&
       edit.selectionStart > 0
     ) {
       return edit.currentValue.slice(0, edit.selectionStart - 1) + after;
     }
     if (
-      edit.inputType === 'deleteContentForward' &&
+      edit.inputType === "deleteContentForward" &&
       edit.selectionStart === edit.selectionEnd &&
       edit.selectionEnd < edit.currentValue.length
     ) {
@@ -44,8 +44,8 @@ export function previewPortDraft(edit: PortInputEdit): string | null {
     return before + after;
   }
 
-  if (edit.inputType.startsWith('insert') || edit.inputType.startsWith('replace')) {
-    const inserted = edit.data ?? edit.dataTransferText ?? '';
+  if (edit.inputType.startsWith("insert") || edit.inputType.startsWith("replace")) {
+    const inserted = edit.data ?? edit.dataTransferText ?? "";
     return before + inserted + after;
   }
 

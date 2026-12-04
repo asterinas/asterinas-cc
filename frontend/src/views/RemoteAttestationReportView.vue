@@ -93,7 +93,9 @@ onMounted(refreshSnapshot);
 
     <section class="report-workspace" aria-label="远程证明报告工作区">
       <section class="settings-row" aria-label="执行设置">
-        <span class="schedule-status"><ClockCircleOutlined aria-hidden="true" /> 定期对比未开启</span>
+        <span class="schedule-status"
+          ><ClockCircleOutlined aria-hidden="true" /> 定期对比未开启</span
+        >
         <span>执行频率 —</span>
         <span>下次执行 —</span>
         <span class="schedule-divider" aria-hidden="true"></span>
@@ -118,13 +120,17 @@ onMounted(refreshSnapshot);
       </section>
 
       <div class="report-tabs" role="group" aria-label="对比记录">
-        <button type="button" :aria-pressed="activeTab === 'latest'" @click="activeTab = 'latest'">最新对比</button>
+        <button type="button" :aria-pressed="activeTab === 'latest'" @click="activeTab = 'latest'">
+          最新对比
+        </button>
         <button
           type="button"
           data-test="report-history"
           :aria-pressed="activeTab === 'history'"
           @click="activeTab = 'history'"
-        >历史记录</button>
+        >
+          历史记录
+        </button>
       </div>
 
       <section v-if="activeTab === 'latest'" aria-label="最新对比">
@@ -135,10 +141,22 @@ onMounted(refreshSnapshot);
             <p>展示版本和 GPU 型号的基线值与报告值，共七项。</p>
           </div>
           <dl class="result-meta">
-            <div><dt>核验模式</dt><dd>—</dd></div>
-            <div><dt>对比时间</dt><dd>—</dd></div>
-            <div><dt>触发方式</dt><dd>—</dd></div>
-            <div><dt>记录标识</dt><dd>—</dd></div>
+            <div>
+              <dt>核验模式</dt>
+              <dd>—</dd>
+            </div>
+            <div>
+              <dt>对比时间</dt>
+              <dd>—</dd>
+            </div>
+            <div>
+              <dt>触发方式</dt>
+              <dd>—</dd>
+            </div>
+            <div>
+              <dt>记录标识</dt>
+              <dd>—</dd>
+            </div>
           </dl>
         </div>
         <p class="result-note">基线导入和 EAR 核验待接入。</p>
@@ -169,18 +187,27 @@ onMounted(refreshSnapshot);
                 :disabled="snapshot === undefined"
                 data-test="view-snapshot"
                 @click="viewSnapshot"
-              >查看快照</a-button>
+                >查看快照</a-button
+              >
             </div>
           </div>
         </div>
 
         <table class="report-table comparison-table" aria-label="基线比较明细">
           <thead>
-            <tr><th scope="col">对比项</th><th scope="col">基线值</th><th scope="col">指标值</th><th scope="col">结果</th></tr>
+            <tr>
+              <th scope="col">对比项</th>
+              <th scope="col">基线值</th>
+              <th scope="col">指标值</th>
+              <th scope="col">结果</th>
+            </tr>
           </thead>
           <tbody>
             <tr v-for="field in baselineFields" :key="field">
-              <th scope="row">{{ field }}</th><td>—</td><td>未获取</td><td><span class="neutral-status">待对比</span></td>
+              <th scope="row">{{ field }}</th>
+              <td>—</td>
+              <td>未获取</td>
+              <td><span class="neutral-status">待对比</span></td>
             </tr>
           </tbody>
         </table>
@@ -190,9 +217,20 @@ onMounted(refreshSnapshot);
         <h2>对比记录</h2>
         <table class="report-table" aria-label="历史记录">
           <thead>
-            <tr><th scope="col">对比时间</th><th scope="col">核验模式</th><th scope="col">触发方式</th><th scope="col">基线版本</th><th scope="col">结果</th><th scope="col">操作</th></tr>
+            <tr>
+              <th scope="col">对比时间</th>
+              <th scope="col">核验模式</th>
+              <th scope="col">触发方式</th>
+              <th scope="col">基线版本</th>
+              <th scope="col">结果</th>
+              <th scope="col">操作</th>
+            </tr>
           </thead>
-          <tbody><tr><td colspan="6" class="history-empty">暂无对比记录</td></tr></tbody>
+          <tbody>
+            <tr>
+              <td colspan="6" class="history-empty">暂无对比记录</td>
+            </tr>
+          </tbody>
         </table>
       </section>
     </section>
@@ -238,8 +276,14 @@ onMounted(refreshSnapshot);
           <input type="time" disabled />
         </label>
         <dl class="schedule-context">
-          <div><dt>核验模式</dt><dd>—</dd></div>
-          <div><dt>启用基线</dt><dd>尚未启用基线</dd></div>
+          <div>
+            <dt>核验模式</dt>
+            <dd>—</dd>
+          </div>
+          <div>
+            <dt>启用基线</dt>
+            <dd>尚未启用基线</dd>
+          </div>
         </dl>
         <p class="panel-note">定期对比待接入。</p>
       </template>
@@ -249,16 +293,30 @@ onMounted(refreshSnapshot);
           <p>尚未启用基线</p>
         </div>
         <table class="report-table" aria-label="基线版本">
-          <thead><tr><th scope="col">基线名称</th><th scope="col">版本</th><th scope="col">导入时间</th></tr></thead>
-          <tbody><tr><td colspan="3" class="history-empty">暂无基线版本</td></tr></tbody>
+          <thead>
+            <tr>
+              <th scope="col">基线名称</th>
+              <th scope="col">版本</th>
+              <th scope="col">导入时间</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td colspan="3" class="history-empty">暂无基线版本</td>
+            </tr>
+          </tbody>
         </table>
         <p class="panel-note">CoRIM 文件与链接导入待接入。</p>
       </template>
       <template v-else-if="panel === 'import'">
         <label class="form-field">基线名称<input type="text" disabled /></label>
         <div class="import-tabs" role="group" aria-label="基线导入方式">
-          <button type="button" :aria-pressed="importMode === 'file'" @click="importMode = 'file'">手动上传</button>
-          <button type="button" :aria-pressed="importMode === 'url'" @click="importMode = 'url'">通过链接获取</button>
+          <button type="button" :aria-pressed="importMode === 'file'" @click="importMode = 'file'">
+            手动上传
+          </button>
+          <button type="button" :aria-pressed="importMode === 'url'" @click="importMode = 'url'">
+            通过链接获取
+          </button>
         </div>
         <label v-if="importMode === 'file'" class="form-field">
           CoRIM 文件
@@ -286,7 +344,9 @@ onMounted(refreshSnapshot);
           </template>
           <template v-else-if="panel === 'import'">
             <a-button @click="panel = 'baseline'">返回</a-button>
-            <a-button disabled type="primary">{{ importMode === "file" ? "解析预览" : "获取并预览" }}</a-button>
+            <a-button disabled type="primary">{{
+              importMode === "file" ? "解析预览" : "获取并预览"
+            }}</a-button>
           </template>
         </div>
       </template>
@@ -306,7 +366,13 @@ onMounted(refreshSnapshot);
   border-radius: 13px;
   background: #f5f8fc;
   color: var(--report-ink);
-  font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font:
+    13px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
 }
 
 .page-heading,
@@ -626,9 +692,13 @@ onMounted(refreshSnapshot);
   font-weight: 500;
 }
 
-.comparison-table thead th:first-child { width: 23%; }
+.comparison-table thead th:first-child {
+  width: 23%;
+}
 .comparison-table thead th:nth-child(2),
-.comparison-table thead th:nth-child(3) { width: 29%; }
+.comparison-table thead th:nth-child(3) {
+  width: 29%;
+}
 
 .report-table tbody th {
   color: #506d90;
@@ -773,7 +843,11 @@ onMounted(refreshSnapshot);
   border-radius: 6px;
   background: #f8fbff;
   color: #334f6e;
-  font: 12px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace;
+  font:
+    12px/1.65 ui-monospace,
+    SFMono-Regular,
+    Consolas,
+    monospace;
 }
 
 .snapshot-text:focus-visible {
@@ -868,9 +942,15 @@ onMounted(refreshSnapshot);
 }
 
 @media (max-width: 650px) {
-  .report-view { padding: 9px; }
-  .report-workspace { padding: 0 11px 13px; }
-  .result-summary { flex-wrap: wrap; }
+  .report-view {
+    padding: 9px;
+  }
+  .report-workspace {
+    padding: 0 11px 13px;
+  }
+  .result-summary {
+    flex-wrap: wrap;
+  }
   .result-meta {
     display: flex;
     width: 100%;
@@ -881,8 +961,12 @@ onMounted(refreshSnapshot);
 }
 
 @media (max-width: 540px) {
-  .report-sources { grid-template-columns: minmax(0, 1fr); }
-  .source-arrow { display: none; }
+  .report-sources {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .source-arrow {
+    display: none;
+  }
   .report-source-ear {
     margin-top: 8px;
     padding-top: 9px;

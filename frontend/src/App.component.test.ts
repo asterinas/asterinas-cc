@@ -46,7 +46,7 @@ describe("客户端安全菜单", () => {
   it("在侧栏提供远程证明报告和证书管理入口", async () => {
     const wrapper = mount(App, { global: globalStubs });
     await flushPromises();
-    const labels = wrapper.findAll(".sidebar-menu-label").map(item => item.text());
+    const labels = wrapper.findAll(".sidebar-menu-label").map((item) => item.text());
     expect(labels).toContain("远程证明报告");
     expect(labels).toContain("证书管理");
     const buttons = wrapper.findAll(".sidebar-menu button");

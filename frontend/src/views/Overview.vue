@@ -32,9 +32,8 @@ const statusJsonText = computed(() => {
   return txt;
 });
 
-const navigate = inject<(target: "overview" | "inference" | "settings") => void>(
-  "navigate",
-  () => message.info("请点击左侧导航「设置」"),
+const navigate = inject<(target: "overview" | "inference" | "settings") => void>("navigate", () =>
+  message.info("请点击左侧导航「设置」"),
 );
 const remoteConfigured = computed(() => isRemoteConfigured(model.value));
 const startDisabled = computed(() => !tngRunning.value && !remoteConfigured.value);
@@ -58,25 +57,38 @@ async function onToggle() {
   }
   launching.value = false;
 }
-
-
 </script>
 
 <template>
-  <div class="full-width overview-shell" style="max-width:1540px;margin:0 auto">
-    <div class="page-header" style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:22px">
+  <div class="full-width overview-shell" style="max-width: 1540px; margin: 0 auto">
+    <div
+      class="page-header"
+      style="
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 22px;
+      "
+    >
       <div>
-        <h3 style="margin:0 0 4px;font-size:24px;font-weight:650">概览</h3>
-        <span style="color:var(--text-secondary)">查看本机可信网关的运行状态、入口配置和远端链路状态。</span>
+        <h3 style="margin: 0 0 4px; font-size: 24px; font-weight: 650">概览</h3>
+        <span style="color: var(--text-secondary)"
+          >查看本机可信网关的运行状态、入口配置和远端链路状态。</span
+        >
       </div>
-      <a-tooltip :title="startDisabled ? '远端网关地址（out.host）未配置，请先在「设置」填写网关 IPv4' : undefined">
+      <a-tooltip
+        :title="
+          startDisabled ? '远端网关地址（out.host）未配置，请先在「设置」填写网关 IPv4' : undefined
+        "
+      >
         <a-button
           :type="tngRunning ? 'primary' : 'default'"
           :danger="tngRunning"
           :loading="launching"
           :disabled="startDisabled"
           @click="onToggle"
-        >{{ tngRunning ? '停止' : '启动' }}</a-button>
+          >{{ tngRunning ? "停止" : "启动" }}</a-button
+        >
       </a-tooltip>
     </div>
 
@@ -85,7 +97,7 @@ async function onToggle() {
       type="warning"
       showIcon
       message="尚未配置远端网关地址，启动已禁用"
-      style="margin-bottom:16px"
+      style="margin-bottom: 16px"
     >
       <template #description>
         请在「设置 → 入口」的「远端地址端口」填入集群网关 IPv4 地址（out），保存后返回此处启动。
@@ -103,9 +115,15 @@ async function onToggle() {
       />
       <IngressInfoCard title="入口信息">
         <template #rows>
-          <div class="ingress-info-row"><b>入口模式</b><span>{{ ingressInfo.modeLabel }}</span></div>
-          <div class="ingress-info-row"><b>绑定地址</b><span>{{ entryOutward ? entryOutward.host : "——" }}</span></div>
-          <div class="ingress-info-row"><b>本机端口</b><span>{{ entryOutward ? entryOutward.port : "——" }}</span></div>
+          <div class="ingress-info-row">
+            <b>入口模式</b><span>{{ ingressInfo.modeLabel }}</span>
+          </div>
+          <div class="ingress-info-row">
+            <b>绑定地址</b><span>{{ entryOutward ? entryOutward.host : "——" }}</span>
+          </div>
+          <div class="ingress-info-row">
+            <b>本机端口</b><span>{{ entryOutward ? entryOutward.port : "——" }}</span>
+          </div>
         </template>
       </IngressInfoCard>
       <IngressStateCard
@@ -130,10 +148,29 @@ async function onToggle() {
 
     <div class="ingress-debug-grid">
       <a-card size="small" title="原始状态数据">
-        <pre class="mono overview-log" style="font-size:12px;white-space:pre-wrap;word-break:break-all;min-height:64px;overflow:auto">{{ statusJsonText }}</pre>
+        <pre
+          class="mono overview-log"
+          style="
+            font-size: 12px;
+            white-space: pre-wrap;
+            word-break: break-all;
+            min-height: 64px;
+            overflow: auto;
+          "
+          >{{ statusJsonText }}</pre>
       </a-card>
       <a-card size="small" title="进程日志">
-        <pre class="mono overview-log" style="color:#6abf6a;font-size:12px;white-space:pre-wrap;word-break:break-all;min-height:64px;overflow:auto">{{ outputLines.length ? outputLines.join("\n") : "（暂无输出）" }}</pre>
+        <pre
+          class="mono overview-log"
+          style="
+            color: #6abf6a;
+            font-size: 12px;
+            white-space: pre-wrap;
+            word-break: break-all;
+            min-height: 64px;
+            overflow: auto;
+          "
+          >{{ outputLines.length ? outputLines.join("\n") : "（暂无输出）" }}</pre>
       </a-card>
     </div>
   </div>

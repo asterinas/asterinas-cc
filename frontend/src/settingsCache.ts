@@ -2,11 +2,7 @@
 // 未应用原始 JSON 文本、推理 model/prompt 绝不在这里出现。
 import { parse } from "./configmodel";
 import { DEFAULT_RVS_URL, defaultModel, type ConfigModel } from "./formspec";
-import {
-  DEFAULT_CACHE_SALT,
-  restoredCacheSalt,
-  type CacheSaltSettings,
-} from "./cacheSaltConfig";
+import { DEFAULT_CACHE_SALT, restoredCacheSalt, type CacheSaltSettings } from "./cacheSaltConfig";
 import type { SettingsCachePayload } from "./tauri";
 
 export interface SettingsState {
@@ -48,11 +44,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       cacheSalt?: unknown;
     };
   } | null;
-  if (
-    !envelope ||
-    typeof envelope !== "object" ||
-    envelope.schemaVersion !== 1
-  ) {
+  if (!envelope || typeof envelope !== "object" || envelope.schemaVersion !== 1) {
     return {
       config: defaultModel(),
       apiKey: "",

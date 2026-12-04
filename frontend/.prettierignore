@@ -1,0 +1,6 @@
+node_modules/
+dist/
+package-lock.json
+
+# Static HTML entry and demo assets stay outside the TS/Vue formatting baseline.
+*.html

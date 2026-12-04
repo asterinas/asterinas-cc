@@ -57,12 +57,8 @@ describe("Overview remote proof export", () => {
     expect(actions[0].props("report")).toEqual(ingressKeys);
     expect(actions[0].element.closest(".ingress-card-title")).not.toBeNull();
     expect(actions[0].text()).not.toContain("导出报告");
-    expect(actions[0].find("button").attributes("aria-label")).toBe(
-      "导出远程证明报告",
-    );
-    expect(
-      actions[0].element.closest(".ingress-card")?.textContent,
-    ).toContain("已验证");
+    expect(actions[0].find("button").attributes("aria-label")).toBe("导出远程证明报告");
+    expect(actions[0].element.closest(".ingress-card")?.textContent).toContain("已验证");
     wrapper.unmount();
   });
 

@@ -4,8 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message } from "ant-design-vue";
 import {
-  SafetyCertificateOutlined, DashboardOutlined, ExperimentOutlined, SettingOutlined, FileTextOutlined,
-  BranchesOutlined, FileProtectOutlined,
+  SafetyCertificateOutlined,
+  DashboardOutlined,
+  ExperimentOutlined,
+  SettingOutlined,
+  FileTextOutlined,
+  BranchesOutlined,
+  FileProtectOutlined,
 } from "@ant-design/icons-vue";
 import Overview from "./views/Overview.vue";
 import InferenceView from "./views/InferenceView.vue";
@@ -16,17 +21,15 @@ import CertificateManagementView from "./views/CertificateManagementView.vue";
 import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
 import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
-import {
-  buildSettingsCacheSnapshot,
-  flushSettingsAndClose,
-} from "./settingsCache";
+import { buildSettingsCacheSnapshot, flushSettingsAndClose } from "./settingsCache";
 import {
   beforeLeaveSettings as runBeforeLeaveSettings,
   bootstrapSettings,
 } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
 
-type View = "overview" | "inference" | "remote-attestation" | "call-log" | "certificates" | "settings";
+type View =
+  "overview" | "inference" | "remote-attestation" | "call-log" | "certificates" | "settings";
 const view = ref<View>("overview");
 const settingsReady = ref(false);
 let unlistenClose: (() => void) | undefined;
@@ -63,8 +66,11 @@ const views = {
   settings: SettingsView,
 } as const;
 const activeView = computed(() => views[view.value]);
-const compactWorkspace = computed(() =>
-  view.value === "call-log" || view.value === "certificates" || view.value === "remote-attestation",
+const compactWorkspace = computed(
+  () =>
+    view.value === "call-log" ||
+    view.value === "certificates" ||
+    view.value === "remote-attestation",
 );
 
 async function pollRuntime() {
@@ -93,8 +99,7 @@ async function beforeLeaveSettings() {
     markSaved,
     saveConfig: (configJson: string) => invoke("save_config", { configJson }),
     getStatus: () => invoke<{ reachable: boolean }>("get_status"),
-    launchTng: (configJson: string, rvsUrl: string) =>
-      invoke("launch_tng", { configJson, rvsUrl }),
+    launchTng: (configJson: string, rvsUrl: string) => invoke("launch_tng", { configJson, rvsUrl }),
     showError: (text: string) => message.error(text),
   });
 }
@@ -123,7 +128,11 @@ onMounted(async () => {
       ),
       flushSettingsCache,
       async () => {
-        try { await invoke("flush_call_log"); } catch { /* 日志不可用时仍允许关闭。 */ }
+        try {
+          await invoke("flush_call_log");
+        } catch {
+          /* 日志不可用时仍允许关闭。 */
+        }
         await getCurrentWindow().destroy();
       },
     );
@@ -152,7 +161,7 @@ onBeforeUnmount(() => {
     <div
       v-if="!settingsReady"
       class="h-screen flex items-center justify-center"
-      style="color:var(--text-secondary)"
+      style="color: var(--text-secondary)"
       @dragover.prevent
       @drop.prevent
     >
@@ -162,7 +171,7 @@ onBeforeUnmount(() => {
       v-else
       class="h-screen"
       :class="{ 'compact-workspace': compactWorkspace }"
-      style="background:var(--bg-layout)"
+      style="background: var(--bg-layout)"
       @dragover.prevent
       @drop.prevent
     >
@@ -190,17 +199,13 @@ onBeforeUnmount(() => {
             <a-badge :status="runtimeStatus.running ? 'success' : 'default'" />
             <div>
               <strong>{{ runtimeStatus.statusLabel }}</strong>
-              <div style="color:var(--text-secondary);font-size:11px">
-                本地进程状态
-              </div>
+              <div style="color: var(--text-secondary); font-size: 11px">本地进程状态</div>
             </div>
           </div>
         </div>
       </a-layout-sider>
-      <a-layout style="background:var(--bg-layout)">
-        <a-layout-content
-          class="workspace-content overflow-auto"
-        >
+      <a-layout style="background: var(--bg-layout)">
+        <a-layout-content class="workspace-content overflow-auto">
           <KeepAlive include="InferenceView">
             <component
               :is="activeView"

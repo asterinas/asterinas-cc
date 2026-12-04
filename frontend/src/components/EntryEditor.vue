@@ -15,7 +15,9 @@ import {
 import FieldRenderer from "./FieldRenderer.vue";
 import PortInput from "./PortInput.vue";
 
-const props = withDefaults(defineProps<{ entry: EntryModel; disabled?: boolean }>(), { disabled: false });
+const props = withDefaults(defineProps<{ entry: EntryModel; disabled?: boolean }>(), {
+  disabled: false,
+});
 const remoteTypeOptions = [
   { value: "mapping", label: "端点映射" },
   { value: "http_proxy", label: "域名代理" },
@@ -23,8 +25,9 @@ const remoteTypeOptions = [
 
 const remoteSpec = computed(() => INGRESS_FIELDS[props.entry.mode][1]);
 const caOrigin = computed(() => httpsEntryOrigin(props.entry));
-const selectedCa = computed(() => props.entry.entryCa?.origin === caOrigin.value
-  ? props.entry.entryCa : undefined);
+const selectedCa = computed(() =>
+  props.entry.entryCa?.origin === caOrigin.value ? props.entry.entryCa : undefined,
+);
 const selectingCa = ref(false);
 
 async function selectEntryCa() {
@@ -49,13 +52,17 @@ function ensureMappingRule() {
   const ok = rules.some((r) => r && typeof r.in === "object" && typeof r.out === "object");
   if (!ok) {
     props.entry.fields.rules = [
-      { in: { host: LOCALHOST, port: DEFAULT_LISTEN_PORT }, out: { host: "", port: DEFAULT_MAPPING_OUT_PORT } },
+      {
+        in: { host: LOCALHOST, port: DEFAULT_LISTEN_PORT },
+        out: { host: "", port: DEFAULT_MAPPING_OUT_PORT },
+      },
     ];
   }
 }
 function ensureProxyListen() {
   const pl = props.entry.fields.proxy_listen;
-  if (typeof pl !== "object" || pl === null) props.entry.fields.proxy_listen = { host: LOCALHOST, port: DEFAULT_LISTEN_PORT };
+  if (typeof pl !== "object" || pl === null)
+    props.entry.fields.proxy_listen = { host: LOCALHOST, port: DEFAULT_LISTEN_PORT };
 }
 function ensureDstFilters() {
   const df = props.entry.fields.dst_filters;
@@ -67,7 +74,8 @@ function ensureDstFilters() {
     };
     return;
   }
-  if (typeof df !== "object" || df === null) props.entry.fields.dst_filters = { domain: "https://", port: null };
+  if (typeof df !== "object" || df === null)
+    props.entry.fields.dst_filters = { domain: "https://", port: null };
 }
 
 // 锁定形态的嵌套子对象（供 FieldRenderer 绑定 remote 字段）。
@@ -106,8 +114,10 @@ function onRemTypeChange(val: string | number) {
 <template>
   <a-card size="small" title="入口配置">
     <template #extra>
-      <div style="display:flex;align-items:center;gap:12px">
-        <span style="font-size:12px;color:var(--text-secondary);white-space:nowrap">远程证明</span>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <span style="font-size: 12px; color: var(--text-secondary); white-space: nowrap"
+          >远程证明</span
+        >
         <a-switch v-model:checked="raEnabled" :disabled="disabled" aria-label="远程证明" />
       </div>
     </template>
@@ -115,7 +125,7 @@ function onRemTypeChange(val: string | number) {
     <a-form layout="vertical">
       <!-- 行1：本机端口 / 反代对外绑定（host toggle + 对外 port）独立成行 -->
       <a-form-item label="本机端口（反代对外绑定）">
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
           <a-switch
             v-model:checked="outwardExternal"
             :disabled="disabled"
@@ -130,26 +140,26 @@ function onRemTypeChange(val: string | number) {
             width="112px"
             placeholder="端口（必填）"
           />
-          <span style="color:var(--text-secondary);font-size:12px">{{
+          <span style="color: var(--text-secondary); font-size: 12px">{{
             outwardExternal ? "对外网卡（0.0.0.0，须在受信网络下使用）" : "仅本机访问（127.0.0.1）"
           }}</span>
         </div>
       </a-form-item>
 
       <!-- 行2：远端类型 + 当前远端字段 同一横排 -->
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start">
-        <div style="flex:0 0 150px;max-width:150px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start">
+        <div style="flex: 0 0 150px; max-width: 150px">
           <a-form-item label="远端类型">
             <a-select
               :value="entry.mode"
-              style="width:100%"
+              style="width: 100%"
               :options="remoteTypeOptions"
               :disabled="disabled"
               @update:value="onRemTypeChange"
             />
           </a-form-item>
         </div>
-        <div style="flex:1;min-width:220px">
+        <div style="flex: 1; min-width: 220px">
           <FieldRenderer :fields="remoteFields" :spec="remoteSpec" :disabled="disabled" />
         </div>
       </div>

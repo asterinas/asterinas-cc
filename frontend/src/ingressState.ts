@@ -1,10 +1,6 @@
 export type RuntimeState = "stopped" | "running" | "error";
 export type RemoteLinkState = "uninit" | "established" | "failed";
-export type RemoteProofState =
-  | "not-obtained"
-  | "verified"
-  | "refresh-due"
-  | "failed";
+export type RemoteProofState = "not-obtained" | "verified" | "refresh-due" | "failed";
 
 export interface IngressObservation {
   reachable: boolean;
@@ -31,11 +27,7 @@ const STRUCTURAL_FAILURE_PATTERNS = [
   "attestation verification failed",
 ] as const;
 
-const NOISY_NEGATIVES = [
-  "attested=false",
-  "attested: false",
-  "未校验",
-] as const;
+const NOISY_NEGATIVES = ["attested=false", "attested: false", "未校验"] as const;
 
 function containsStructuralFailure(lines: readonly string[]): boolean {
   return lines.some((rawLine) => {
@@ -43,9 +35,7 @@ function containsStructuralFailure(lines: readonly string[]): boolean {
     if (NOISY_NEGATIVES.some((negative) => line.includes(negative))) {
       return false;
     }
-    return STRUCTURAL_FAILURE_PATTERNS.some((pattern) =>
-      line.includes(pattern.toLowerCase()),
-    );
+    return STRUCTURAL_FAILURE_PATTERNS.some((pattern) => line.includes(pattern.toLowerCase()));
   });
 }
 
@@ -76,16 +66,12 @@ export function hasServerAttestation(ingressKeys: unknown): boolean {
     servers.some((server) => {
       if (!isRecord(server)) return false;
       const attestation = server.server_attestation;
-      return typeof attestation === "string"
-        ? attestation.trim().length > 0
-        : attestation != null;
+      return typeof attestation === "string" ? attestation.trim().length > 0 : attestation != null;
     })
   );
 }
 
-export function deriveIngressStates(
-  observation: IngressObservation,
-): IngressStates {
+export function deriveIngressStates(observation: IngressObservation): IngressStates {
   const hasFailureLog = containsStructuralFailure(observation.outputLines ?? []);
   const processOrServiceError = Boolean(
     observation.processError || (observation.reachable && !observation.livezOk),
@@ -99,9 +85,7 @@ export function deriveIngressStates(
         : "stopped";
 
   const hasServerPublicKeyResult = hasServerPublicKey(observation.ingressKeys);
-  const hasServerAttestationResult = hasServerAttestation(
-    observation.ingressKeys,
-  );
+  const hasServerAttestationResult = hasServerAttestation(observation.ingressKeys);
 
   const remoteLink: RemoteLinkState =
     hasFailureLog || processOrServiceError
@@ -173,16 +157,12 @@ export function deriveIngressInfo(entry: unknown): IngressInfo {
     listenAddress = listen.host;
     listenPort = listen.port;
   } else if (mode === "netfilter") {
-    const captureList = Array.isArray(fields.capture_dst)
-      ? fields.capture_dst
-      : [];
+    const captureList = Array.isArray(fields.capture_dst) ? fields.capture_dst : [];
     const capture = captureList.find(isRecord);
     listenAddress = capture?.host;
     listenPort = fields.listen_port ?? capture?.port;
   } else if (mode === "hook") {
-    const captureList = Array.isArray(fields.capture_dst)
-      ? fields.capture_dst
-      : [];
+    const captureList = Array.isArray(fields.capture_dst) ? fields.capture_dst : [];
     const capture = captureList.find(isRecord);
     listenAddress = fields.proxy_listen ?? capture?.host;
     listenPort = fields.proxy_port ?? capture?.port;

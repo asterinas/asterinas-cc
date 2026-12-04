@@ -8,7 +8,15 @@ const model: Ref<ConfigModel> = ref(defaultModel());
 let lastSavedSerialized = serialize(model.value);
 
 export function useTngConfig() {
-  return { model, isDirty, initialize, initializeRvsUrl, currentRvsUrl, markSaved, serializeCurrent };
+  return {
+    model,
+    isDirty,
+    initialize,
+    initializeRvsUrl,
+    currentRvsUrl,
+    markSaved,
+    serializeCurrent,
+  };
 }
 
 function isDirty(): boolean {

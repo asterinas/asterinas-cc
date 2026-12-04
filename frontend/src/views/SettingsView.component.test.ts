@@ -26,11 +26,7 @@ import {
 import SettingsView from "./SettingsView.vue";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
-import {
-  DEFAULT_HTTP_PROXY_DOMAIN,
-  DEFAULT_RVS_URL,
-  defaultModel,
-} from "../formspec";
+import { DEFAULT_HTTP_PROXY_DOMAIN, DEFAULT_RVS_URL, defaultModel } from "../formspec";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { DEFAULT_CACHE_SALT } from "../cacheSaltConfig";
@@ -42,9 +38,7 @@ const messageMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("ant-design-vue", async () => {
-  const actual = await vi.importActual<typeof import("ant-design-vue")>(
-    "ant-design-vue",
-  );
+  const actual = await vi.importActual<typeof import("ant-design-vue")>("ant-design-vue");
   return { ...actual, message: messageMocks };
 });
 
@@ -181,7 +175,8 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
     expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenCalledTimes(1);
     expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenCalledWith({
-      enabled: true, retentionDays: 7,
+      enabled: true,
+      retentionDays: 7,
     });
     expect(modal.props("open")).toBe(false);
     expect((input.element as HTMLInputElement).value).toBe("7");
@@ -204,7 +199,8 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     expect(toggle.attributes("aria-checked")).toBe("false");
     expect(card.find('[aria-label="客户端调用日志保存时间"]').exists()).toBe(false);
     expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenLastCalledWith({
-      enabled: false, retentionDays: 30,
+      enabled: false,
+      retentionDays: 30,
     });
 
     await toggle.trigger("click");
@@ -224,7 +220,8 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     const input = card.get('[aria-label="客户端调用日志保存时间"]');
     expect((input.element as HTMLInputElement).value).toBe("14");
     expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenLastCalledWith({
-      enabled: true, retentionDays: 14,
+      enabled: true,
+      retentionDays: 14,
     });
     expect(toggle.text()).toBe("");
     wrapper.unmount();
@@ -255,12 +252,10 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
     expect(wrapper.findAllComponents(EntryEditor)).toHaveLength(1);
     expect(model.value.ingress.mode).toBe("http_proxy");
-    expect(
-      (model.value.ingress.fields.dst_filters as { domain: string }).domain,
-    ).toBe(DEFAULT_HTTP_PROXY_DOMAIN);
-    expect(
-      (model.value.ingress.fields.dst_filters as { port: number }).port,
-    ).toBe(443);
+    expect((model.value.ingress.fields.dst_filters as { domain: string }).domain).toBe(
+      DEFAULT_HTTP_PROXY_DOMAIN,
+    );
+    expect((model.value.ingress.fields.dst_filters as { port: number }).port).toBe(443);
     expect(model.value.rvsUrl).toBe(DEFAULT_RVS_URL);
 
     const select = wrapper.getComponent(Select);
@@ -278,9 +273,9 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
     expect(wrapper.text()).not.toContain("添加 ingress");
     expect(wrapper.text()).not.toContain("新增 ingress");
-    expect(
-      wrapper.findAll(".ant-card-head-title").map((item) => item.text()),
-    ).not.toContain("add_ingress");
+    expect(wrapper.findAll(".ant-card-head-title").map((item) => item.text())).not.toContain(
+      "add_ingress",
+    );
     wrapper.unmount();
   });
 
@@ -366,9 +361,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
       add_ingress: [
         {
           mapping: {
-            rules: [
-              { in: {}, out: { host: "10.0.0.8", port: 8443 } },
-            ],
+            rules: [{ in: {}, out: { host: "10.0.0.8", port: 8443 } }],
           },
           verify: {},
           client_outward: { host: "127.0.0.1", port: 9443 },
@@ -391,9 +384,11 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
     expect(model.value.ingress.mode).toBe("mapping");
     expect(
-      (model.value.ingress.fields.rules as Array<{
-        out: { host: string; port: number };
-      }>)[0].out,
+      (
+        model.value.ingress.fields.rules as Array<{
+          out: { host: string; port: number };
+        }>
+      )[0].out,
     ).toEqual({ host: "10.0.0.8", port: 8443 });
     expect(model.value.ingress.no_ra).toBe(false);
     expect(model.value.rvsUrl).toBe("https://private-rvs.example.com:8443");
@@ -402,8 +397,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     );
 
     // 导入可以修改配置内容，但不会绕过当前锁定状态。
-    expect(wrapper.find('[aria-label="锁定 TNG 配置"]').classes())
-      .toContain("ant-switch-checked");
+    expect(wrapper.find('[aria-label="锁定 TNG 配置"]').classes()).toContain("ant-switch-checked");
     expect(wrapper.getComponent(Select).props("disabled")).toBe(true);
     wrapper.unmount();
   });
@@ -418,9 +412,7 @@ describe("SettingsView 远端证明报告导出", () => {
     expect(actions[0].props("report")).toEqual(ingressKeys);
     expect(actions[0].element.closest(".ingress-card-title")).not.toBeNull();
     expect(actions[0].text()).not.toContain("导出报告");
-    expect(actions[0].find("button").attributes("aria-label")).toBe(
-      "导出远程证明报告",
-    );
+    expect(actions[0].find("button").attributes("aria-label")).toBe("导出远程证明报告");
     expect(actions[0].find("button").attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
@@ -573,9 +565,9 @@ describe("密态推理缓存盐配置", () => {
     await flushPromises();
 
     expect(tauriMocks.setCacheSaltValue).not.toHaveBeenCalled();
-    expect(
-      (wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value,
-    ).toBe("server-salt");
+    expect((wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value).toBe(
+      "server-salt",
+    );
     wrapper.unmount();
   });
 
@@ -589,9 +581,9 @@ describe("密态推理缓存盐配置", () => {
     await flushPromises();
 
     expect(tauriMocks.setCacheSaltValue).not.toHaveBeenCalled();
-    expect(
-      (wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value,
-    ).toBe("server-salt");
+    expect((wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value).toBe(
+      "server-salt",
+    );
     wrapper.unmount();
   });
 
@@ -625,9 +617,9 @@ describe("密态推理缓存盐配置", () => {
     await selectSaltMode(wrapper, "overwrite");
     await flushPromises();
 
-    expect(
-      (wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value,
-    ).toBe("typing");
+    expect((wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value).toBe(
+      "typing",
+    );
     wrapper.unmount();
   });
 
@@ -640,9 +632,9 @@ describe("密态推理缓存盐配置", () => {
 
     const value = tauriMocks.setCacheSaltValue.mock.calls.at(-1)![0] as string;
     expect(value).toMatch(/^[0-9a-f]{32}$/);
-    expect(
-      (wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value,
-    ).toBe(value);
+    expect((wrapper.find('input[data-test="salt-value"]').element as HTMLInputElement).value).toBe(
+      value,
+    );
     expect(tauriMocks.configureCacheSalt).not.toHaveBeenCalled();
     wrapper.unmount();
   });

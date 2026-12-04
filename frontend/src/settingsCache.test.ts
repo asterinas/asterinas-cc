@@ -26,9 +26,7 @@ describe("settings cache parsing", () => {
     expect(state.rvsUrl).toBe("https://private-rvs.example.com:8443");
     expect(state.config.rvsUrl).toBe("https://private-rvs.example.com:8443");
     expect(state.config.ingress.mode).toBe("http_proxy");
-    expect(state.config.ingress.outward).toEqual(
-      validSerializedModel.ingress.outward,
-    );
+    expect(state.config.ingress.outward).toEqual(validSerializedModel.ingress.outward);
   });
 
   it("rejects unknown schema and restores defaults", () => {
@@ -57,7 +55,11 @@ describe("settings cache parsing", () => {
   it("falls back only the config while preserving an explicit cached RVS address", () => {
     const state = parseSettingsCache({
       schemaVersion: 1,
-      tng: { configJson: "{invalid", apiKey: "secret", rvsUrl: "https://private-rvs.example.com:8443" },
+      tng: {
+        configJson: "{invalid",
+        apiKey: "secret",
+        rvsUrl: "https://private-rvs.example.com:8443",
+      },
     });
     const expected = defaultModel();
     expected.rvsUrl = "https://private-rvs.example.com:8443";
@@ -71,11 +73,13 @@ describe("settings cache parsing", () => {
       schemaVersion: 1,
       tng: {
         configJson: JSON.stringify({
-          add_ingress: [{
-            mapping: { rules: [{ in: {}, out: { host: "", port: 80 } }] },
-            ohttp: {},
-            client_outward: { host: "127.0.0.1", port: 0 },
-          }],
+          add_ingress: [
+            {
+              mapping: { rules: [{ in: {}, out: { host: "", port: 80 } }] },
+              ohttp: {},
+              client_outward: { host: "127.0.0.1", port: 0 },
+            },
+          ],
         }),
         apiKey: "secret",
       },
@@ -113,12 +117,7 @@ describe("settings cache parsing", () => {
         cacheSalt: DEFAULT_CACHE_SALT,
       },
     });
-    expect(Object.keys(snapshot.tng)).toEqual([
-      "configJson",
-      "apiKey",
-      "rvsUrl",
-      "cacheSalt",
-    ]);
+    expect(Object.keys(snapshot.tng)).toEqual(["configJson", "apiKey", "rvsUrl", "cacheSalt"]);
     expect(JSON.stringify(snapshot)).not.toContain("prompt");
     expect(JSON.stringify(snapshot)).not.toContain('"model"');
     expect(JSON.stringify(snapshot)).not.toContain("control_interface");
@@ -159,14 +158,16 @@ describe("close flush", () => {
 describe("cached domain normalization", () => {
   it("trims a cached http_proxy domain while preserving the https TLS semantics", () => {
     const configJson = JSON.stringify({
-      add_ingress: [{
-        http_proxy: {
-          proxy_listen: {},
-          dst_filters: [{ domain: "  https://cached.example.com  ", port: 443 }],
+      add_ingress: [
+        {
+          http_proxy: {
+            proxy_listen: {},
+            dst_filters: [{ domain: "  https://cached.example.com  ", port: 443 }],
+          },
+          no_ra: true,
+          client_outward: { host: "127.0.0.1", port: 9443 },
         },
-        no_ra: true,
-        client_outward: { host: "127.0.0.1", port: 9443 },
-      }],
+      ],
     });
     const state = parseSettingsCache({
       schemaVersion: 1,
