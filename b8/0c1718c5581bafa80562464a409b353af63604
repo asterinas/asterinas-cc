@@ -1,0 +1,24 @@
+openspec/specs/client-call-log/spec.md
+  s_5638374099826b::t_f2c6e5dcfd43b8 78
+  s_5638374099826b::t_2f6fe1a504dd56 192-219
+openspec/specs/gui-shell/spec.md
+  s_5638374099826b::t_0ab730115e3bca 2027-2055
+openspec/changes/archive/2026-12-04-backend-runtime-hardening/.openspec.yaml
+  s_5638374099826b::t_62847a8e64b505 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b80c1718c5581bafa80562464a409b353af63604",
+  "prompts": {},
+  "sessions": {
+    "s_5638374099826b": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "8c7d30af-551d-436e-aae5-8099ae114ea4",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}
