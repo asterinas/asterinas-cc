@@ -622,7 +622,7 @@ async fn chat_rate_uses_total_usage_including_hidden_reasoning() {
 }
 
 #[tokio::test]
-async fn proxy_preserves_usage_and_reports_tool_output_without_counting_speed() {
+async fn proxy_counts_tool_arguments_in_stream_rate() {
     verify_proxy_stream_rate("chat_completions", true).await;
 }
 
@@ -646,8 +646,23 @@ async fn verify_proxy_stream_rate(protocol: &str, include_tool: bool) {
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n".to_vec();
     let (endpoint, first, last) = match protocol {
         "chat_completions" => {
-            let tool = if include_tool { "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0}]}}]}\n\n" } else { "" };
-            ("chat/completions", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\n".to_owned(), format!("{tool}data: {{\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"b\"}}}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"completion_tokens\":101,\"completion_tokens_details\":{{\"reasoning_tokens\":60}}}}}}\n\ndata: [DONE]\n\n"))
+            let (first, last) = if include_tool {
+                (
+                    r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}"#,
+                    r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}"#,
+                )
+            } else {
+                (
+                    r#"{"choices":[{"index":0,"delta":{"content":"a"}}]}"#,
+                    r#"{"choices":[{"index":0,"delta":{"content":"b"}}]}"#,
+                )
+            };
+            let usage = r#"{"choices":[],"usage":{"completion_tokens":101,"completion_tokens_details":{"reasoning_tokens":60}}}"#;
+            (
+                "chat/completions",
+                format!("data: {first}\n\n"),
+                format!("data: {usage}\n\ndata: {last}\n\ndata: [DONE]\n\n"),
+            )
         }
         "responses" => ("responses", "data: {\"type\":\"response.reasoning_text.delta\",\"output_index\":0,\"item_id\":\"reasoning\",\"delta\":\"a\"}\n\n".to_owned(), "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"item_id\":\"message\",\"delta\":\"b\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":101,\"output_tokens_details\":{\"reasoning_tokens\":60}}}}\n\n".to_owned()),
         "messages" => ("messages", "data: {\"type\":\"content_block_start\",\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque\"}}\n\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"a\"}}\n\n".to_owned(), "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"b\"}}\n\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":101}}\n\ndata: {\"type\":\"message_stop\"}\n\n".to_owned()),
@@ -714,21 +729,9 @@ async fn verify_proxy_stream_rate(protocol: &str, include_tool: bool) {
     let details = log.get(&item.id).unwrap().unwrap();
     assert!(details.ttft_ms.is_some());
     assert_eq!(details.output_tokens, Some(101));
-    if include_tool {
-        assert_eq!(perf.proxy_tps.samples, 0);
-        assert_eq!(
-            details.rate.reason.as_deref(),
-            Some("output_interval_unavailable")
-        );
-        assert_eq!(
-            perf.rate_excluded.get("output_interval_unavailable"),
-            Some(&1)
-        );
-    } else {
-        assert_eq!(perf.proxy_tps.samples, 1, "{:?}", details.rate.reason);
-        assert!(perf.proxy_tps.p50.unwrap() > 0.0);
-        assert_eq!(details.rate.reason, None);
-        assert!(details.rate.first_chunk_estimated);
-        assert_eq!(perf.proxy_tps.p50, details.rate.tps);
-    }
+    assert_eq!(perf.proxy_tps.samples, 1, "{:?}", details.rate.reason);
+    assert!(perf.proxy_tps.p50.unwrap() > 0.0);
+    assert_eq!(details.rate.reason, None);
+    assert!(details.rate.first_chunk_estimated);
+    assert_eq!(perf.proxy_tps.p50, details.rate.tps);
 }

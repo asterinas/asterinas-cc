@@ -211,12 +211,27 @@ fn persists_a_call_across_reopen_without_storing_request_content() {
             "unexpected column {name}"
         );
     }
-    assert!(
-        columns
-            .iter()
-            .any(|column| column == "rate_unavailable_reason")
+    assert_eq!(
+        columns,
+        [
+            "id",
+            "source",
+            "model",
+            "api_path",
+            "is_stream",
+            "started_at_epoch_ms",
+            "finished_at_epoch_ms",
+            "status",
+            "http_status",
+            "input_tokens",
+            "output_tokens",
+            "first_output_elapsed_ms",
+            "last_output_elapsed_ms",
+            "error_code",
+            "error_message",
+            "owner_pid",
+        ]
     );
-    assert!(columns.iter().any(|column| column == "is_stream"));
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -609,11 +624,8 @@ fn persists_proxy_output_timing_and_preserves_missing_values() {
         error_code: None,
         error_message: None,
         observation: CallObservation {
-            ttft_ms: Some(123),
             first_output_ms: Some(123),
             last_output_ms: Some(456),
-            timing_observed: true,
-            ..CallObservation::default()
         },
     })
     .unwrap();
@@ -621,24 +633,16 @@ fn persists_proxy_output_timing_and_preserves_missing_values() {
     drop(log);
     let log = CallLog::open(&path).unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
-    let (started, finished, first, last, ttft): (i64, i64, i64, i64, i64) = db
+    let (started, finished, first, last): (i64, i64, i64, i64) = db
         .query_row(
             "SELECT started_at_epoch_ms, finished_at_epoch_ms, first_output_elapsed_ms,
-                    last_output_elapsed_ms, ttft_duration_ms FROM calls WHERE id=1",
+                    last_output_elapsed_ms FROM calls WHERE id=1",
             [],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            },
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .unwrap();
     assert_eq!((started, finished), (now - 500, now));
-    assert_eq!((first, last, ttft), (123, 456, 123));
+    assert_eq!((first, last), (123, 456));
     let stored = log.get("1").unwrap().unwrap();
     assert_eq!(stored.ttft_ms, Some(123));
     let without_output = log.get("2").unwrap().unwrap();

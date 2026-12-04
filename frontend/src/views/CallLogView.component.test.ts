@@ -17,7 +17,6 @@ describe("本机调用日志", () => {
     mocks.listCallModels.mockResolvedValue(['model-a', 'model-ab']);
     mocks.getCallPerformance.mockResolvedValue({ success: 8, failure: 2, cancelled: 1, running: 1, unknown: 0, success_rate: 80, ttft: { samples: 1, p50: 120, p95: 120 }, proxy_tps: { samples: 0, p50: null, p95: null }, proxy_itl: { samples: 0, p50: null, p95: null }, buckets: [] });
     mocks.getCall.mockResolvedValue(record);
-    mocks.getCallCollectionStatus.mockResolvedValue({ write_failures: 0, dropped_events: 0 });
   });
   it("从本机历史枚举模型并即时按选中模型精确筛选", async () => {
     const wrapper = mount(CallLogView); await flushPromises();
@@ -39,7 +38,9 @@ describe("本机调用日志", () => {
     failed.unmount();
   });
   it("在共享筛选下切换性能与记录，并由指标卡切换趋势", async () => {
+    mocks.getCallCollectionStatus.mockResolvedValueOnce({ write_failures: 20, dropped_events: 0 });
     const wrapper = mount(CallLogView); await flushPromises();
+    expect(wrapper.text()).not.toContain('日志可能不完整');
     expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toContain('性能概览');
     expect(wrapper.get('[data-test="metric-tps"]').get('span').text()).toBe('TPS单请求生成速率');
     expect(wrapper.get('[data-test="metric-itl"]').get('span').text()).toBe('ITL（均摊）Token 间隔估算');
@@ -213,14 +214,52 @@ describe("本机调用日志", () => {
     mocks.getCall.mockResolvedValueOnce({ ...record, ttft_ms: null });
     const wrapper = mount(CallLogView); await flushPromises();
     await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
-    expect(wrapper.text()).toContain('未知：缺少可靠的代理计时或有效输出');
+    expect(wrapper.text()).toContain('TTFT 不可计算原因');
+    expect(wrapper.text()).toContain('未采集到首段有效输出的时间');
     wrapper.unmount();
   });
-  it("详情直接展示后端统一的速率结果和缺失原因", async () => {
-    mocks.getCall.mockResolvedValueOnce({ ...record, rate: { tps: null, itl_ms_per_token: null, reason: 'output_usage_unavailable', first_chunk_estimated: false } });
+  it("失败详情分别展示指标原因和原有错误摘要", async () => {
+    const raw = "Failed to verify attestation evidence: platform reference fetch failed: " +
+      "rvs C1 discovery request failed (https://rvs.example.test:307331/api/v1/reference-values/corims): builder error";
+    const failed = {
+      ...record, status: "failure", http_status: 502, ttft_ms: null, error_message: raw,
+      rate: { tps: null, itl_ms_per_token: null, reason: "not_success", first_chunk_estimated: false },
+    };
+    mocks.listCalls.mockResolvedValue({ items: [failed], total: 1 });
+    mocks.getCall.mockResolvedValueOnce(failed);
+    const wrapper = mount(CallLogView); await flushPromises();
+    await wrapper.get('[data-test="records-tab"]').trigger('click');
+    expect(wrapper.get('tbody').text()).toContain(raw);
+    await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
+    const detail = wrapper.get('[role="dialog"]');
+    const reasons = detail.get('.metric-reasons');
+    const timing = detail.get('.detail-timestamps');
+    expect(timing.findAll('dt').map(label => label.text())).toEqual([
+      "本地代理接收时间", "调用结束／终止时间",
+    ]);
+    expect(reasons.element.previousElementSibling).toBe(timing.element);
+    expect(reasons.findAll('dt').map(term => term.text())).toEqual([
+      "TTFT 不可计算原因", "TPS／ITL 不可计算原因",
+    ]);
+    expect(reasons.findAll('dd').map(value => value.text())).toEqual([
+      "未采集到首段有效输出的时间", "调用未完整成功",
+    ]);
+    expect(detail.get('.metric-note').text()).toBe("错误摘要 · " + raw);
+    expect(detail.find('details').exists()).toBe(false);
+    wrapper.unmount();
+  });
+  it.each([
+    ['output_usage_unavailable', null, '不可计算：Token 用量缺失'],
+    ['output_usage_unavailable', 0, '不可计算：有效输出间隔或Token数量不足'],
+    ['output_usage_unavailable', 1, '不可计算：有效输出间隔或Token数量不足'],
+    ['output_interval_unavailable', 101, '不可计算：有效输出间隔或Token数量不足'],
+  ])("速率原因 %s、输出 Token 数 %s 时按需求显示提示", async (reason, output_tokens, copy) => {
+    mocks.getCall.mockResolvedValueOnce({ ...record, output_tokens, rate: { tps: null, itl_ms_per_token: null, reason, first_chunk_estimated: false } });
     const wrapper = mount(CallLogView); await flushPromises();
     await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
-    expect(wrapper.text()).toContain('不可计算：输出 Token 用量不可用');
+    const reasons = wrapper.get('.metric-reasons');
+    expect(reasons.findAll('dt').map(term => term.text())).toEqual(['TPS／ITL 不可计算原因']);
+    expect(reasons.get('dd').text()).toBe(copy);
     wrapper.unmount();
   });
   it("速率详情使用后端数值并明确首块估算", async () => {
@@ -230,6 +269,7 @@ describe("本机调用日志", () => {
     expect(wrapper.text()).toContain('50.0 Token/s');
     expect(wrapper.text()).toContain('20.0 ms/Token');
     expect(wrapper.text()).toContain('首块按 1 Token 估算');
+    expect(wrapper.find('.metric-reasons').exists()).toBe(false);
     wrapper.unmount();
   });
   it("性能概览只展示指标和样本数，具体原因在调用详情查看", async () => {
@@ -247,7 +287,7 @@ describe("本机调用日志", () => {
     await wrapper.get('[data-test="records-tab"]').trigger('click');
     await wrapper.get('[data-test="call-detail"]').trigger('click');
     await flushPromises();
-    expect(wrapper.get('[role="dialog"]').text()).toContain('不可计算：输出 Token 用量不可用');
+    expect(wrapper.get('[role="dialog"] .metric-reasons dd').text()).toBe('不可计算：Token 用量缺失');
     wrapper.unmount();
   });
   it("仅有取消或进行中的时段仍可选，空指标不绘制为零", async () => {
@@ -286,7 +326,7 @@ describe("本机调用日志", () => {
     await flushPromises();
     const detail = wrapper.get('[role="dialog"]');
     expect(detail.findAll('.detail-metrics strong').map(value => value.text())).toEqual(['不适用', '不适用', '不适用']);
-    expect(detail.findAll('.metric-note').map(note => note.text())).toEqual(['非流式调用一次返回完整结果，无法测量流式指标。']);
+    expect(detail.find('.metric-note, .metric-reasons').exists()).toBe(false);
     wrapper.unmount();
   });
   it("调用结果筛选与原型一致，并把响应中断显示为失败", async () => {
@@ -394,7 +434,7 @@ describe("本机调用日志", () => {
     expect(detail.text()).toContain('输出 Token 数未知');
     expect(wrapper.get('#call-records').text()).toContain('Token 数来自上游 usage');
     expect(detail.text()).not.toContain('usage');
-    expect(detail.text()).toContain('不可计算：缺少速率数据');
+    expect(detail.get('.metric-reasons dd').text()).toBe('缺少速率数据');
     wrapper.unmount();
   });
 });

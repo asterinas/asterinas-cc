@@ -102,11 +102,8 @@ fn statistics_count_requests_and_do_not_use_list_only_filters() {
                 observation: if i < 3 {
                     let first = (i + 1) * 100;
                     CallObservation {
-                        ttft_ms: Some(first),
                         first_output_ms: Some(first),
                         last_output_ms: Some(2100),
-                        timing_observed: true,
-                        output_issue: None,
                     }
                 } else {
                     CallObservation::default()
@@ -217,7 +214,7 @@ fn unknown_outcome_after_process_exit_does_not_inflate_failure_rate() {
 }
 
 #[test]
-fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
+fn rate_derives_first_exclusion_in_details_and_overview() {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -227,32 +224,74 @@ fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
         std::process::id()
     ));
     let log = CallLog::open(&path).unwrap();
-    for (name, tokens, first, last, issue, timing_unobserved, stream) in [
-        ("1", None, Some(10), Some(30), None, false, true),
-        ("2", Some(5), Some(10), Some(30), None, true, true),
+    let cases = [
         (
-            "3",
-            Some(5),
+            "1",
+            None,
             Some(10),
             Some(30),
-            Some("output_usage_unavailable"),
-            false,
             true,
+            "success",
+            "output_usage_unavailable",
         ),
-        ("4", Some(5), Some(10), Some(10), None, false, true),
-        ("5", Some(1), Some(10), Some(30), None, false, true),
-        ("6", Some(5), None, None, None, false, true),
+        (
+            "2",
+            Some(5),
+            Some(10),
+            None,
+            true,
+            "success",
+            "output_interval_unavailable",
+        ),
+        (
+            "3",
+            Some(1),
+            None,
+            None,
+            true,
+            "success",
+            "output_usage_unavailable",
+        ),
+        (
+            "4",
+            Some(5),
+            Some(10),
+            Some(10),
+            true,
+            "success",
+            "output_interval_unavailable",
+        ),
+        (
+            "5",
+            Some(0),
+            Some(10),
+            Some(30),
+            true,
+            "success",
+            "output_usage_unavailable",
+        ),
+        (
+            "6",
+            Some(5),
+            Some(-1),
+            Some(20),
+            true,
+            "success",
+            "output_interval_unavailable",
+        ),
         (
             "7",
             Some(5),
             Some(10),
-            Some(30),
-            Some("output_interval_unavailable"),
-            false,
+            Some(9),
             true,
+            "success",
+            "output_interval_unavailable",
         ),
-        ("8", Some(5), Some(10), Some(30), None, false, false),
-    ] {
+        ("8", None, None, None, false, "failure", "not_stream"),
+        ("9", None, None, None, true, "interrupted", "not_success"),
+    ];
+    for (name, tokens, first, last, stream, status, _) in cases {
         start_fixture(
             &log,
             name,
@@ -266,7 +305,7 @@ fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
         .unwrap();
         log.finish(CallUpdate {
             id: name.into(),
-            status: "success".into(),
+            status: status.into(),
             finished_at_ms: now,
             http_status: Some(200),
             input_tokens: None,
@@ -274,11 +313,8 @@ fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
             error_code: None,
             error_message: None,
             observation: CallObservation {
-                ttft_ms: first,
                 first_output_ms: first,
                 last_output_ms: last,
-                timing_observed: !timing_unobserved,
-                output_issue: issue.map(str::to_owned),
             },
         })
         .unwrap();
@@ -286,25 +322,7 @@ fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
     log.flush().unwrap();
     drop(log);
     let log = CallLog::open(&path).unwrap();
-    let db = rusqlite::Connection::open(&path).unwrap();
-    for (name, expected) in [
-        ("1", "output_usage_unavailable"),
-        ("2", "output_interval_unavailable"),
-        ("3", "output_usage_unavailable"),
-        ("4", "output_interval_unavailable"),
-        ("5", "output_usage_unavailable"),
-        ("6", "output_interval_unavailable"),
-        ("7", "output_interval_unavailable"),
-        ("8", "not_stream"),
-    ] {
-        let stored: String = db
-            .query_row(
-                "SELECT rate_unavailable_reason FROM calls WHERE id=?1",
-                [name],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(stored, expected, "{name}");
+    for (name, _, _, _, _, _, expected) in cases {
         assert_eq!(
             log.get(name).unwrap().unwrap().rate.reason.as_deref(),
             Some(expected),
@@ -320,6 +338,7 @@ fn rate_groups_unusable_inputs_in_storage_details_and_overview() {
             ("output_usage_unavailable".into(), 3),
             ("output_interval_unavailable".into(), 4),
             ("not_stream".into(), 1),
+            ("not_success".into(), 1),
         ]
         .into_iter()
         .collect()

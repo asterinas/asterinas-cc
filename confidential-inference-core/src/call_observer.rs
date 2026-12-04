@@ -4,8 +4,6 @@ use std::time::Instant;
 
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_EVENT: usize = 1024 * 1024;
-pub(crate) const OUTPUT_USAGE_UNAVAILABLE: &str = "output_usage_unavailable";
-pub(crate) const OUTPUT_INTERVAL_UNAVAILABLE: &str = "output_interval_unavailable";
 
 pub(crate) enum ClientCallError {
     TngConnection,
@@ -27,8 +25,6 @@ impl ClientCallError {
 
 #[derive(Debug)]
 pub struct ObservedResponse {
-    pub timing_observed: bool,
-    pub rate_output_issue: Option<String>,
     pub first_output_ms: Option<i64>,
     pub last_output_ms: Option<i64>,
     pub status: String,
@@ -49,8 +45,6 @@ enum ChunkState {
 }
 
 pub struct ResponseObserver {
-    visible_generation: u64,
-    usage_generation: Option<u64>,
     output_timing_unreliable: bool,
     responses_output_index: Option<u64>,
     responses_item_id: Option<String>,
@@ -86,8 +80,6 @@ impl ResponseObserver {
     }
     pub fn new_at(protocol: &str, stream: bool, started_at: Instant) -> Self {
         Self {
-            visible_generation: 0,
-            usage_generation: None,
             output_timing_unreliable: false,
             responses_output_index: None,
             responses_item_id: None,
@@ -354,6 +346,7 @@ impl ResponseObserver {
                 }
             }
         }
+        let mut chat_output = false;
         if self.protocol == "chat_completions" {
             if let Some(choices) = value.get("choices").and_then(Value::as_array) {
                 if choices.len() > 1 {
@@ -381,16 +374,43 @@ impl ResponseObserver {
                         {
                             self.output_timing_unreliable = true;
                         }
-                        if has_content && choice.get("index").and_then(Value::as_u64).is_none() {
+                        let tool_calls = delta.get("tool_calls").filter(|v| !v.is_null());
+                        if let Some(tools) = tool_calls.and_then(Value::as_array) {
+                            self.output_timing_unreliable |= tools.iter().any(|tool| {
+                                tool.as_object().is_none_or(|fields| {
+                                    fields.iter().any(|(key, value)| {
+                                        !matches!(
+                                            key.as_str(),
+                                            "index" | "id" | "type" | "function"
+                                        ) && !value.is_null()
+                                    })
+                                })
+                            });
+                        } else if tool_calls.is_some() {
                             self.output_timing_unreliable = true;
                         }
-                        if delta
-                            .get("tool_calls")
+                        let functions = tool_calls
                             .and_then(Value::as_array)
-                            .is_some_and(|items| !items.is_empty())
-                            || delta.get("function_call").is_some_and(|v| !v.is_null())
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|tool| tool.get("function"));
+                        let mut has_arguments = false;
+                        for function in
+                            functions.chain(delta.get("function_call").filter(|v| !v.is_null()))
                         {
-                            self.output_timing_unreliable = true;
+                            let arguments = function.get("arguments");
+                            if !function.is_object()
+                                || arguments.is_some_and(|v| !v.is_null() && !v.is_string())
+                            {
+                                self.output_timing_unreliable = true;
+                            }
+                            has_arguments |= nonempty(arguments);
+                        }
+                        if has_content || has_arguments {
+                            chat_output = true;
+                            if choice.get("index").and_then(Value::as_u64).is_none() {
+                                self.output_timing_unreliable = true;
+                            }
                         }
                         for (key, value) in delta {
                             if !matches!(
@@ -412,15 +432,16 @@ impl ResponseObserver {
                 }
             }
         }
+        let responses_output = matches!(
+            kind,
+            "response.output_text.delta"
+                | "response.reasoning_text.delta"
+                | "response.reasoning_summary_text.delta"
+                | "response.function_call_arguments.delta"
+                | "response.custom_tool_call_input.delta"
+        );
         if self.protocol == "responses" {
-            if kind.ends_with(".delta")
-                && !matches!(
-                    kind,
-                    "response.output_text.delta"
-                        | "response.reasoning_text.delta"
-                        | "response.reasoning_summary_text.delta"
-                )
-            {
+            if kind.ends_with(".delta") && !responses_output {
                 self.output_timing_unreliable = true;
             }
             if matches!(
@@ -428,65 +449,39 @@ impl ResponseObserver {
                 "response.output_item.added" | "response.output_item.done"
             ) && !matches!(
                 value.pointer("/item/type").and_then(Value::as_str),
-                Some("message" | "reasoning")
+                Some("message" | "reasoning" | "function_call" | "custom_tool_call")
             ) {
                 self.output_timing_unreliable = true;
             }
         }
-        if self.protocol == "messages" {
-            if kind == "content_block_start"
-                && !matches!(
-                    value.pointer("/content_block/type").and_then(Value::as_str),
-                    Some("text" | "thinking" | "redacted_thinking")
-                )
-            {
-                self.output_timing_unreliable = true;
-            }
-            if kind == "content_block_delta"
-                && !matches!(
-                    value.pointer("/delta/type").and_then(Value::as_str),
-                    Some("text_delta" | "thinking_delta" | "signature_delta")
-                )
-            {
-                self.output_timing_unreliable = true;
-            }
+        if self.protocol == "messages"
+            && kind == "content_block_start"
+            && !matches!(
+                value.pointer("/content_block/type").and_then(Value::as_str),
+                Some("text" | "thinking" | "redacted_thinking" | "tool_use")
+            )
+        {
+            self.output_timing_unreliable = true;
         }
-        let visible = match self.protocol.as_str() {
-            "chat_completions" => {
-                value
-                    .get("choices")
-                    .and_then(Value::as_array)
-                    .is_some_and(|choices| {
-                        choices.iter().any(|choice| {
-                            let delta = choice.get("delta");
-                            nonempty(delta.and_then(|d| d.get("content")))
-                                || nonempty(delta.and_then(|d| d.get("reasoning")))
-                                || nonempty(delta.and_then(|d| d.get("reasoning_content")))
-                        })
-                    })
-            }
+        let output = match self.protocol.as_str() {
+            "chat_completions" => chat_output,
             "messages" if kind == "content_block_delta" => {
                 let delta = value.get("delta");
                 match delta.and_then(|d| d.get("type")).and_then(Value::as_str) {
                     Some("text_delta") => nonempty(delta.and_then(|d| d.get("text"))),
                     Some("thinking_delta") => nonempty(delta.and_then(|d| d.get("thinking"))),
-                    _ => false,
+                    Some("input_json_delta") => nonempty(delta.and_then(|d| d.get("partial_json"))),
+                    Some("signature_delta") => false,
+                    _ => {
+                        self.output_timing_unreliable = true;
+                        false
+                    }
                 }
             }
-            "responses"
-                if matches!(
-                    kind,
-                    "response.output_text.delta"
-                        | "response.reasoning_text.delta"
-                        | "response.reasoning_summary_text.delta"
-                ) =>
-            {
-                nonempty(value.get("delta"))
-            }
+            "responses" if responses_output => nonempty(value.get("delta")),
             _ => false,
         };
-        if visible {
-            self.visible_generation = self.visible_generation.saturating_add(1);
+        if output {
             self.first_output_ms.get_or_insert(elapsed_ms);
             self.last_output_ms = Some(elapsed_ms);
         }
@@ -563,7 +558,6 @@ impl ResponseObserver {
         };
         if let Some(output) = usage.get(output_key) {
             self.output_tokens = output.as_i64().filter(|n| *n >= 0);
-            self.usage_generation = self.output_tokens.map(|_| self.visible_generation);
         }
         let val = |key: &str| usage.get(key).and_then(Value::as_i64).filter(|v| *v >= 0);
         match self.protocol.as_str() {
@@ -689,22 +683,13 @@ impl ResponseObserver {
         } else {
             ("success", None, None)
         };
-        let rate_output_issue = if self.output_timing_unreliable {
-            Some(OUTPUT_INTERVAL_UNAVAILABLE)
-        } else if self
-            .usage_generation
-            .is_some_and(|seen| seen < self.visible_generation)
-        {
-            Some(OUTPUT_USAGE_UNAVAILABLE)
-        } else {
-            None
-        };
         ObservedResponse {
-            timing_observed: self.header_done
-                && (self.status.is_some_and(|s| s >= 400) || !self.unavailable),
-            rate_output_issue: rate_output_issue.map(str::to_owned),
             first_output_ms: self.first_output_ms,
-            last_output_ms: self.last_output_ms,
+            last_output_ms: if self.output_timing_unreliable {
+                None
+            } else {
+                self.last_output_ms
+            },
             status: status.into(),
             http_status: self.status,
             input_tokens: self.input_tokens,

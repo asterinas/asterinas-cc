@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { CloseOutlined, LeftOutlined, QuestionCircleOutlined, RightOutlined } from "@ant-design/icons-vue";
-import { getCall, getCallCollectionStatus, getCallPerformance, listCallModels, listCalls, type CallFilter, type CallRecord, type PerformanceSummary } from "../tauri";
+import { getCall, getCallPerformance, listCallModels, listCalls, type CallFilter, type CallRecord, type PerformanceSummary } from "../tauri";
 
 const items = ref<CallRecord[]>([]);
 const total = ref(0);
@@ -32,7 +32,6 @@ const selectedBucketIndex = ref<number | null>(null);
 const hoveredBucketIndex = ref<number | null>(null);
 const loading = ref(false);
 const error = ref("");
-const collectionWarning = ref("");
 const selected = ref<CallRecord | null>(null);
 const callSourceLabels: Record<string, string> = {
   client_ui: "客户端界面",
@@ -114,15 +113,19 @@ function selectBucketIndex(index: number) {
   hoveredBucketIndex.value = null;
   selectedBucketIndex.value = timeline.value[index] ? index : null;
 }
+const insufficientRateReason = "不可计算：有效输出间隔或Token数量不足";
 const rateReasons: Record<string, string> = {
-  not_success: "不可计算：调用未完整成功",
-  output_usage_unavailable: "不可计算：输出 Token 用量不可用",
-  output_interval_unavailable: "不可计算：首末输出间隔不可用",
+  not_success: "调用未完整成功",
+  output_usage_unavailable: insufficientRateReason,
+  output_interval_unavailable: insufficientRateReason,
 };
 const selectedRate = computed(() => {
   const rate = selected.value?.rate;
+  if (rate?.reason === "output_usage_unavailable" && selected.value?.output_tokens == null) {
+    return { reason: "不可计算：Token 用量缺失" };
+  }
   if (!rate || rate.reason) {
-    return { reason: rateReasons[rate?.reason ?? ""] ?? "不可计算：缺少速率数据" };
+    return { reason: rateReasons[rate?.reason ?? ""] ?? "缺少速率数据" };
   }
   return { tps: rate.tps, itl: rate.itl_ms_per_token, estimated: rate.first_chunk_estimated };
 });
@@ -274,11 +277,6 @@ async function refresh() {
     performance.value = null;
     performanceError.value = `性能统计加载失败：${String(e)}`;
   }
-  try {
-    const state = await getCallCollectionStatus();
-    collectionWarning.value = state.write_failures || state.dropped_events
-      ? `日志可能不完整：写入失败 ${state.write_failures} 次，采集事件丢失 ${state.dropped_events} 次。` : "";
-  } catch { collectionWarning.value = "日志采集状态不可用。"; }
 }
 function search() { if (searchTimer) window.clearTimeout(searchTimer); void refresh(); }
 function changeRange() { hoveredBucketIndex.value = null; selectedBucketIndex.value = null; search(); }
@@ -348,7 +346,6 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
           <QuestionCircleOutlined aria-hidden="true" />指标口径
         </button>
       </header>
-      <div v-if="collectionWarning" class="notice" role="status">{{ collectionWarning }}</div>
       <form class="filters" @submit.prevent="search">
         <label>时间范围
           <select v-model="rangeHours" aria-label="时间范围" @change="changeRange">
@@ -580,15 +577,28 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
             <div><small>TPS</small><strong>{{ !selected.stream ? '不适用' : selectedRate.tps == null ? '—' : metricValue(selectedRate.tps, 'tps') }}</strong></div>
             <div><small>ITL（均摊）</small><strong>{{ !selected.stream ? '不适用' : selectedRate.itl == null ? '—' : metricValue(selectedRate.itl, 'itl') }}</strong></div>
           </div>
-          <div class="detail-grid">
-            <div><small>本地代理接收时间</small><strong :title="time(selected.started_at_ms)">{{ clockWithSeconds.format(selected.started_at_ms) }}</strong></div>
-            <div><small>调用结束 / 终止</small><strong :title="time(selected.finished_at_ms)">{{ selected.finished_at_ms == null ? (selected.status === 'running' ? '尚未结束' : '未知') : clockWithSeconds.format(selected.finished_at_ms) }}</strong></div>
-          </div>
-          <p v-if="!selected.stream" class="metric-note">非流式调用一次返回完整结果，无法测量流式指标。</p>
-          <template v-else>
-            <p v-if="selected.ttft_ms == null" class="metric-note">TTFT 未知：缺少可靠的代理计时或有效输出。</p>
-            <p v-if="selectedRate.reason" class="metric-note">{{ selectedRate.reason }}</p>
-            <p v-else-if="selectedRate.estimated" class="metric-note">首块按 1 Token 估算。</p>
+          <dl class="detail-timestamps">
+            <div>
+              <dt>本地代理接收时间</dt>
+              <dd :title="time(selected.started_at_ms)">{{ clockWithSeconds.format(selected.started_at_ms) }}</dd>
+            </div>
+            <div>
+              <dt>调用结束／终止时间</dt>
+              <dd :title="time(selected.finished_at_ms)">{{ selected.finished_at_ms == null ? (selected.status === 'running' ? '尚未结束' : '未知') : clockWithSeconds.format(selected.finished_at_ms) }}</dd>
+            </div>
+          </dl>
+          <template v-if="selected.stream">
+            <dl v-if="selected.ttft_ms == null || selectedRate.reason" class="metric-reasons">
+              <div v-if="selected.ttft_ms == null">
+                <dt>TTFT 不可计算原因</dt>
+                <dd>未采集到首段有效输出的时间</dd>
+              </div>
+              <div v-if="selectedRate.reason">
+                <dt>TPS／ITL 不可计算原因</dt>
+                <dd>{{ selectedRate.reason }}</dd>
+              </div>
+            </dl>
+            <p v-if="selectedRate.estimated" class="metric-note">首块按 1 Token 估算。</p>
           </template>
           <p v-if="selected.error_message || callResult(selected) === 'failure'" class="metric-note">错误摘要 · {{ selected.error_message ?? '未知错误' }}</p>
         </div>
@@ -606,7 +616,7 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
           </div>
           <div>
             <dt>TTFT · 首 Token 时延</dt><dd><code>首个有效输出时刻 − 请求开始时刻</code></dd>
-            <dd>单位 ms。正文和思考增量算有效输出，心跳、空块和角色字段不计。Agent 重试从该次请求到达代理时起算。非流式不适用，时点不可靠时显示未知。</dd>
+            <dd>单位 ms。正文、思考和模型生成的工具参数增量算有效输出，心跳、空块和角色字段不计。Agent 重试从该次请求到达代理时起算。非流式不适用，时点不可靠时显示未知。</dd>
           </div>
           <div>
             <dt>TPS · 单请求生成速率</dt><dd><code>（上游输出 Token 总量 − 1）÷ 首末有效输出间隔（秒）</code></dd>
@@ -615,7 +625,7 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
           <div>
             <dt>ITL（均摊估算）</dt><dd><code>首末有效输出间隔（毫秒）÷（上游输出 Token 总量 − 1）</code></dd>
             <dd>单位 ms/Token。流式分块可能包含多个 Token，ITL 按每次请求的间隔和用量均摊，P95 是各请求均摊值的 P95。</dd>
-            <dd>TPS 和 ITL 仅统计完整成功的流式请求，要求单路正文或思考输出、可靠的首末计时，以及上游最终报告至少 2 个输出 Token。条件不足时，详情显示不可计算的原因。</dd>
+            <dd>TPS 和 ITL 仅统计完整成功的流式请求，要求可靠的首末计时，以及上游最后一次报告至少 2 个输出 Token。条件不足时，详情显示不可计算的原因。</dd>
           </div>
           <div>
             <dt>成功率</dt><dd><code>成功数 ÷（成功数 + 失败数）</code></dd>
@@ -1227,6 +1237,33 @@ td code {
   padding: 15px 19px;
 }
 
+.metric-reasons {
+  margin: 12px 0 0;
+  display: grid;
+  gap: 7px;
+  color: #455f78;
+}
+
+.metric-reasons > div {
+  display: grid;
+  grid-template-columns: 11.5em minmax(0, 1fr);
+  gap: 2px 12px;
+}
+
+@media (max-width: 480px) {
+  .metric-reasons > div {
+    grid-template-columns: 1fr;
+  }
+}
+
+.metric-reasons dt {
+  font-weight: 600;
+}
+
+.metric-reasons dd {
+  margin: 0;
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1243,14 +1280,28 @@ td code {
   grid-column: 1/-1;
 }
 
-.detail-grid small,.detail-metrics small {
+.detail-timestamps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 18px;
+  margin: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid #eaf0f7;
+}
+
+.detail-timestamps dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.detail-grid small,.detail-metrics small,.detail-timestamps dt {
   display: block;
   margin-bottom: 3px;
   color: #91a9c6;
   font-size: 10px;
 }
 
-.detail-grid strong,.detail-metrics strong {
+.detail-grid strong,.detail-metrics strong,.detail-timestamps dd {
   display: block;
   font-size: 12px;
   font-weight: 500;
