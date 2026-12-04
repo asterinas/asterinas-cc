@@ -72,14 +72,10 @@ export function restoredCacheSalt(value: unknown): CacheSaltSettings {
       ? (raw.mode as CacheSaltMode)
       : DEFAULT_CACHE_SALT.mode,
     timerEnabled:
-      typeof raw.timerEnabled === "boolean"
-        ? raw.timerEnabled
-        : DEFAULT_CACHE_SALT.timerEnabled,
+      typeof raw.timerEnabled === "boolean" ? raw.timerEnabled : DEFAULT_CACHE_SALT.timerEnabled,
     refreshMinutes: normalizeRefreshMinutes(raw.refreshMinutes),
     countEnabled:
-      typeof raw.countEnabled === "boolean"
-        ? raw.countEnabled
-        : DEFAULT_CACHE_SALT.countEnabled,
+      typeof raw.countEnabled === "boolean" ? raw.countEnabled : DEFAULT_CACHE_SALT.countEnabled,
     countThreshold: normalizeCountThreshold(raw.countThreshold),
   };
 }

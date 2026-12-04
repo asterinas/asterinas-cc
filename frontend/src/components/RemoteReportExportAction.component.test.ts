@@ -9,9 +9,7 @@ const messageMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("ant-design-vue", async () => {
-  const actual = await vi.importActual<typeof import("ant-design-vue")>(
-    "ant-design-vue",
-  );
+  const actual = await vi.importActual<typeof import("ant-design-vue")>("ant-design-vue");
   return { ...actual, message: messageMocks };
 });
 
@@ -49,9 +47,7 @@ describe("RemoteReportExportAction", () => {
     const wrapper = mountAction({ servers: [{ server_attestation: "" }] });
 
     expect(wrapper.text()).not.toContain("导出报告");
-    expect(wrapper.find("button").attributes("aria-label")).toBe(
-      "导出远程证明报告",
-    );
+    expect(wrapper.find("button").attributes("aria-label")).toBe("导出远程证明报告");
     expect(wrapper.find("button").attributes("disabled")).toBeDefined();
     expect(wrapper.find(".anticon-file-text").exists()).toBe(true);
   });
@@ -65,9 +61,7 @@ describe("RemoteReportExportAction", () => {
   });
 
   it("exports the snapshot captured when the action is clicked", async () => {
-    tauriMocks.pickRemoteAttestationReportPath.mockResolvedValue(
-      "/tmp/report.json",
-    );
+    tauriMocks.pickRemoteAttestationReportPath.mockResolvedValue("/tmp/report.json");
     tauriMocks.exportRemoteAttestationReport.mockResolvedValue(undefined);
     const wrapper = mountAction(reportWithAttestation);
 
@@ -96,20 +90,14 @@ describe("RemoteReportExportAction", () => {
   });
 
   it("shows an error when writing the report fails", async () => {
-    tauriMocks.pickRemoteAttestationReportPath.mockResolvedValue(
-      "/tmp/report.json",
-    );
-    tauriMocks.exportRemoteAttestationReport.mockRejectedValue(
-      new Error("disk full"),
-    );
+    tauriMocks.pickRemoteAttestationReportPath.mockResolvedValue("/tmp/report.json");
+    tauriMocks.exportRemoteAttestationReport.mockRejectedValue(new Error("disk full"));
     const wrapper = mountAction(reportWithAttestation);
 
     await wrapper.find("button").trigger("click");
     await flushPromises();
 
-    expect(messageMocks.error).toHaveBeenCalledWith(
-      expect.stringContaining("disk full"),
-    );
+    expect(messageMocks.error).toHaveBeenCalledWith(expect.stringContaining("disk full"));
     expect(messageMocks.success).not.toHaveBeenCalled();
   });
 });

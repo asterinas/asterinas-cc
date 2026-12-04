@@ -66,8 +66,7 @@ function serializeEntry(e: EntryModel): Record<string, unknown> {
 function mappingFields(fields: Record<string, unknown>): Record<string, unknown> {
   const rules = Array.isArray(fields.rules) ? fields.rules : [];
   const first = rules.find((r) => r && typeof r === "object") as
-    | { in?: Record<string, unknown>; out?: Record<string, unknown> }
-    | undefined;
+    { in?: Record<string, unknown>; out?: Record<string, unknown> } | undefined;
   const outEp = first?.out ?? {};
   // 不做默认回填：mapping out.port 必填；UI 清空时保留空值，启动前报错。
   return {
@@ -102,7 +101,10 @@ function deriveHttpProxyTls(e: EntryModel): boolean {
 export function httpsEntryOrigin(entry: EntryModel): string | undefined {
   if (entry.mode !== "http_proxy" || !deriveHttpProxyTls(entry)) return undefined;
   const filter = (entry.fields.dst_filters ?? {}) as Record<string, unknown>;
-  const domain = strOr(filter.domain, "").trim().replace(/^https:\/\//i, "").toLowerCase();
+  const domain = strOr(filter.domain, "")
+    .trim()
+    .replace(/^https:\/\//i, "")
+    .toLowerCase();
   if (!/^[a-z0-9.-]+$/.test(domain) || !isValidPort(filter.port)) return undefined;
   return `https://${domain}:${filter.port}`;
 }
@@ -110,9 +112,13 @@ export function httpsEntryOrigin(entry: EntryModel): string | undefined {
 function isEntryCa(value: unknown): value is EntryCa {
   if (!value || typeof value !== "object") return false;
   const ca = value as Partial<EntryCa>;
-  return typeof ca.id === "string" && /^[0-9a-f]{64}$/.test(ca.id)
-    && typeof ca.name === "string" && ca.name.length > 0
-    && typeof ca.origin === "string";
+  return (
+    typeof ca.id === "string" &&
+    /^[0-9a-f]{64}$/.test(ca.id) &&
+    typeof ca.name === "string" &&
+    ca.name.length > 0 &&
+    typeof ca.origin === "string"
+  );
 }
 
 /** 序列化为 TNG 配置形状（内部模型 → 输出）：剥除 tng 本地监听 host/port（`in`/`proxy_listen`
@@ -120,11 +126,16 @@ function isEntryCa(value: unknown): value is EntryCa {
  *  `[{domain, port}]`——主机名仅含主机名（剥离 scheme 前缀）、端口走独立 `port` 字段，
  *  绝不把端口拼进 `domain`；目标端口留空（null/undefined）时省略 `port`，表示不限定。
  *  显式非法值原样保留，供启动前校验报错，绝不静默改写。 */
-function serializeFields(mode: IngressMode, fields: Record<string, unknown>): Record<string, unknown> {
+function serializeFields(
+  mode: IngressMode,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
   if (mode === "mapping") return mappingFields(fields);
   const df = (fields.dst_filters ?? {}) as Record<string, unknown>;
   // 剥离域名框可写的 scheme 前缀——tng `dst_filters.domain` 只认主机名，前缀仅驱动 tls。
-  const domain = strOr(df.domain, "").trim().replace(/^https?:\/\//i, "");
+  const domain = strOr(df.domain, "")
+    .trim()
+    .replace(/^https?:\/\//i, "");
   const dst: Record<string, unknown> = { domain };
   const p = df.port;
   if (p !== undefined && p !== null && p !== "") dst.port = p;
@@ -134,7 +145,10 @@ function serializeFields(mode: IngressMode, fields: Record<string, unknown>): Re
 /** 解析为内部模型形状（输入 → 内部）：兼容 tng 数组形态 `dst_filters: [{domain, port}]` 与遗留
  *  对象形态 `{domain}`，统一回填为内部单一对象 `{domain, port}`（一条 dst，供 EntryEditor/
  *  FieldRenderer 绑定）。`proxy_listen` 输出为空对象（由 客户端 启动注入）。 */
-function normalizeFields(mode: IngressMode, fields: Record<string, unknown>): Record<string, unknown> {
+function normalizeFields(
+  mode: IngressMode,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
   if (mode === "mapping") return mappingFields(fields);
   const dfRaw = fields.dst_filters;
   let domain = "";
@@ -145,7 +159,12 @@ function normalizeFields(mode: IngressMode, fields: Record<string, unknown>): Re
     const pp = d.port;
     port = isValidPort(pp) ? pp : null;
   };
-  if (Array.isArray(dfRaw) && dfRaw.length > 0 && typeof dfRaw[0] === "object" && dfRaw[0] !== null) {
+  if (
+    Array.isArray(dfRaw) &&
+    dfRaw.length > 0 &&
+    typeof dfRaw[0] === "object" &&
+    dfRaw[0] !== null
+  ) {
     readFrom(dfRaw[0] as Record<string, unknown>);
   } else if (dfRaw && typeof dfRaw === "object") {
     readFrom(dfRaw as Record<string, unknown>);
@@ -236,7 +255,10 @@ function parseEntry(
 
   const mode = ALL_MODES.find((m) => typeof e[m] === "object" && e[m] !== null);
   if (!mode) {
-    return { error: `${at} 仅支持 mapping/http_proxy 两种客户端 ingress 形态，已忽略`, unsupported: true };
+    return {
+      error: `${at} 仅支持 mapping/http_proxy 两种客户端 ingress 形态，已忽略`,
+      unsupported: true,
+    };
   }
 
   const fieldsRaw = (e[mode] ?? {}) as Record<string, unknown>;
@@ -249,7 +271,9 @@ function parseEntry(
     const ohttpObj = (e.ohttp ?? {}) as Record<string, unknown>;
     const dfRaw = fieldsRaw.dst_filters;
     const readDom = (): string => {
-      const first = Array.isArray(dfRaw) ? (dfRaw[0] as Record<string, unknown> | undefined) : (dfRaw as Record<string, unknown> | undefined);
+      const first = Array.isArray(dfRaw)
+        ? (dfRaw[0] as Record<string, unknown> | undefined)
+        : (dfRaw as Record<string, unknown> | undefined);
       return first && typeof first === "object" ? strOr(first.domain, "") : "";
     };
     const raw = readDom().trim();
@@ -297,7 +321,11 @@ function parseEntry(
 }
 
 /** 校验一条 ingress 中用户可编辑端口；只关注端口，不改变 host/结构语义。 */
-function validateEntryPorts(mode: IngressMode, fields: Record<string, unknown>, at: string): string | undefined {
+function validateEntryPorts(
+  mode: IngressMode,
+  fields: Record<string, unknown>,
+  at: string,
+): string | undefined {
   if (mode === "mapping") {
     const m = fields;
     if (Array.isArray(m.rules)) {
@@ -307,11 +335,17 @@ function validateEntryPorts(mode: IngressMode, fields: Record<string, unknown>, 
         if (!r || typeof r !== "object") continue;
         const out = (r as Record<string, unknown>).out;
         if (!out || typeof out !== "object") continue;
-        const error = requiredPortError((out as Record<string, unknown>).port, `${at}.mapping.rules[${j}].out.port`);
+        const error = requiredPortError(
+          (out as Record<string, unknown>).port,
+          `${at}.mapping.rules[${j}].out.port`,
+        );
         if (error) return error;
       }
     } else if (m.out && typeof m.out === "object") {
-      const error = requiredPortError((m.out as Record<string, unknown>).port, `${at}.mapping.out.port`);
+      const error = requiredPortError(
+        (m.out as Record<string, unknown>).port,
+        `${at}.mapping.out.port`,
+      );
       if (error) return error;
     }
     return undefined;
@@ -319,7 +353,10 @@ function validateEntryPorts(mode: IngressMode, fields: Record<string, unknown>, 
   const dfs = fields.dst_filters;
   const check = (d: unknown, j: number): string | undefined => {
     if (!d || typeof d !== "object") return undefined;
-    return optionalPortError((d as Record<string, unknown>).port, `${at}.http_proxy.dst_filters[${j}].port`);
+    return optionalPortError(
+      (d as Record<string, unknown>).port,
+      `${at}.http_proxy.dst_filters[${j}].port`,
+    );
   };
   if (Array.isArray(dfs)) {
     for (let j = 0; j < (dfs as unknown[]).length; j++) {
@@ -349,9 +386,11 @@ function portError(value: unknown, location: string): string | undefined {
 /** 解析 `client_outward`：host 仅认 127.0.0.1/0.0.0.0，port 必须为 1~65535 整数；缺失/非法不静默回退。 */
 function parseOutward(raw: unknown, at: string): { outward?: OutwardBind; error?: string } {
   const location = `${at}.client_outward.port`;
-  if (!raw || typeof raw !== "object") return { error: `${location} 缺失（须为 ${PORT_MIN}~${PORT_MAX} 的整数端口）` };
+  if (!raw || typeof raw !== "object")
+    return { error: `${location} 缺失（须为 ${PORT_MIN}~${PORT_MAX} 的整数端口）` };
   const o = raw as Record<string, unknown>;
-  const host = o.host === "0.0.0.0" ? "0.0.0.0" : o.host === "127.0.0.1" ? "127.0.0.1" : DEFAULT_OUTWARD.host;
+  const host =
+    o.host === "0.0.0.0" ? "0.0.0.0" : o.host === "127.0.0.1" ? "127.0.0.1" : DEFAULT_OUTWARD.host;
   if (!isValidPort(o.port)) return { error: `${location} 须为 ${PORT_MIN}~${PORT_MAX} 的整数端口` };
   return { outward: { host, port: o.port } };
 }

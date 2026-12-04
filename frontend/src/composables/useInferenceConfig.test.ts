@@ -73,10 +73,18 @@ describe("useInferenceConfig shared session", () => {
       role: "assistant",
       content: "",
       tool_calls: [
-        { id: "call_1", type: "function", function: { name: "read", arguments: '{"path":"/tmp/a"}' } },
+        {
+          id: "call_1",
+          type: "function",
+          function: { name: "read", arguments: '{"path":"/tmp/a"}' },
+        },
       ],
     });
-    state.appendSessionMessage({ role: "tool", content: "文件内容\n第二行", tool_call_id: "call_1" });
+    state.appendSessionMessage({
+      role: "tool",
+      content: "文件内容\n第二行",
+      tool_call_id: "call_1",
+    });
     state.appendSessionMessage({ role: "assistant", content: "总结完成" });
 
     expect(state.toRequestMessages()).toEqual([
@@ -85,7 +93,11 @@ describe("useInferenceConfig shared session", () => {
         role: "assistant",
         content: "",
         tool_calls: [
-          { id: "call_1", type: "function", function: { name: "read", arguments: '{"path":"/tmp/a"}' } },
+          {
+            id: "call_1",
+            type: "function",
+            function: { name: "read", arguments: '{"path":"/tmp/a"}' },
+          },
         ],
       },
       { role: "tool", content: "文件内容\n第二行", tool_call_id: "call_1" },

@@ -2,14 +2,25 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { message } from "ant-design-vue";
 import {
-  ApiOutlined, ExperimentOutlined, ImportOutlined, ExportOutlined,
+  ApiOutlined,
+  ExperimentOutlined,
+  ImportOutlined,
+  ExportOutlined,
 } from "@ant-design/icons-vue";
 import { isRemoteAttestationEnabled } from "../formspec";
 import { parse } from "../configmodel";
 import {
-  pickLogPath, exportTngLog, pickImportPath, pickExportPath,
-  importConfig, exportConfig, appInfo, openDataDirectory,
-  getCallLogCleanupSettings, saveCallLogCleanupSettings, type CallLogCleanupSettings,
+  pickLogPath,
+  exportTngLog,
+  pickImportPath,
+  pickExportPath,
+  importConfig,
+  exportConfig,
+  appInfo,
+  openDataDirectory,
+  getCallLogCleanupSettings,
+  saveCallLogCleanupSettings,
+  type CallLogCleanupSettings,
 } from "../tauri";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
@@ -33,8 +44,7 @@ import {
 
 const { model, isDirty, markSaved, serializeCurrent } = useTngConfig();
 const { apiKey } = useInferenceConfig();
-const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } =
-  useCacheSaltConfig();
+const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = useCacheSaltConfig();
 
 // 盐配置改动即时下发反代：不进 TNG dirty，不触发保存或重启；只把定时与定量记录重置。
 function commitCacheSalt(patch: Partial<CacheSaltSettings>) {
@@ -70,13 +80,20 @@ const savedCleanup = ref<CallLogCleanupSettings | null>(null);
 const pendingCleanup = ref<{ enabled: boolean; retentionDays: number | null } | null>(null);
 const savingCleanup = ref(false);
 const cleanupEnabled = computed(() => savedCleanup.value?.enabled ?? true);
-const cleanupControlsDisabled = computed(() => !savedCleanup.value || pendingCleanup.value !== null);
-const enablingCleanup = computed(() => savedCleanup.value?.enabled === false &&
-  pendingCleanup.value?.enabled === true);
+const cleanupControlsDisabled = computed(
+  () => !savedCleanup.value || pendingCleanup.value !== null,
+);
+const enablingCleanup = computed(
+  () => savedCleanup.value?.enabled === false && pendingCleanup.value?.enabled === true,
+);
 
 function validRetentionDays(days: number | null): days is number {
-  return days !== null && Number.isInteger(days) &&
-    days >= MIN_CALL_LOG_RETENTION_DAYS && days <= MAX_CALL_LOG_RETENTION_DAYS;
+  return (
+    days !== null &&
+    Number.isInteger(days) &&
+    days >= MIN_CALL_LOG_RETENTION_DAYS &&
+    days <= MAX_CALL_LOG_RETENTION_DAYS
+  );
 }
 
 const cleanupConfirmation = computed(() => {
@@ -84,7 +101,8 @@ const cleanupConfirmation = computed(() => {
   const pending = pendingCleanup.value;
   if (!saved || !pending) return "";
   if (!pending.enabled) return "确认后将停止自动清理，客户端会继续记录调用日志。";
-  if (enablingCleanup.value) return `保留 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天。确认后，后台将按调用开始时间分批删除过期日志。`;
+  if (enablingCleanup.value)
+    return `保留 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天。确认后，后台将按调用开始时间分批删除过期日志。`;
   if (pending.retentionDays === null) return "";
   if (pending.retentionDays < saved.retentionDays) {
     return "确认后保留 " + pending.retentionDays + " 天，后台将按调用开始时间分批删除过期日志。";
@@ -113,7 +131,9 @@ function confirmRetentionChange() {
   const days = retentionDays.value;
   if (!saved?.enabled || pendingCleanup.value || days === saved.retentionDays) return;
   if (!validRetentionDays(days)) {
-    message.warning(`请输入 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天的整数保留期限`);
+    message.warning(
+      `请输入 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天的整数保留期限`,
+    );
     retentionDays.value = saved.retentionDays;
     return;
   }
@@ -222,50 +242,83 @@ async function fetchAppInfo() {
 }
 fetchAppInfo();
 
-function syncRaw() { rawEditing.value = serializeCurrent(); }
-function onTabChange(key: string | number) { if (key === "raw") syncRaw(); activeTab.value = key as "form" | "raw"; }
+function syncRaw() {
+  rawEditing.value = serializeCurrent();
+}
+function onTabChange(key: string | number) {
+  if (key === "raw") syncRaw();
+  activeTab.value = key as "form" | "raw";
+}
 function applyRaw() {
   const r = parse(rawEditing.value);
-  if (r.error) { message.error("JSON 错误，未回填: " + r.error); return; }
+  if (r.error) {
+    message.error("JSON 错误，未回填: " + r.error);
+    return;
+  }
   model.value = r.model!;
-  if (r.warnings?.length) message.warning("已回填（部分条目被丢弃: " + r.warnings.join("; ") + "）");
+  if (r.warnings?.length)
+    message.warning("已回填（部分条目被丢弃: " + r.warnings.join("; ") + "）");
   else message.success("已按原始 JSON 回填表单");
 }
 async function onExportLog() {
   exportingLog.value = true;
   try {
-    const path = await pickLogPath(); if (!path) return;
+    const path = await pickLogPath();
+    if (!path) return;
     await exportTngLog(path);
     message.success("已导出: " + path);
   } catch (e) {
     message.error("导出日志失败: " + String(e));
-  } finally { exportingLog.value = false; }
+  } finally {
+    exportingLog.value = false;
+  }
 }
 async function onImport() {
   try {
-    const path = await pickImportPath(); if (!path) return;
-    const json = await importConfig(path); const r = parse(json);
-    if (r.error) { message.error("导入失败: " + r.error); return; }
-    model.value = r.model!; syncRaw();
-    if (r.warnings?.length) message.warning("已导入（部分条目被丢弃: " + r.warnings.join("; ") + "）");
+    const path = await pickImportPath();
+    if (!path) return;
+    const json = await importConfig(path);
+    const r = parse(json);
+    if (r.error) {
+      message.error("导入失败: " + r.error);
+      return;
+    }
+    model.value = r.model!;
+    syncRaw();
+    if (r.warnings?.length)
+      message.warning("已导入（部分条目被丢弃: " + r.warnings.join("; ") + "）");
     else message.success("已导入并回填");
-  } catch (e) { message.error("导入出错: " + String(e)); }
+  } catch (e) {
+    message.error("导入出错: " + String(e));
+  }
 }
 async function onExport() {
   try {
-    const path = await pickExportPath(); if (!path) return;
-    await exportConfig(path, serializeCurrent()); message.success("已导出: " + path);
-  } catch (e) { message.error("导出失败: " + String(e)); }
+    const path = await pickExportPath();
+    if (!path) return;
+    await exportConfig(path, serializeCurrent());
+    message.success("已导出: " + path);
+  } catch (e) {
+    message.error("导出失败: " + String(e));
+  }
 }
 
-watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { deep: true });
+watch(
+  () => model.value,
+  () => {
+    if (activeTab.value === "raw") syncRaw();
+  },
+  { deep: true },
+);
 </script>
 
 <template>
-  <div class="full-width" style="max-width:1540px;margin:0 auto">
-    <div class="page-header" style="margin-bottom:22px">
-      <h3 style="margin:0 0 4px;font-size:24px;font-weight:650">设置</h3>
-      <span style="color:var(--text-secondary)">管理 TNG Gateway 基础能力、功能配置与客户端信息。</span>
+  <div class="full-width" style="max-width: 1540px; margin: 0 auto">
+    <div class="page-header" style="margin-bottom: 22px">
+      <h3 style="margin: 0 0 4px; font-size: 24px; font-weight: 650">设置</h3>
+      <span style="color: var(--text-secondary)"
+        >管理 TNG Gateway 基础能力、功能配置与客户端信息。</span
+      >
     </div>
 
     <!-- TNG Gateway Card -->
@@ -304,26 +357,42 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
 
     <!-- 功能配置 -->
     <div class="settings-section-heading">
-      <div><h4 style="margin:0 0 3px;font-size:16px;font-weight:600">功能配置</h4><span style="color:var(--text-secondary)">按需配置 TNG Gateway 承载的功能。</span></div>
+      <div>
+        <h4 style="margin: 0 0 3px; font-size: 16px; font-weight: 600">功能配置</h4>
+        <span style="color: var(--text-secondary)">按需配置 TNG Gateway 承载的功能。</span>
+      </div>
       <a-tag color="blue">已启用 1 个功能</a-tag>
     </div>
 
     <!-- 密态推理功能配置 -->
     <a-card class="feature-card">
       <template #title>
-        <div style="display:flex;align-items:center;gap:12px">
+        <div style="display: flex; align-items: center; gap: 12px">
           <div class="feature-icon"><ExperimentOutlined /></div>
-          <div><div style="font-weight:600">密态推理</div><div class="small-text" style="color:var(--text-secondary)">通过可信网关访问密态大模型服务</div></div>
+          <div>
+            <div style="font-weight: 600">密态推理</div>
+            <div class="small-text" style="color: var(--text-secondary)">
+              通过可信网关访问密态大模型服务
+            </div>
+          </div>
         </div>
       </template>
       <a-form layout="vertical">
         <a-form-item label="API Key">
-          <a-input-password v-model:value="apiKey" placeholder="请输入 API Key" autocapitalize="off" autocorrect="off" spellcheck="false">
+          <a-input-password
+            v-model:value="apiKey"
+            placeholder="请输入 API Key"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          >
             <template #prefix><ApiOutlined /></template>
           </a-input-password>
         </a-form-item>
 
-        <div style="height:1px;background:var(--border-subtle,#f0f0f0);margin:2px 0 16px"></div>
+        <div
+          style="height: 1px; background: var(--border-subtle, #f0f0f0); margin: 2px 0 16px"
+        ></div>
 
         <a-form-item label="缓存盐模式">
           <a-radio-group v-model:value="saltMode" button-style="solid" data-test="salt-mode">
@@ -340,7 +409,7 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
                 v-model:value="saltDraft"
                 data-test="salt-value"
                 placeholder="当前使用的盐值"
-                style="width:320px"
+                style="width: 320px"
                 autocapitalize="off"
                 autocorrect="off"
                 spellcheck="false"
@@ -361,7 +430,7 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
                 :max="MAX_REFRESH_MINUTES"
                 :step="1"
                 :disabled="!saltTimerEnabled"
-                style="width:200px"
+                style="width: 200px"
               />
               <span class="salt-unit">分钟</span>
             </div>
@@ -377,7 +446,7 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
                 :max="MAX_COUNT_THRESHOLD"
                 :step="1"
                 :disabled="!saltCountEnabled"
-                style="width:200px"
+                style="width: 200px"
               />
               <span class="salt-unit">个请求</span>
             </div>
@@ -401,7 +470,7 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
                 :max="MAX_CALL_LOG_RETENTION_DAYS"
                 :step="1"
                 :disabled="cleanupControlsDisabled"
-                style="width:200px"
+                style="width: 200px"
                 @blur="confirmRetentionChange"
                 @press-enter.prevent="confirmRetentionChange"
               />
@@ -413,12 +482,19 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
     </a-card>
 
     <!-- TNG 配置 -->
-    <div class="settings-section-heading" style="margin-top:20px">
-      <div><h4 style="margin:0 0 3px;font-size:16px;font-weight:600">TNG 配置</h4><span style="color:var(--text-secondary)">结构化编辑客户端 ingress（锁定 OHTTP 形态）；本机不承载 egress。</span></div>
-      <span style="display:flex;gap:14px;align-items:center">
-        <span style="display:flex;gap:8px;align-items:center">
+    <div class="settings-section-heading" style="margin-top: 20px">
+      <div>
+        <h4 style="margin: 0 0 3px; font-size: 16px; font-weight: 600">TNG 配置</h4>
+        <span style="color: var(--text-secondary)"
+          >结构化编辑客户端 ingress（锁定 OHTTP 形态）；本机不承载 egress。</span
+        >
+      </div>
+      <span style="display: flex; gap: 14px; align-items: center">
+        <span style="display: flex; gap: 8px; align-items: center">
           <a-switch v-model:checked="configLocked" aria-label="锁定 TNG 配置" />
-          <span style="color:var(--text-secondary);font-size:13px;white-space:nowrap">配置锁定</span>
+          <span style="color: var(--text-secondary); font-size: 13px; white-space: nowrap"
+            >配置锁定</span
+          >
         </span>
         <a-button @click="onImport"><ImportOutlined /> 导入 JSON</a-button>
         <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
@@ -432,11 +508,24 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
         </a-form>
       </a-tab-pane>
       <a-tab-pane key="raw" tab="原始 JSON" force-render>
-        <a-space style="margin-bottom:8px">
-          <a-button type="primary" :disabled="configLocked" @click="applyRaw">应用回填表单</a-button>
-          <span style="color:var(--text-secondary)">编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp 会被丢弃并由锁定值替代。</span>
+        <a-space style="margin-bottom: 8px">
+          <a-button type="primary" :disabled="configLocked" @click="applyRaw"
+            >应用回填表单</a-button
+          >
+          <span style="color: var(--text-secondary)"
+            >编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp
+            会被丢弃并由锁定值替代。</span
+          >
         </a-space>
-        <a-textarea v-model:value="rawEditing" :disabled="configLocked" :rows="18" class="json-editor" autocapitalize="off" autocorrect="off" spellcheck="false" />
+        <a-textarea
+          v-model:value="rawEditing"
+          :disabled="configLocked"
+          :rows="18"
+          class="json-editor"
+          autocapitalize="off"
+          autocorrect="off"
+          spellcheck="false"
+        />
       </a-tab-pane>
     </a-tabs>
 
@@ -461,7 +550,11 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
       @ok="applyCleanupSettings"
       @cancel="dismissCleanupConfirmation"
     >
-      <div v-if="enablingCleanup && pendingCleanup" class="salt-refresh-row" style="margin-bottom: 8px">
+      <div
+        v-if="enablingCleanup && pendingCleanup"
+        class="salt-refresh-row"
+        style="margin-bottom: 8px"
+      >
         <label for="cleanup-enable-days">保留</label>
         <a-input-number
           id="cleanup-enable-days"

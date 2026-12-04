@@ -25,7 +25,10 @@ interface CertificatePreview {
 }
 
 class CertificateCommandError extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(
+    message: string,
+    readonly code?: string,
+  ) {
     super(message);
   }
 }
@@ -34,7 +37,12 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   try {
     return await invoke<T>(command, args);
   } catch (cause) {
-    if (cause && typeof cause === "object" && "message" in cause && typeof cause.message === "string") {
+    if (
+      cause &&
+      typeof cause === "object" &&
+      "message" in cause &&
+      typeof cause.message === "string"
+    ) {
       const code = "code" in cause && typeof cause.code === "string" ? cause.code : undefined;
       throw new CertificateCommandError(cause.message, code);
     }

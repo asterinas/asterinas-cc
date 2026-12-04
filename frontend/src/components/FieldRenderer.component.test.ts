@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
-import {
-  Form,
-  Input,
-  InputGroup,
-  InputNumber,
-} from "ant-design-vue";
+import { Form, Input, InputGroup, InputNumber } from "ant-design-vue";
 import FieldRenderer from "./FieldRenderer.vue";
 import { type FieldSpec } from "../formspec";
 

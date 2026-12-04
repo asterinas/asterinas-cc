@@ -30,7 +30,9 @@ export const PORT_MIN = 1;
 export const PORT_MAX = 65535;
 
 export function isValidPort(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= PORT_MIN && value <= PORT_MAX;
+  return (
+    typeof value === "number" && Number.isInteger(value) && value >= PORT_MIN && value <= PORT_MAX
+  );
 }
 
 /** 客户端走 OHTTP 时透传的 credential 请求头——写死，用户不可改。 */
@@ -127,12 +129,27 @@ export interface FieldSpec {
 
 export const INGRESS_FIELDS: Record<IngressMode, FieldSpec[]> = {
   mapping: [
-    { key: "listen", label: "本地监听（host 锁定 127.0.0.1）", type: "listenHostPort", required: true },
+    {
+      key: "listen",
+      label: "本地监听（host 锁定 127.0.0.1）",
+      type: "listenHostPort",
+      required: true,
+    },
     { key: "remote", label: "远端地址端口（out：IP + 端口）", type: "outHostPort", required: true },
   ],
   http_proxy: [
-    { key: "listen", label: "本地监听（host 锁定 127.0.0.1）", type: "listenHostPort", required: true },
-    { key: "remote", label: "远端域名端口（可用 http:// 或 https:// 前缀，前缀决定 TLS）", type: "domainHostPort", required: true },
+    {
+      key: "listen",
+      label: "本地监听（host 锁定 127.0.0.1）",
+      type: "listenHostPort",
+      required: true,
+    },
+    {
+      key: "remote",
+      label: "远端域名端口（可用 http:// 或 https:// 前缀，前缀决定 TLS）",
+      type: "domainHostPort",
+      required: true,
+    },
   ],
 };
 
@@ -141,7 +158,10 @@ export function defaultFields(mode: string): Record<string, unknown> {
   if (mode === "mapping") {
     return {
       rules: [
-        { in: { host: LOCALHOST, port: DEFAULT_LISTEN_PORT }, out: { host: "", port: DEFAULT_MAPPING_OUT_PORT } },
+        {
+          in: { host: LOCALHOST, port: DEFAULT_LISTEN_PORT },
+          out: { host: "", port: DEFAULT_MAPPING_OUT_PORT },
+        },
       ],
     };
   }
@@ -175,7 +195,6 @@ export function defaultModel(): ConfigModel {
 export function isRemoteAttestationEnabled(model: ConfigModel): boolean {
   return !model.ingress.no_ra;
 }
-
 
 /**
  * 远端是否已配置到"tng 可加载且具备出向目标"。与后端

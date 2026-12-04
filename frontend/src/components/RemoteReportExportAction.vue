@@ -2,10 +2,7 @@
 import { computed, ref } from "vue";
 import { message } from "ant-design-vue";
 import { FileTextOutlined } from "@ant-design/icons-vue";
-import {
-  exportRemoteAttestationReport,
-  pickRemoteAttestationReportPath,
-} from "../tauri";
+import { exportRemoteAttestationReport, pickRemoteAttestationReportPath } from "../tauri";
 import { hasServerAttestation } from "../ingressState";
 
 const props = defineProps<{ report: unknown; label?: string }>();

@@ -18,29 +18,28 @@ describe("settings bootstrap", () => {
     const model = defaultModel();
     model.ingress.outward = { host: "0.0.0.0", port: 9443 };
     await bootstrapSettings(
-      () => Promise.resolve({
-        schemaVersion: 1,
-        tng: {
-          configJson: serialize(model),
-          apiKey: "key",
-          rvsUrl: "https://private-rvs.example.com:8443",
-          cacheSalt: {
-            mode: "overwrite",
-            timerEnabled: false,
-            refreshMinutes: 30,
-            countEnabled: true,
-            countThreshold: 80,
+      () =>
+        Promise.resolve({
+          schemaVersion: 1,
+          tng: {
+            configJson: serialize(model),
+            apiKey: "key",
+            rvsUrl: "https://private-rvs.example.com:8443",
+            cacheSalt: {
+              mode: "overwrite",
+              timerEnabled: false,
+              refreshMinutes: 30,
+              countEnabled: true,
+              countThreshold: 80,
+            },
           },
-        },
-      }),
+        }),
       target,
     );
     const restored = target.initialize.mock.calls[0][0];
     expect(restored.ingress.outward).toEqual({ host: "0.0.0.0", port: 9443 });
     expect(target.initializeApiKey).toHaveBeenCalledWith("key");
-    expect(target.initializeRvsUrl).toHaveBeenCalledWith(
-      "https://private-rvs.example.com:8443",
-    );
+    expect(target.initializeRvsUrl).toHaveBeenCalledWith("https://private-rvs.example.com:8443");
     // bootstrap 把恢复后的盐配置推给命令，配置变更不落入 launch 路径。
     expect(target.initializeCacheSalt).toHaveBeenCalledWith({
       mode: "overwrite",
@@ -50,14 +49,8 @@ describe("settings bootstrap", () => {
       countThreshold: 80,
     });
 
-    const snapshot = buildSettingsCacheSnapshot(
-      serialize(restored),
-      "key",
-      restored.rvsUrl,
-    );
-    expect(parseSettingsCache(snapshot).rvsUrl).toBe(
-      "https://private-rvs.example.com:8443",
-    );
+    const snapshot = buildSettingsCacheSnapshot(serialize(restored), "key", restored.rvsUrl);
+    expect(parseSettingsCache(snapshot).rvsUrl).toBe("https://private-rvs.example.com:8443");
   });
 
   it("falls back to defaults when loading throws and still does not launch", async () => {
@@ -83,14 +76,15 @@ describe("settings bootstrap", () => {
   it("缺失盐配置时按默认（添加/定时 30 分钟/不开定量）推给命令", async () => {
     const target = makeTarget();
     await bootstrapSettings(
-      () => Promise.resolve({
-        schemaVersion: 1,
-        tng: {
-          configJson: serialize(defaultModel()),
-          apiKey: "key",
-          rvsUrl: DEFAULT_RVS_URL,
-        },
-      }),
+      () =>
+        Promise.resolve({
+          schemaVersion: 1,
+          tng: {
+            configJson: serialize(defaultModel()),
+            apiKey: "key",
+            rvsUrl: DEFAULT_RVS_URL,
+          },
+        }),
       target,
     );
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
@@ -99,15 +93,22 @@ describe("settings bootstrap", () => {
   it("盐配置非法时回落默认并推给命令，不影响配置与 API Key 恢复", async () => {
     const target = makeTarget();
     await bootstrapSettings(
-      () => Promise.resolve({
-        schemaVersion: 1,
-        tng: {
-          configJson: serialize(defaultModel()),
-          apiKey: "key",
-          rvsUrl: DEFAULT_RVS_URL,
-          cacheSalt: { mode: "nope", timerEnabled: "yes", refreshMinutes: "abc", countEnabled: 1, countThreshold: 0 },
-        },
-      }),
+      () =>
+        Promise.resolve({
+          schemaVersion: 1,
+          tng: {
+            configJson: serialize(defaultModel()),
+            apiKey: "key",
+            rvsUrl: DEFAULT_RVS_URL,
+            cacheSalt: {
+              mode: "nope",
+              timerEnabled: "yes",
+              refreshMinutes: "abc",
+              countEnabled: 1,
+              countThreshold: 0,
+            },
+          },
+        }),
       target,
     );
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
@@ -150,10 +151,7 @@ describe("before leaving settings", () => {
       getStatus: vi.fn().mockResolvedValue({ reachable: true }),
       launchTng,
     });
-    expect(launchTng).toHaveBeenCalledWith(
-      '{"configured":true}',
-      DEFAULT_RVS_URL,
-    );
+    expect(launchTng).toHaveBeenCalledWith('{"configured":true}', DEFAULT_RVS_URL);
     expect(markSaved).toHaveBeenCalledTimes(1);
   });
 

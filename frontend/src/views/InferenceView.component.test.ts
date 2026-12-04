@@ -30,6 +30,11 @@ import { useInferenceConfig } from "../composables/useInferenceConfig";
 import type { InferenceMessage } from "../tauri";
 import InferenceView from "./InferenceView.vue";
 
+/** Collapses formatting whitespace so CSS assertions survive reformatting. */
+function flatCss(css: string): string {
+  return css.replace(/\s+/g, " ").trim();
+}
+
 const messageMocks = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -101,7 +106,12 @@ type StreamEvent =
   | { kind: "reasoningDelta"; text: string }
   | { kind: "contentDelta"; text: string }
   | { kind: "toolStart"; id: string; name: string; arguments: string }
-  | { kind: "toolEnd"; id: string; status: "running" | "ok" | "error" | "cancelled"; summary: string }
+  | {
+      kind: "toolEnd";
+      id: string;
+      status: "running" | "ok" | "error" | "cancelled";
+      summary: string;
+    }
   | { kind: "notice"; message: string }
   | { kind: "done" }
   | { kind: "error"; message: string };
@@ -240,7 +250,10 @@ async function switchToAgentMode(): Promise<void> {
 
 const KeepAliveHarness = defineComponent({
   name: "KeepAliveHarness",
-  components: { InferenceView, BlankView: defineComponent({ name: "BlankView", template: "<div>other page</div>" }) },
+  components: {
+    InferenceView,
+    BlankView: defineComponent({ name: "BlankView", template: "<div>other page</div>" }),
+  },
   props: { show: { type: Boolean, required: true } },
   template: `
     <KeepAlive include="InferenceView">
@@ -252,10 +265,12 @@ const KeepAliveHarness = defineComponent({
 
 function mountKeepAliveHarness(): VueWrapper {
   tauriMocks.listModels.mockResolvedValueOnce(["keepalive-model"]);
-  return trackWrapper(mount(KeepAliveHarness, {
-    props: { show: true },
-    global: globalComponents,
-  }));
+  return trackWrapper(
+    mount(KeepAliveHarness, {
+      props: { show: true },
+      global: globalComponents,
+    }),
+  );
 }
 
 describe("InferenceView", () => {
@@ -313,8 +328,10 @@ describe("InferenceView", () => {
     expect(tab).toBeDefined();
     await tab!.trigger("click");
     await nextTick();
-    expect(wrapper.get('iframe[title="安全推理模拟演示"]').attributes('sandbox')).toBe('allow-scripts');
-    expect(wrapper.find('.proxy-stats').exists()).toBe(false);
+    expect(wrapper.get('iframe[title="安全推理模拟演示"]').attributes("sandbox")).toBe(
+      "allow-scripts",
+    );
+    expect(wrapper.find(".proxy-stats").exists()).toBe(false);
     expect(tauriMocks.sendInferenceStream).not.toHaveBeenCalled();
     expect(tauriMocks.runAgentMessage).not.toHaveBeenCalled();
   });
@@ -326,7 +343,9 @@ describe("InferenceView", () => {
     await tab!.trigger("click");
     await nextTick();
     expect(wrapper.text()).toContain("静态说明，不代表当前请求或环境的实际验证结果");
-    const evidence = wrapper.findAll(".ant-tabs-tab").find((item) => item.text() === "证明信息说明");
+    const evidence = wrapper
+      .findAll(".ant-tabs-tab")
+      .find((item) => item.text() === "证明信息说明");
     expect(evidence).toBeDefined();
     await evidence!.trigger("click");
     await nextTick();
@@ -402,13 +421,18 @@ describe("InferenceView", () => {
     expect(select.props("disabled")).toBe(false);
     const section = wrapper.find('[aria-label="代理统计"]');
     expect(section.text()).toContain("停止");
-    expect(messageMocks.error).not.toHaveBeenCalledWith(expect.stringContaining("diagnostics unavailable"));
+    expect(messageMocks.error).not.toHaveBeenCalledWith(
+      expect.stringContaining("diagnostics unavailable"),
+    );
   });
 
   it("shows the loading state before model discovery completes", async () => {
     let resolveModels: (ids: string[]) => void = () => {};
     tauriMocks.listModels.mockImplementationOnce(
-      () => new Promise<string[]>((resolve) => { resolveModels = resolve; }),
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveModels = resolve;
+        }),
     );
     const wrapper = mountView();
     await flushPromises();
@@ -452,13 +476,16 @@ describe("InferenceView", () => {
       .find((component) => component.element.classList.contains("identity-prompt-textarea"));
     expect(identityTextarea).toBeTruthy();
     expect(identityTextarea?.props("autoSize")).toEqual({ minRows: 4, maxRows: 12 });
-    expect((wrapper.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value).toBe(expectedIdentityPrompt);
+    expect(
+      (wrapper.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value,
+    ).toBe(expectedIdentityPrompt);
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
     const identityControlCss = themeCss.match(/\n\.identity-control \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const identityAnchorCss = themeCss.match(/\n\.identity-editor-anchor \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const identityControlsRowCss = themeCss.match(/\n\.identity-controls-row \{[\s\S]*?\n\}/)?.[0] ??
-      "";
+    const identityAnchorCss =
+      themeCss.match(/\n\.identity-editor-anchor \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const identityControlsRowCss =
+      themeCss.match(/\n\.identity-controls-row \{[\s\S]*?\n\}/)?.[0] ?? "";
     const overlayCss = themeCss.match(/\n\.identity-editor-overlay \{[\s\S]*?\n\}/)?.[0] ?? "";
     expect(identityControlCss).toContain("flex: 1 1 auto");
     expect(identityControlCss).toContain("min-width: 0");
@@ -466,7 +493,9 @@ describe("InferenceView", () => {
     expect(identityControlsRowCss).toContain("justify-content: flex-end");
     expect(overlayCss).toContain("width: 480px");
     expect(overlayCss).toContain("position: absolute");
-    expect(readFileSync("src/assets/theme.css", "utf8")).toContain("body { min-width: 1120px;");
+    expect(flatCss(readFileSync("src/assets/theme.css", "utf8"))).toContain(
+      "body { min-width: 1120px;",
+    );
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
     expect(tauriMocks.saveConfig).not.toHaveBeenCalled();
 
@@ -496,7 +525,9 @@ describe("InferenceView", () => {
     await first.get("button.identity-label-trigger").trigger("click");
     await nextTick();
     await first.get("textarea.identity-prompt-textarea").setValue(customPrompt);
-    expect((first.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value).toBe(customPrompt);
+    expect(
+      (first.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value,
+    ).toBe(customPrompt);
 
     mockResolvedStreamOnce("修改后的回答");
     await sendDraft(first, "第一轮身份");
@@ -551,7 +582,9 @@ describe("InferenceView", () => {
 
     expect(identitySwitch(kept).props("checked")).toBe(false);
     expect(kept.find(".identity-editor-backdrop").exists()).toBe(true);
-    expect((kept.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value).toBe("  页内保留身份  ");
+    expect(
+      (kept.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value,
+    ).toBe("  页内保留身份  ");
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
 
     kept.unmount();
@@ -561,7 +594,9 @@ describe("InferenceView", () => {
     expect(fresh.find(".identity-editor-backdrop").exists()).toBe(false);
     await fresh.get("button.identity-label-trigger").trigger("click");
     await nextTick();
-    expect((fresh.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value).toBe(expectedIdentityPrompt);
+    expect(
+      (fresh.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value,
+    ).toBe(expectedIdentityPrompt);
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
   });
 
@@ -581,9 +616,7 @@ describe("InferenceView", () => {
     expect(port).toBe(18080);
     expect(modelId).toBe("capi-model");
     expect(apiKey).toBe("test-key");
-    expect(requestMessages).toEqual([
-      { role: "user", content: "  保留首尾空白  " },
-    ]);
+    expect(requestMessages).toEqual([{ role: "user", content: "  保留首尾空白  " }]);
     expect(systemPrompt).toBe(expectedIdentityPrompt);
     expect(effort).toBe("medium");
     expect(typeof onEvent).toBe("function");
@@ -596,7 +629,9 @@ describe("InferenceView", () => {
     expect(composerValue(wrapper)).toBe("");
 
     // 请求非终态时气泡保持正常淡绿色并显示解密中指示，主操作切换为停止而不是并行发送。
-    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain("assistant-bubble-pending");
+    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain(
+      "assistant-bubble-pending",
+    );
     expect(wrapper.get(".decrypting-indicator").text()).toBe("▶解密中");
     await setDraft(wrapper, "第二条");
     await wrapper.find("button.send-button").trigger("click");
@@ -606,7 +641,9 @@ describe("InferenceView", () => {
     expect(wrapper.find(".user-message .user-bubble").text()).toBe("保留首尾空白");
     expect(wrapper.find(".assistant-message .assistant-bubble").exists()).toBe(true);
     expect(wrapper.find(".user-bubble").classes()).toContain("user-bubble");
-    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain("assistant-bubble-stopped");
+    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain(
+      "assistant-bubble-stopped",
+    );
     expect(wrapper.find(".decrypting-indicator").exists()).toBe(false);
     expect(wrapper.text()).toContain("已停止⚪响应不完整");
     expect(wrapper.find(".reasoning-block").exists()).toBe(false);
@@ -689,7 +726,11 @@ describe("InferenceView", () => {
     const wrapper = await mountAndLoadModels(["capi-model"]);
     const transcript = wrapper.get(".chat-transcript");
     Object.defineProperty(transcript.element, "scrollHeight", { configurable: true, value: 987 });
-    Object.defineProperty(transcript.element, "scrollTop", { configurable: true, writable: true, value: 0 });
+    Object.defineProperty(transcript.element, "scrollTop", {
+      configurable: true,
+      writable: true,
+      value: 0,
+    });
 
     await sendDraft(wrapper, "解密中");
     expect(wrapper.get(".decrypting-indicator").text()).toBe("▶解密中");
@@ -718,7 +759,9 @@ describe("InferenceView", () => {
 
     expect(wrapper.find(".decrypting-indicator").exists()).toBe(false);
     expect(wrapper.find(".streaming-caret").exists()).toBe(false);
-    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain("assistant-bubble-complete");
+    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain(
+      "assistant-bubble-complete",
+    );
     expect(wrapper.text()).toContain("200 OK");
     expect(wrapper.find("button.send-button").attributes("disabled")).toBeUndefined();
     expect(transcript.element.scrollTop).toBe(987);
@@ -905,7 +948,9 @@ describe("InferenceView", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain("assistant-bubble-failed");
+    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain(
+      "assistant-bubble-failed",
+    );
     expect(wrapper.find(".decrypting-indicator").exists()).toBe(false);
     expect(wrapper.find(".reasoning-block").exists()).toBe(false);
     expect(wrapper.find(".response-text").exists()).toBe(false);
@@ -931,7 +976,9 @@ describe("InferenceView", () => {
 
     const requestId = tauriMocks.sendInferenceStream.mock.calls[0][0];
     expect(tauriMocks.stopInferenceStream).toHaveBeenCalledWith(requestId);
-    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain("assistant-bubble-stopped");
+    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain(
+      "assistant-bubble-stopped",
+    );
     expect(wrapper.text()).toContain("已停止⚪响应不完整");
     expect(wrapper.find(".reasoning-text").text()).toBe("已显示思考");
     expect(wrapper.find(".response-text").text()).toBe("已显示回答");
@@ -1091,11 +1138,12 @@ describe("InferenceView", () => {
     expect(themeCss).not.toContain(".reset-button");
     // `新对话` 分隔线仍是 `新会话` 的生效标记，保留低对比样式。
     const boundaryCss = themeCss.match(/\n\.conversation-boundary \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const boundaryLineCss = themeCss.match(
-      /\n\.conversation-boundary::before,\s*\.conversation-boundary::after \{[\s\S]*?\n\}/,
-    )?.[0] ?? "";
+    const boundaryLineCss =
+      themeCss.match(
+        /\n\.conversation-boundary::before,\s*\.conversation-boundary::after \{[\s\S]*?\n\}/,
+      )?.[0] ?? "";
     expect(boundaryCss).toContain("color: var(--text-tertiary)");
-    expect(boundaryLineCss).toContain("background: rgba(90, 103, 126, .18)");
+    expect(flatCss(boundaryLineCss)).toContain("background: rgba(90, 103, 126, 0.18)");
   });
 
   it("keeps the send button pinned when the input grows", async () => {
@@ -1218,7 +1266,8 @@ describe("InferenceView", () => {
     await sendDraft(wrapper, "Agent 轮");
     expect(tauriMocks.sendInferenceStream).toHaveBeenCalledTimes(1);
     expect(tauriMocks.runAgentMessage).toHaveBeenCalledTimes(1);
-    const [, port, modelId, apiKey, messages, systemPrompt, effort] = tauriMocks.runAgentMessage.mock.calls[0];
+    const [, port, modelId, apiKey, messages, systemPrompt, effort] =
+      tauriMocks.runAgentMessage.mock.calls[0];
     expect(port).toBe(18080);
     expect(modelId).toBe("mode-model");
     expect(apiKey).toBe("test-key");
@@ -1230,7 +1279,10 @@ describe("InferenceView", () => {
     expect(systemPrompt).toBe(expectedIdentityPrompt);
     expect(effort).toBe("medium");
 
-    capture.resolveAgent({ stopped: false, messages: [{ role: "assistant", content: "Agent 回答" }] });
+    capture.resolveAgent({
+      stopped: false,
+      messages: [{ role: "assistant", content: "Agent 回答" }],
+    });
     await flushPromises();
     await nextTick();
     await modeSwitch.trigger("click");
@@ -1291,7 +1343,13 @@ describe("InferenceView", () => {
         {
           role: "assistant",
           content: "",
-          tool_calls: [{ id: "c1", type: "function", function: { name: "read", arguments: '{"path":"/tmp/a"}' } }],
+          tool_calls: [
+            {
+              id: "c1",
+              type: "function",
+              function: { name: "read", arguments: '{"path":"/tmp/a"}' },
+            },
+          ],
         },
         { role: "tool", content: "文件内容", tool_call_id: "c1" },
         { role: "assistant", content: "最终回答" },
@@ -1305,7 +1363,13 @@ describe("InferenceView", () => {
       {
         role: "assistant",
         content: "",
-        tool_calls: [{ id: "c1", type: "function", function: { name: "read", arguments: '{"path":"/tmp/a"}' } }],
+        tool_calls: [
+          {
+            id: "c1",
+            type: "function",
+            function: { name: "read", arguments: '{"path":"/tmp/a"}' },
+          },
+        ],
       },
       { role: "tool", content: "文件内容", tool_call_id: "c1" },
       { role: "assistant", content: "最终回答" },
@@ -1356,7 +1420,9 @@ describe("InferenceView", () => {
     await flushPromises();
     await nextTick();
 
-    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain("assistant-bubble-stopped");
+    expect(wrapper.find(".assistant-message .chat-bubble").classes()).toContain(
+      "assistant-bubble-stopped",
+    );
     expect(wrapper.text()).toContain("已停止⚪响应不完整");
     expect(wrapper.get(".tool-step").text()).toContain("已取消");
     // 被停止的运行不进入后续上下文，只有用户消息保留。
@@ -1382,16 +1448,19 @@ describe("InferenceView", () => {
     expect(modelControlCss?.[0]).toContain("min-width: 200px");
     expect(thinkingControlCss?.[0]).toContain("flex: 0 0 280px");
     expect(thinkingControlCss?.[0]).toContain("min-width: 280px");
-    expect(themeCss).not.toContain(".chat-toolbar { flex-direction: column; align-items: stretch; }");
+    expect(flatCss(themeCss)).not.toContain(
+      ".chat-toolbar { flex-direction: column; align-items: stretch; }",
+    );
     const toolbarCss = themeCss.match(/\n\.chat-toolbar \{[\s\S]*?\n\}/);
     expect(toolbarCss?.[0]).toContain("flex-wrap: nowrap");
     const identityControlCss = themeCss.match(/\n\.identity-control \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const identityOverlayCss = themeCss.match(/\n\.identity-editor-overlay \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const identityOverlayCss =
+      themeCss.match(/\n\.identity-editor-overlay \{[\s\S]*?\n\}/)?.[0] ?? "";
     expect(identityControlCss).toContain("flex: 1 1 auto");
     expect(identityControlCss).toContain("min-width: 0");
     expect(identityOverlayCss).toContain("width: 480px");
 
-    expect(themeCss).toContain(".chat-composer { --composer-control-size: 32px; }");
+    expect(flatCss(themeCss)).toContain(".chat-composer { --composer-control-size: 32px;");
     expect(buttonCss?.[0]).toContain("width: var(--composer-control-size, 32px)");
     expect(buttonCss?.[0]).toContain("height: var(--composer-control-size, 32px)");
     expect(buttonCss?.[0]).toContain("border-radius: 50%");
@@ -1449,14 +1518,17 @@ describe("InferenceView", () => {
     await nextTick();
 
     const integration = wrapper.get(".integration-panel");
-    const compatibility = integration.findAll(".ant-descriptions-row")
+    const compatibility = integration
+      .findAll(".ant-descriptions-row")
       .find((row) => row.findAll("th").some((label) => label.text() === "兼容协议"));
     expect(compatibility?.text()).toContain("OpenAI Chat Completions");
     expect(compatibility?.text()).toContain("OpenAI Responses");
     expect(compatibility?.text()).toContain("Anthropic Messages");
     expect(compatibility?.text()).toContain("均支持文本流式与非流式调用");
 
-    const [protocolSelect, modeSelect] = integration.get(".curl-example-controls").findAllComponents(Select);
+    const [protocolSelect, modeSelect] = integration
+      .get(".curl-example-controls")
+      .findAllComponents(Select);
     for (const [protocol, path] of [
       ["chat_completions", "/chat/completions"],
       ["responses", "/responses"],
@@ -1468,10 +1540,12 @@ describe("InferenceView", () => {
         await nextTick();
         const command = integration.get("pre.curl-example-command").text();
         expect(command.startsWith(stream ? "curl -N " : 'curl "')).toBe(true);
-        expect(command).toContain('http://127.0.0.1:18080/v1' + path);
+        expect(command).toContain("http://127.0.0.1:18080/v1" + path);
         expect(command).toContain("API_KEY");
         expect(command).not.toContain("test-key");
-        const payload = JSON.parse(command.split("  -d '")[1].slice(0, -1).replaceAll("'\\''", "'"));
+        const payload = JSON.parse(
+          command.split("  -d '")[1].slice(0, -1).replaceAll("'\\''", "'"),
+        );
         expect(payload).toMatchObject({ model, stream });
         if (protocol === "responses") {
           expect(payload.input).toBe("你好");
@@ -1514,7 +1588,7 @@ describe("InferenceView", () => {
     expect(configExample).not.toContain("http://127.0.0.1:");
     expect(configExample).not.toContain("model-curl");
     const curlExample = wrapper.get("pre.curl-example-command").text();
-    expect(curlExample).toContain('API_BASE_URL}');
+    expect(curlExample).toContain("API_BASE_URL}");
     expect(curlExample).toContain("<MODEL_NAME>");
     expect(curlExample).not.toContain("127.0.0.1:8080");
   });

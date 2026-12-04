@@ -61,5 +61,14 @@ export function useIngressState(intervalMs = 1500) {
     if (timer) window.clearInterval(timer);
   });
 
-  return { statusReport, ingressKeys, hasRemoteAttestation, outputLines, states, tngRunning, pollError, poll };
+  return {
+    statusReport,
+    ingressKeys,
+    hasRemoteAttestation,
+    outputLines,
+    states,
+    tngRunning,
+    pollError,
+    poll,
+  };
 }

@@ -52,10 +52,12 @@ describe("EntryEditor", () => {
       { value: "http_proxy", label: "域名代理" },
     ]);
     expect(select.props("value")).toBe("http_proxy");
-    expect((wrapper.find('input[placeholder^="如 https://"]').element as HTMLInputElement).value)
-      .toBe(DEFAULT_HTTP_PROXY_DOMAIN);
-    expect((wrapper.find('input[placeholder="远端端口（可留空）"]').element as HTMLInputElement).value)
-      .toBe("443");
+    expect(
+      (wrapper.find('input[placeholder^="如 https://"]').element as HTMLInputElement).value,
+    ).toBe(DEFAULT_HTTP_PROXY_DOMAIN);
+    expect(
+      (wrapper.find('input[placeholder="远端端口（可留空）"]').element as HTMLInputElement).value,
+    ).toBe("443");
     expect(wrapper.text()).not.toContain("mapping");
     expect(wrapper.text()).not.toContain("http_proxy");
   });
@@ -73,14 +75,13 @@ describe("EntryEditor", () => {
 
   it("标题行开关切换 no_ra，内容区不出现独立远程证明行", async () => {
     const { wrapper, entry } = mountEditor();
-    const raSwitch = wrapper.find('.ant-card-extra .ant-switch');
+    const raSwitch = wrapper.find(".ant-card-extra .ant-switch");
 
     await raSwitch.trigger("click");
     await nextTick();
 
     expect(entry.no_ra).toBe(true);
-    expect(wrapper.findAll(".ant-form-item").map((item) => item.text()))
-      .not.toContain("远程证明");
+    expect(wrapper.findAll(".ant-form-item").map((item) => item.text())).not.toContain("远程证明");
   });
 
   it("切换远端类型即时重置为对应默认字段且无确认弹窗", async () => {
@@ -91,10 +92,11 @@ describe("EntryEditor", () => {
     await nextTick();
 
     expect(entry.mode).toBe("mapping");
-    expect((entry.fields.rules as Array<{ out: { host: string; port: number } }>)[0].out)
-      .toEqual({ host: "", port: 80 });
-    expect(wrapper.find('input[placeholder="远端 IP（按 TNG 约束须为 IP）"]').exists())
-      .toBe(true);
+    expect((entry.fields.rules as Array<{ out: { host: string; port: number } }>)[0].out).toEqual({
+      host: "",
+      port: 80,
+    });
+    expect(wrapper.find('input[placeholder="远端 IP（按 TNG 约束须为 IP）"]').exists()).toBe(true);
   });
 
   it("锁定时远程证明、远端类型、本机绑定和远端字段不可交互", () => {
@@ -122,7 +124,9 @@ describe("EntryEditor", () => {
   it("为当前 HTTPS 入口选择、显示并清除自定义 CA", async () => {
     pickAndImportEntryCa.mockResolvedValueOnce({ id: "a".repeat(64), name: "entry.crt" });
     const { wrapper, entry } = mountEditor();
-    const choose = wrapper.findAllComponents(Button).find((button) => button.text() === "选择证书")!;
+    const choose = wrapper
+      .findAllComponents(Button)
+      .find((button) => button.text() === "选择证书")!;
 
     await choose.trigger("click");
     await flushPromises();
@@ -141,15 +145,24 @@ describe("EntryEditor", () => {
 
   it("选择证书期间入口变化时不绑定到新入口", async () => {
     let finish!: (value: { id: string; name: string }) => void;
-    pickAndImportEntryCa.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    pickAndImportEntryCa.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
     const { wrapper, entry } = mountEditor();
-    const choose = wrapper.findAllComponents(Button).find((button) => button.text() === "选择证书")!;
+    const choose = wrapper
+      .findAllComponents(Button)
+      .find((button) => button.text() === "选择证书")!;
 
     await choose.trigger("click");
     await wrapper.setProps({
       entry: {
         ...entry,
-        fields: { ...entry.fields, dst_filters: { domain: "https://inference.cloud.misuan.com", port: 30733 } },
+        fields: {
+          ...entry.fields,
+          dst_filters: { domain: "https://inference.cloud.misuan.com", port: 30733 },
+        },
       },
     });
     finish({ id: "b".repeat(64), name: "stale.crt" });

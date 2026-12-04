@@ -84,7 +84,9 @@ describe("默认模型与兼容序列化", () => {
 
     expect(result.error).toBeUndefined();
     expect(result.model!.ingress.mode).toBe("http_proxy");
-    expect(result.model!.ingress.fields.dst_filters).toEqual(defaultModel().ingress.fields.dst_filters);
+    expect(result.model!.ingress.fields.dst_filters).toEqual(
+      defaultModel().ingress.fields.dst_filters,
+    );
     expect(result.model!.ingress.no_ra).toBe(false);
     expect(result.model!.ingress.outward).toEqual(defaultModel().ingress.outward);
     expect(result.model!.extra).toEqual({});
@@ -121,9 +123,7 @@ describe("单一 ingress 与导入收敛", () => {
     const first = mappingJsonShape({ host: "10.0.0.1" });
     const second = proxyJsonShape({ domain: "second.example.com" });
     const third = mappingJsonShape({ host: "10.0.0.2" });
-    const result = parse(
-      JSON.stringify({ add_ingress: [first, second, third] }),
-    );
+    const result = parse(JSON.stringify({ add_ingress: [first, second, third] }));
 
     expect(result.error).toBeUndefined();
     expect(result.warnings).toEqual([
@@ -139,9 +139,7 @@ describe("单一 ingress 与导入收敛", () => {
 
     expect(result.error).toBeUndefined();
     expect(result.model!.ingress).toEqual(defaultModel().ingress);
-    expect(result.warnings).toEqual([
-      "无可识别的 ingress，已回退默认域名代理配置",
-    ]);
+    expect(result.warnings).toEqual(["无可识别的 ingress，已回退默认域名代理配置"]);
   });
 
   it("仅支持端点映射与域名代理两种底层形态，其他形态被丢弃", () => {
@@ -160,9 +158,7 @@ describe("单一 ingress 与导入收敛", () => {
   });
 
   it("空 JSON 中的 add_egress 被丢弃并提示", () => {
-    const result = parse(
-      JSON.stringify({ add_ingress: [mappingJsonShape()], add_egress: [{}] }),
-    );
+    const result = parse(JSON.stringify({ add_ingress: [mappingJsonShape()], add_egress: [{}] }));
 
     expect(result.error).toBeUndefined();
     expect(result.model!.ingress.mode).toBe("mapping");
@@ -204,9 +200,7 @@ describe("远端形态序列化与解析", () => {
     const json = serialize(model);
     const ing = outputIngress(json);
 
-    expect(ing.mapping.rules).toEqual([
-      { in: {}, out: { host: "10.0.0.5", port: 8080 } },
-    ]);
+    expect(ing.mapping.rules).toEqual([{ in: {}, out: { host: "10.0.0.5", port: 8080 } }]);
     const parsed = parse(json);
     expect(parsed.error).toBeUndefined();
     expect(parsed.model!.ingress.fields.rules).toEqual([
@@ -219,21 +213,18 @@ describe("远端形态序列化与解析", () => {
     const json = serialize(model);
     const ing = outputIngress(json);
 
-    expect(ing.http_proxy.dst_filters).toEqual([
-      { domain: "inference.example.com", port: 443 },
-    ]);
+    expect(ing.http_proxy.dst_filters).toEqual([{ domain: "inference.example.com", port: 443 }]);
     expect(ing.ohttp.tls).toBe(true);
     const parsed = parse(json);
     expect(parsed.model!.ingress.mode).toBe("http_proxy");
-    expect((parsed.model!.ingress.fields.dst_filters as { domain: string }).domain)
-      .toBe("https://inference.example.com");
+    expect((parsed.model!.ingress.fields.dst_filters as { domain: string }).domain).toBe(
+      "https://inference.example.com",
+    );
   });
 
   it("域名代理端口留空时输出仅 domain", () => {
     const json = serialize(mk({ ingress: proxyEntry("x.example.com", null) }));
-    expect(outputIngress(json).http_proxy.dst_filters).toEqual([
-      { domain: "x.example.com" },
-    ]);
+    expect(outputIngress(json).http_proxy.dst_filters).toEqual([{ domain: "x.example.com" }]);
   });
 
   it("导入/回填的域名仅扣首尾空白并保留内部字符与大小写", () => {
@@ -268,16 +259,12 @@ describe("远端形态序列化与解析", () => {
 
 describe("锁定 OHTTP 与未结构化字段", () => {
   it("自定义 ohttp 被锁定值替代", () => {
-    const result = parse(
-      ingressJson({ ...mappingJsonShape(), ohttp: { custom: 1 } }),
-    );
+    const result = parse(ingressJson({ ...mappingJsonShape(), ohttp: { custom: 1 } }));
     expect(result.error).toBeUndefined();
     const ing = outputIngress(serialize(result.model!));
 
     expect(ing.ohttp.path_rewrites).toEqual(OHTTP_PATH_REWRITES);
-    expect(ing.ohttp.header_passthrough.request_headers).toEqual([
-      ...HEADER_PASSTHROUGH,
-    ]);
+    expect(ing.ohttp.header_passthrough.request_headers).toEqual([...HEADER_PASSTHROUGH]);
     expect(ing.ohttp.custom).toBeUndefined();
   });
 
@@ -317,10 +304,12 @@ describe("端口与 JSON 错误", () => {
   });
 
   it("拒绝非法 outward 端口", () => {
-    const result = parse(ingressJson({
-      ...mappingJsonShape(),
-      client_outward: { host: "127.0.0.1", port: 0 },
-    }));
+    const result = parse(
+      ingressJson({
+        ...mappingJsonShape(),
+        client_outward: { host: "127.0.0.1", port: 0 },
+      }),
+    );
     expect(result.error).toContain("client_outward.port");
   });
 
@@ -332,19 +321,21 @@ describe("端口与 JSON 错误", () => {
   });
 });
 
-function mappingJsonShape(override: { host?: string; port?: number } = {}): Record<string, unknown> {
+function mappingJsonShape(
+  override: { host?: string; port?: number } = {},
+): Record<string, unknown> {
   return {
     mapping: {
-      rules: [
-        { in: {}, out: { host: override.host ?? "10.0.0.1", port: override.port ?? 80 } },
-      ],
+      rules: [{ in: {}, out: { host: override.host ?? "10.0.0.1", port: override.port ?? 80 } }],
     },
     no_ra: true,
     client_outward: OUTWARD_JSON,
   };
 }
 
-function proxyJsonShape(override: { domain?: string; port?: number } = {}): Record<string, unknown> {
+function proxyJsonShape(
+  override: { domain?: string; port?: number } = {},
+): Record<string, unknown> {
   return {
     http_proxy: {
       proxy_listen: {},
@@ -355,7 +346,6 @@ function proxyJsonShape(override: { domain?: string; port?: number } = {}): Reco
   };
 }
 
-
 describe("入口自定义 CA", () => {
   const entryCa = {
     id: "a".repeat(64),
@@ -364,7 +354,9 @@ describe("入口自定义 CA", () => {
   };
 
   it("选中的 CA 随同一 HTTPS 入口序列化及恢复", () => {
-    const model = mk({ ingress: { ...proxyEntry("https://Inference.Example.com", 30733), entryCa } });
+    const model = mk({
+      ingress: { ...proxyEntry("https://Inference.Example.com", 30733), entryCa },
+    });
     const config = serialize(model);
     expect(outputIngress(config).client_entry_ca).toEqual(entryCa);
     expect(outputIngress(config).ohttp.tls_ca_certs).toBeUndefined();
@@ -372,12 +364,16 @@ describe("入口自定义 CA", () => {
   });
 
   it("更换 HTTPS 端口时不沿用原入口的 CA", () => {
-    const model = mk({ ingress: { ...proxyEntry("https://inference.example.com", 30524), entryCa } });
+    const model = mk({
+      ingress: { ...proxyEntry("https://inference.example.com", 30524), entryCa },
+    });
     expect(outputIngress(serialize(model)).client_entry_ca).toBeUndefined();
   });
 
   it("改用 HTTP 时不沿用原入口的 CA", () => {
-    const model = mk({ ingress: { ...proxyEntry("http://inference.example.com", 30733), entryCa } });
+    const model = mk({
+      ingress: { ...proxyEntry("http://inference.example.com", 30733), entryCa },
+    });
     expect(outputIngress(serialize(model)).client_entry_ca).toBeUndefined();
   });
 });

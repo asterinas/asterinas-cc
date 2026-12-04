@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { getCertificateContent, listCertificates, prepareCertificate, saveCertificate } from "./certificates";
+import {
+  getCertificateContent,
+  listCertificates,
+  prepareCertificate,
+  saveCertificate,
+} from "./certificates";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -14,7 +19,9 @@ describe("certificate storage bridge", () => {
 
   it("rejects empty and oversized files before invoking Tauri", async () => {
     await expect(prepareCertificate(new File([], "empty.pem"))).rejects.toThrow("文件为空");
-    await expect(prepareCertificate(new File([new Uint8Array(1048577)], "large"))).rejects.toThrow("1 MiB");
+    await expect(prepareCertificate(new File([new Uint8Array(1048577)], "large"))).rejects.toThrow(
+      "1 MiB",
+    );
     expect(invoke).not.toHaveBeenCalled();
   });
 
@@ -23,7 +30,10 @@ describe("certificate storage bridge", () => {
     const draft = await prepareCertificate(file);
     expect(draft).toEqual({ name: file.name, format: "DATA", size: 3, contentBase64 });
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("inspect_certificate_file", { name: file.name, contentBase64 });
+    expect(invoke).toHaveBeenCalledWith("inspect_certificate_file", {
+      name: file.name,
+      contentBase64,
+    });
     await expect(saveCertificate(draft)).resolves.toEqual(record);
     expect(invoke).toHaveBeenLastCalledWith("save_certificate", { name: file.name, contentBase64 });
   });
@@ -39,6 +49,8 @@ describe("certificate storage bridge", () => {
 
   it("returns the native duplicate error as readable UI feedback", async () => {
     invoke.mockRejectedValue({ code: "duplicate", message: "该证书已导入。" });
-    await expect(saveCertificate({ name: file.name, contentBase64 })).rejects.toThrow("该证书已导入。");
+    await expect(saveCertificate({ name: file.name, contentBase64 })).rejects.toThrow(
+      "该证书已导入。",
+    );
   });
 });

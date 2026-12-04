@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  deriveIngressInfo,
-  deriveIngressStates,
-  hasServerAttestation,
-} from "./ingressState";
+import { deriveIngressInfo, deriveIngressStates, hasServerAttestation } from "./ingressState";
 
 const base = {
   reachable: true,
@@ -95,10 +91,7 @@ describe("deriveIngressStates", () => {
     expect(
       deriveIngressStates({
         ...base,
-        outputLines: [
-          "INFO access log attested=false",
-          "INFO token 未校验 this line is unrelated",
-        ],
+        outputLines: ["INFO access log attested=false", "INFO token 未校验 this line is unrelated"],
       }),
     ).toEqual({
       runtime: "running",
@@ -126,9 +119,7 @@ describe("deriveIngressStates", () => {
       ingressKeys: { servers: [{ server_attestation: "jwt" }] },
     });
     expect(states.remoteProof).not.toBe("refresh-due");
-    expect(["not-obtained", "verified", "refresh-due", "failed"]).toContain(
-      states.remoteProof,
-    );
+    expect(["not-obtained", "verified", "refresh-due", "failed"]).toContain(states.remoteProof);
   });
 });
 
@@ -136,18 +127,13 @@ describe("hasServerAttestation", () => {
   it("在没有快照、servers 缺失或凭据为空时返回 false", () => {
     expect(hasServerAttestation(null)).toBe(false);
     expect(hasServerAttestation({})).toBe(false);
-    expect(
-      hasServerAttestation({ servers: [{ server_attestation: "" }] }),
-    ).toBe(false);
+    expect(hasServerAttestation({ servers: [{ server_attestation: "" }] })).toBe(false);
   });
 
   it("在任一 server 凭据非空时返回 true", () => {
     expect(
       hasServerAttestation({
-        servers: [
-          { server_attestation: "" },
-          { server_attestation: "jwt" },
-        ],
+        servers: [{ server_attestation: "" }, { server_attestation: "jwt" }],
       }),
     ).toBe(true);
   });

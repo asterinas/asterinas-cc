@@ -12,16 +12,9 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <a-card
-    v-if="visible"
-    size="small"
-    title="远程证明服务配置"
-    style="margin-top:12px"
-  >
+  <a-card v-if="visible" size="small" title="远程证明服务配置" style="margin-top: 12px">
     <a-form layout="vertical">
-      <a-form-item
-        label="参考值服务地址"
-      >
+      <a-form-item label="参考值服务地址">
         <a-input
           :value="value"
           :disabled="disabled"

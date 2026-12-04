@@ -169,19 +169,10 @@ describe("runAgentMessage Tauri wrapper", () => {
       return { stopped: false, messages: [{ role: "assistant", content: "最终回答" }] };
     });
 
-    const messages = [
-      { role: "user" as const, content: "读文件" },
-    ];
+    const messages = [{ role: "user" as const, content: "读文件" }];
     await expect(
-      runAgentMessage(
-        "assistant-1",
-        18080,
-        "model-a",
-        "key-t",
-        messages,
-        null,
-        "high",
-        (event) => events.push(event),
+      runAgentMessage("assistant-1", 18080, "model-a", "key-t", messages, null, "high", (event) =>
+        events.push(event),
       ),
     ).resolves.toEqual({
       stopped: false,
