@@ -13,6 +13,12 @@ serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 # 生成自动模式的 cache_salt（跨平台系统随机源）。
 getrandom = "0.4"
+jiff = { version = "0.2", default-features = false, features = [
+    "tz-system",
+    "tzdb-zoneinfo",
+    "tzdb-concatenated",
+    "tzdb-bundle-platform",
+] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = [
     "rt-multi-thread",

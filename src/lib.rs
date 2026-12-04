@@ -34,7 +34,8 @@ use confidential_inference_chat::{
     send_inference_stream_tracked as send_chat_inference_stream,
 };
 use confidential_inference_core::call_log::{
-    CallFilter, CallLog, CallPage, CallRecord, ClientSend, CollectionStatus, PerformanceSummary,
+    CallFilter, CallLog, CallPage, CallRecord, ClientSend, CollectionStatus, DEFAULT_RETENTION_DAYS,
+    PerformanceSummary, validate_retention_days,
 };
 use confidential_inference_core::certificates::CertificateStore;
 use confidential_inference_core::config::apply_entry_cas;
@@ -483,6 +484,9 @@ async fn export_tng_log(state: State<'_, AppState>, path: String) -> Result<(), 
 
 /// 独立设置缓存文件名（不与 runtime 配置混用）。
 const SETTINGS_CACHE_FILE: &str = "settings-cache.json";
+const LEGACY_CALL_LOG_RETENTION_DAYS_KEY: &str = "callLogRetentionDays";
+const LEGACY_CALL_LOG_CLEANUP_ENABLED_KEY: &str = "callLogCleanupEnabled";
+static SETTINGS_CACHE_WRITE_LOCK: StdMutex<()> = StdMutex::new(());
 
 /// 校验设置缓存信封，但不解析业务字段或凭据。
 fn validate_settings_cache_payload(payload: &Value) -> Result<(), &'static str> {
@@ -505,7 +509,95 @@ fn read_settings_cache_file(dir: &std::path::Path) -> Value {
     }
 }
 
-/// 原子替换设置缓存；内容仅为前端生成的版本化快照。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CallLogCleanupSettings {
+    enabled: bool,
+    retention_days: u32,
+}
+
+impl CallLogCleanupSettings {
+    fn active_retention_days(self) -> Option<u32> {
+        self.enabled.then_some(self.retention_days)
+    }
+
+    fn from_cache(payload: &Value) -> Self {
+        let cleanup = &payload["client"]["callLog"]["cleanup"];
+        let enabled = cleanup["enabled"]
+            .as_bool()
+            .or_else(|| payload[LEGACY_CALL_LOG_CLEANUP_ENABLED_KEY].as_bool())
+            .unwrap_or(true);
+        let valid_days = |value: &Value| {
+            value
+                .as_u64()
+                .and_then(|days| u32::try_from(days).ok())
+                .filter(|&days| validate_retention_days(days).is_ok())
+        };
+        let retention_days = valid_days(&cleanup["retentionDays"])
+            .or_else(|| valid_days(&payload[LEGACY_CALL_LOG_RETENTION_DAYS_KEY]))
+            .unwrap_or(DEFAULT_RETENTION_DAYS);
+        Self { enabled, retention_days }
+    }
+
+    fn write_to_cache(self, payload: &mut Value) {
+        let client = settings_section(payload, "client");
+        let call_log = settings_section(client, "callLog");
+        let cleanup = settings_section(call_log, "cleanup");
+        cleanup["enabled"] = self.enabled.into();
+        cleanup["retentionDays"] = self.retention_days.into();
+
+        let root = payload.as_object_mut().expect("validated settings cache");
+        root.remove(LEGACY_CALL_LOG_CLEANUP_ENABLED_KEY);
+        root.remove(LEGACY_CALL_LOG_RETENTION_DAYS_KEY);
+    }
+}
+
+fn settings_section<'a>(parent: &'a mut Value, key: &str) -> &'a mut Value {
+    let section = &mut parent[key];
+    if !section.is_object() {
+        *section = serde_json::json!({});
+    }
+    section
+}
+
+fn read_valid_settings_cache(dir: &std::path::Path) -> Value {
+    let payload = read_settings_cache_file(dir);
+    if validate_settings_cache_payload(&payload).is_ok() {
+        payload
+    } else {
+        serde_json::json!({ "schemaVersion": 1 })
+    }
+}
+
+fn read_call_log_cleanup_settings(dir: &std::path::Path) -> CallLogCleanupSettings {
+    CallLogCleanupSettings::from_cache(&read_valid_settings_cache(dir))
+}
+
+fn persist_call_log_cleanup_settings(
+    dir: &std::path::Path,
+    settings: CallLogCleanupSettings,
+) -> Result<(), String> {
+    validate_retention_days(settings.retention_days)?;
+    let mut payload = read_valid_settings_cache(dir);
+    settings.write_to_cache(&mut payload);
+    write_settings_cache_file(dir, &payload)
+}
+
+/// 正常退出更新 TNG 设置，并保留同一文件中的客户端设置。
+fn write_settings_cache_snapshot(dir: &std::path::Path, mut snapshot: Value) -> Result<(), String> {
+    validate_settings_cache_payload(&snapshot).map_err(str::to_string)?;
+    let _guard = SETTINGS_CACHE_WRITE_LOCK
+        .lock()
+        .map_err(|_| "设置缓存写入锁不可用".to_string())?;
+    let mut payload = read_valid_settings_cache(dir);
+    if let Some(tng) = snapshot.as_object_mut().and_then(|root| root.remove("tng")) {
+        payload["tng"] = tng;
+    }
+    CallLogCleanupSettings::from_cache(&payload).write_to_cache(&mut payload);
+    write_settings_cache_file(dir, &payload)
+}
+
+/// 原子替换版本化的设置缓存。
 fn write_settings_cache_file(dir: &std::path::Path, payload: &Value) -> Result<(), String> {
     validate_settings_cache_payload(payload).map_err(|message| message.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("写入设置缓存失败: {e}"))?;
@@ -676,6 +768,72 @@ mod tests {
     fn process_log_lines_keep_original_order_without_placeholder() {
         let lines = vec!["INFO first".to_string(), "ERROR second".to_string()];
         assert_eq!(format_process_log_lines(&lines), "INFO first\nERROR second");
+    }
+
+    #[test]
+    fn migrates_disabled_call_log_cleanup_when_saving_tng_settings() {
+        let dir = test_dir("cleanup-settings-migration");
+        let defaults = super::read_call_log_cleanup_settings(&dir);
+        assert_eq!(defaults.active_retention_days(), Some(30));
+        let initial = json!({
+            "schemaVersion": 1,
+            "tng": { "apiKey": "fixture" },
+            "callLogCleanupEnabled": false,
+            "callLogRetentionDays": 14,
+        });
+        write_settings_cache_file(&dir, &initial).unwrap();
+        let legacy = super::read_call_log_cleanup_settings(&dir);
+        assert_eq!(legacy.active_retention_days(), None);
+        assert_eq!(legacy.retention_days, 14);
+
+        let snapshot = json!({ "schemaVersion": 1, "tng": { "apiKey": "updated" } });
+        super::write_settings_cache_snapshot(&dir, snapshot.clone()).unwrap();
+        let stored = read_settings_cache_file(&dir);
+        assert_eq!(stored["tng"], snapshot["tng"]);
+        assert_eq!(stored["client"]["callLog"]["cleanup"], json!({
+            "enabled": false, "retentionDays": 14
+        }));
+        assert!(stored.get("callLogCleanupEnabled").is_none());
+        assert!(stored.get("callLogRetentionDays").is_none());
+        assert_eq!(super::read_call_log_cleanup_settings(&dir), legacy);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cleanup_and_tng_writes_preserve_other_client_settings() {
+        let dir = test_dir("cleanup-settings-nested");
+        let initial = json!({
+            "schemaVersion": 1,
+            "tng": { "apiKey": "fixture" },
+            "callLogCleanupEnabled": true,
+            "callLogRetentionDays": 14,
+            "client": {
+                "appearance": { "theme": "system" },
+                "callLog": {
+                    "pageSize": 50,
+                    "cleanup": { "enabled": false, "retentionDays": 21, "extension": true },
+                },
+            },
+        });
+        write_settings_cache_file(&dir, &initial).unwrap();
+        let current = super::read_call_log_cleanup_settings(&dir);
+        assert_eq!(current.active_retention_days(), None);
+        assert_eq!(current.retention_days, 21);
+
+        let updated = super::CallLogCleanupSettings { enabled: true, ..current };
+        super::persist_call_log_cleanup_settings(&dir, updated).unwrap();
+        let stored = read_settings_cache_file(&dir);
+        assert_eq!(stored["tng"], initial["tng"]);
+        let invalid = super::CallLogCleanupSettings { retention_days: 6, ..updated };
+        assert!(super::persist_call_log_cleanup_settings(&dir, invalid).is_err());
+
+        let snapshot = json!({ "schemaVersion": 1, "tng": { "apiKey": "updated" } });
+        super::write_settings_cache_snapshot(&dir, snapshot).unwrap();
+        let mut expected = initial["client"].clone();
+        expected["callLog"]["cleanup"]["enabled"] = true.into();
+        assert_eq!(read_settings_cache_file(&dir)["client"], expected);
+        assert_eq!(super::read_call_log_cleanup_settings(&dir), updated);
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1323,15 +1481,45 @@ fn load_settings_cache(app: AppHandle) -> Result<Value, String> {
 /// 应用正常关闭前 flush 当前设置快照。输入由前端生成；后端不解析凭据或 TNG 配置。
 #[tauri::command]
 fn flush_settings_cache(app: AppHandle, payload: Value) -> Result<(), String> {
-    if let Err(message) = validate_settings_cache_payload(&payload) {
-        // 该静态错误不携带 payload。
-        return Err(message.to_string());
-    }
     let dir = app
         .path()
         .app_data_dir()
         .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
-    write_settings_cache_file(&dir, &payload).map(|_| ())
+    write_settings_cache_snapshot(&dir, payload)
+}
+
+#[tauri::command]
+fn get_call_log_cleanup_settings(app: AppHandle) -> Result<CallLogCleanupSettings, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    Ok(read_call_log_cleanup_settings(&dir))
+}
+
+#[tauri::command]
+async fn save_call_log_cleanup_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: CallLogCleanupSettings,
+) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    let log = state.call_log.as_ref().ok().cloned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = SETTINGS_CACHE_WRITE_LOCK
+            .lock()
+            .map_err(|_| "设置缓存写入锁不可用".to_string())?;
+        persist_call_log_cleanup_settings(&dir, settings)?;
+        if let Some(log) = log {
+            log.set_retention_days(settings.active_retention_days())?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// 保存 HTTPS 入口使用的公开 CA 证书。
@@ -1730,7 +1918,12 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("无法确定日志目录: {e}"))
-                .and_then(|dir| CallLog::open(dir.join("call_logs.sqlite3")));
+                .and_then(|dir| {
+                    CallLog::open_with_retention_days(
+                        dir.join("call_logs.sqlite3"),
+                        read_call_log_cleanup_settings(&dir).active_retention_days(),
+                    )
+                });
             app.manage(AppState {
                 supervisor: Arc::new(Mutex::new(TngSupervisor::new(nora, ra, 4000))),
                 port: Arc::new(StdMutex::new(None)),
@@ -1768,6 +1961,8 @@ pub fn run() {
             export_config,
             load_settings_cache,
             flush_settings_cache,
+            get_call_log_cleanup_settings,
+            save_call_log_cleanup_settings,
             save_config,
             send_inference_stream,
             run_agent_message,

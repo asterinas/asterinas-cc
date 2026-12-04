@@ -325,6 +325,19 @@ export async function flushSettingsCache(payload: SettingsCachePayload): Promise
   return invoke<void>("flush_settings_cache", { payload });
 }
 
+export interface CallLogCleanupSettings {
+  enabled: boolean;
+  retentionDays: number;
+}
+
+export async function getCallLogCleanupSettings(): Promise<CallLogCleanupSettings> {
+  return invoke<CallLogCleanupSettings>("get_call_log_cleanup_settings");
+}
+
+export async function saveCallLogCleanupSettings(settings: CallLogCleanupSettings): Promise<void> {
+  return invoke<void>("save_call_log_cleanup_settings", { settings });
+}
+
 /** 本机 pre-TNG 代理观察到的单次模型调用；不含请求、响应正文及凭据。 */
 export interface CallRecord {
   rate: { tps: number | null; itl_ms_per_token: number | null; reason: string | null; first_chunk_estimated: boolean };
