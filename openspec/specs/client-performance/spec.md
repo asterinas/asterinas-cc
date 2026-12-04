@@ -18,7 +18,7 @@
 - **THEN** 成功率显示无数据而非零
 
 ### Requirement: 首 Token 时延（TTFT）
-系统 SHALL 在本地代理使用单调时钟，从完整接收该次可转发的推理请求开始计时，至从本机 TNG 的响应中读到首个有效正文或思考增量为止。代理 SHALL 在写回该段数据前采样。成功流式调用中可可靠计算的值 SHALL 用于 TTFT 卡片、时间桶及详情。失败或取消仅可在详情展示可测值。时点不可靠时 SHALL 保持未知，非流式 SHALL 显示不适用。
+系统 SHALL 在本地代理使用单调时钟，从完整接收该次可转发的推理请求开始计时，至从本机 TNG 的响应中读到首个有效正文、思考或工具参数增量为止。代理 SHALL 在写回该段数据前采样。成功流式调用中可可靠计算的值 SHALL 用于 TTFT 卡片、时间桶及详情。失败或取消仅可在详情展示可测值。时点不可靠时 SHALL 保持未知，非流式 SHALL 显示不适用。
 
 #### Scenario: 代理收到请求头后等待请求体
 - **WHEN** 代理已识别该请求为推理调用，调用方稍后才发完请求体
@@ -37,10 +37,10 @@
 - **THEN** TTFT 从该次重试完整到达代理时起算，使用该次响应的首个有效输出。前一次请求已测得的 TTFT 保存在其自己的记录中
 
 ### Requirement: 有依据的代理速率估算
-系统 SHALL 对完整成功的流式调用，使用上游最终用量的输出 Token 总量 N 和本地代理从本机 TNG 读到首末有效输出的间隔 Δ 估算 TPS 和 ITL。N 包含上游计入的思考 Token，无论思考是否随流返回。当前三种接口没有统一的逐块 Token 计数，客户端 SHALL 统一将首块按 1 个 Token 估算，并标注估算。Δ 以秒计时，TPS = (N − 1) / Δ，ITL = 1000 × Δ / (N − 1)。上游输出用量缺失、N ≤ 1、首末间隔不足或存在工具输出时 SHALL 不计算速率。
+系统 SHALL 对完整成功的流式调用，使用该响应最后一次上报的输出 Token 总量 N 和本地代理从本机 TNG 读到首末有效输出的间隔 Δ 估算 TPS 和 ITL。N 包含上游计入的思考 Token，无论思考是否随流返回。当前三种接口没有统一的逐块 Token 计数，客户端 SHALL 统一将首块按 1 个 Token 估算，并标注估算。Δ 以秒计时，TPS = (N − 1) / Δ，ITL = 1000 × Δ / (N − 1)。上游输出用量缺失、N ≤ 1 或首末间隔不可用时 SHALL 不计算速率。
 
 #### Scenario: 可计算样本
-- **WHEN** 完整成功流式调用在本地被完整观察为单路正文或思考输出、无工具或未知输出，同一响应的上游总输出为 101 Token，首末输出间隔为 2 秒
+- **WHEN** 代理可靠观测到一次完整成功的流式调用，所含有效输出可以是正文、思考或模型生成的工具参数，同一响应的上游总输出为 101 Token，首末输出间隔为 2 秒
 - **THEN** 代理 TPS 为 50 Token/s、代理 ITL 为 20 ms/Token，并标明使用上游用量且首块按 1 Token 估算
 
 #### Scenario: 思考内容隐藏或用量缺少思考明细
@@ -54,23 +54,36 @@
 ### Requirement: 统一速率资格与原因
 系统 SHALL 将调用详情、速率卡片与曲线建立在同一份后端样本资格判定上，并对不能计算的调用显示具体原因。三种推理协议 SHALL 共用同一套取数与计时口径。
 
-系统 SHALL 在调用结束时根据内存中的响应观察结果判定速率资格，与调用终态一并持久化最终不可计算原因。数据库的 `first_output_elapsed_ms` 和 `last_output_elapsed_ms` 保存从单调时钟计时起点到首、末次有效输出的毫秒偏移，`ttft_duration_ms` 保存首 Token 时延。三个字段均为可空 `INTEGER`。查询时，详情、卡片和曲线共用已保存的判定。可统计样本使用首末输出偏移之差和上游输出总量计算估算值。
+数据库 SHALL 使用可空 `INTEGER` 字段 `first_output_elapsed_ms` 和 `last_output_elapsed_ms` 保存从单调时钟计时起点到首末有效输出的毫秒偏移。无法可靠确定末次有效输出时，末次偏移 SHALL 留空。查询时从已有字段推导速率资格和原因，详情、卡片和曲线共用同一判定。可统计样本使用首末输出偏移之差和上游输出总量计算估算值。
 
-系统 SHALL 按 `started_at_epoch_ms`、`model` 和 `is_stream` 过滤查询范围，再按指标判定样本。成功率按 `status` 计数，新采集的 `interrupted` 归入失败。TTFT 只纳入 `status = 'success'`、`is_stream = 1` 且 `ttft_duration_ms` 为非负整数的记录。TPS 和 ITL 要求成功流式、`rate_unavailable_reason IS NULL`、`output_tokens > 1`、`first_output_elapsed_ms >= 0` 且 `last_output_elapsed_ms > first_output_elapsed_ms`。必需的用量或计时值缺失时，排除该项样本。进行中记录的排除原因也可能为空，样本判定须同时检查状态。
+系统 SHALL 按 `started_at_epoch_ms`、`model` 和 `is_stream` 过滤查询范围，再按指标判定样本。成功率按 `status` 计数，新采集的 `interrupted` 归入失败。TTFT 只纳入 `status = 'success'`、`is_stream = 1` 且 `first_output_elapsed_ms` 为非负整数的记录。TPS 和 ITL 要求成功流式、`output_tokens > 1`、`first_output_elapsed_ms >= 0` 且 `last_output_elapsed_ms > first_output_elapsed_ms`。
 
-系统 SHALL 将速率排除原因归为四项。`not_stream` 表示非流式不适用。`not_success` 表示调用未完整成功。`output_usage_unavailable` 表示最终输出 Token 用量缺失、不足或无效。`output_interval_unavailable` 表示首末输出间隔缺失、非正值或计时不可靠。详情和性能聚合接口使用同一原因值。
+系统 SHALL 按以下顺序返回第一个命中的原因。`not_stream` 表示非流式不适用。`not_success` 表示调用未完整成功。`output_usage_unavailable` 表示最终输出 Token 用量缺失、不足或无效。`output_interval_unavailable` 表示首末输出间隔缺失、非正值或计时不可靠。聚合接口按同一原因枚举计数。
 
-#### Scenario: 无法确认单路文本输出
-- **WHEN** 存在工具输出、多路正文输出或未知输出类型
-- **THEN** 系统保留真实用量，速率不纳入卡片及曲线，详情显示首末输出间隔不可用
+调用详情的指标卡 SHALL 显示 TTFT、TPS 和 ITL 的数值，流式缺值显示「—」，非流式显示「不适用」。详情 SHALL 并排显示「本地代理接收时间」和「调用结束／终止时间」。只有流式调用存在指标缺值时，详情 SHALL 在这两项时间下方展示对应原因。两条原因同时出现时，TTFT 在前，TPS／ITL 在后。流式调用缺少 `ttft_ms` 时，「TTFT 不可计算原因」为「未采集到首段有效输出的时间」。流式调用无法计算 TPS 和 ITL 时，「TPS／ITL 不可计算原因」取首个命中原因对应的文案。
+
+| 原因 | 展示条件 | 文案 |
+| --- | --- | --- |
+| `not_success` | 调用未完整成功 | 调用未完整成功 |
+| `output_usage_unavailable` | 输出 Token 数为空 | 不可计算：Token 用量缺失 |
+| `output_usage_unavailable` | 已上报的输出 Token 数不足 2 | 不可计算：有效输出间隔或Token数量不足 |
+| `output_interval_unavailable` | 首末输出间隔不可用 | 不可计算：有效输出间隔或Token数量不足 |
+
+#### Scenario: 无法可靠计时
+- **WHEN** 输出类型无法识别、存在多路正文，或全部有效输出在同一次读取中到达，且请求满足其他速率条件
+- **THEN** 系统保留上游用量和已可靠采集的首输出时间，详情显示「不可计算：有效输出间隔或Token数量不足」
+
+#### Scenario: 流式工具参数
+- **WHEN** 该次模型请求流式生成工具参数，且满足速率计算条件
+- **THEN** 代理将参数增量纳入首末输出计时，使用该次请求的输出 Token 总量估算速率
 
 #### Scenario: 上游用量早于末次有效输出
-- **WHEN** 最后一次输出用量更新之后仍收到有效输出
-- **THEN** 系统保留已取得的用量，详情显示输出 Token 用量不可用，速率不纳入卡片及曲线
+- **WHEN** 最后一次输出用量更新之后仍收到有效输出，且调用完整成功并满足其他速率计算条件
+- **THEN** 系统使用最后一次上报的输出 Token 总量和首末有效输出间隔计算 TPS 和 ITL，纳入卡片及曲线
 
 #### Scenario: 详情与汇总保持一致
 - **WHEN** 调用详情显示的速率有效或因某原因不可计算
-- **THEN** 卡片和时间桶使用同一后端判定与估算值，展示指标和有效样本数。每次调用的不可计算原因在调用详情中展示
+- **THEN** 卡片和时间桶使用同一后端判定与估算值，展示指标和有效样本数。流式调用的不可计算原因在调用详情中展示
 
 ### Requirement: 性能视图与真实趋势切换
 系统 SHALL 在共享筛选下提供性能概览页签，并以可选指标卡切换真实时间桶趋势。TTFT 与 ITL SHALL 分别显示 P50、P95 和单位。用户 SHALL 能通过趋势图或滑块查看查询窗口内的时段，包括无有效样本的时段。

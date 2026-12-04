@@ -320,7 +320,7 @@ fn records_only_real_stream_text_or_reasoning_as_proxy_output() {
     let value = observe(
         "chat_completions",
         &chunked(
-            "data: {\"choices\":[{\"delta\":{\"reasoning\":\"thinking\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\ndata: [DONE]\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning\":\"thinking\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"answer\"}}]}\n\ndata: [DONE]\n\n",
         ),
     );
     assert!(value.first_output_ms.is_some());
@@ -328,21 +328,11 @@ fn records_only_real_stream_text_or_reasoning_as_proxy_output() {
 }
 
 #[test]
-fn tool_output_cannot_be_counted_as_visible_text_throughput() {
-    let events = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"abc\"}}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":10,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n";
-    let got = observe("chat_completions", &chunked(events));
-    assert_eq!(
-        got.rate_output_issue.as_deref(),
-        Some("output_interval_unavailable")
-    );
-}
-
-#[test]
 fn detects_effective_output_for_responses_and_messages_without_counting_metadata() {
     for (protocol, events) in [
         (
             "responses",
-            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"visible\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":2,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n",
+            "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"visible\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":2,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n",
         ),
         (
             "messages",
@@ -370,14 +360,12 @@ fn detects_effective_output_for_responses_and_messages_without_counting_metadata
 fn responses_multiple_output_items_do_not_mix_token_speed() {
     let events = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"delta\":\"a\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"b\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n";
     let got = observe("responses", &chunked(events));
-    assert_eq!(
-        got.rate_output_issue.as_deref(),
-        Some("output_interval_unavailable")
-    );
+    assert!(got.first_output_ms.is_some());
+    assert_eq!(got.last_output_ms, None);
 }
 
 #[test]
-fn http_failure_body_does_not_make_no_output_observation_unknown() {
+fn http_failure_body_does_not_create_output_timings() {
     for (status, body) in [
         (503, ""),
         (503, "service temporarily unavailable"),
@@ -392,11 +380,8 @@ fn http_failure_body_does_not_make_no_output_observation_unknown() {
         observer.feed(response.as_bytes());
         let got = observer.finish(true);
         assert_eq!(got.status, "failure");
-        assert!(
-            got.timing_observed,
-            "HTTP 503 is not model output even if body is not JSON"
-        );
         assert_eq!(got.first_output_ms, None);
+        assert_eq!(got.last_output_ms, None);
     }
 }
 
@@ -409,7 +394,7 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
         ),
     );
     assert_eq!(chat.output_tokens, Some(3));
-    assert_eq!(chat.rate_output_issue, None);
+    assert!(chat.last_output_ms.is_some());
     let responses = observe(
         "responses",
         &chunked(
@@ -417,7 +402,7 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
         ),
     );
     assert_eq!(responses.output_tokens, Some(3));
-    assert_eq!(responses.rate_output_issue, None);
+    assert!(responses.last_output_ms.is_some());
     let messages = observe(
         "messages",
         &chunked(
@@ -425,27 +410,32 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
         ),
     );
     assert_eq!(messages.output_tokens, Some(3));
-    assert_eq!(messages.rate_output_issue, None);
+    assert!(messages.last_output_ms.is_some());
     let tool = observe(
         "chat_completions",
         &chunked(
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
         ),
     );
-    assert_eq!(
-        tool.rate_output_issue.as_deref(),
-        Some("output_interval_unavailable")
-    );
+    assert_eq!(tool.first_output_ms, None);
+    assert_eq!(tool.last_output_ms, None);
     let audio = observe(
         "chat_completions",
         &chunked(
-            "data: {\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"data\":\"opaque\"}}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"audio\":{\"data\":\"opaque\"}}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: [DONE]\n\n",
         ),
     );
-    assert_eq!(
-        audio.rate_output_issue.as_deref(),
-        Some("output_interval_unavailable")
+    assert!(audio.first_output_ms.is_some());
+    assert_eq!(audio.last_output_ms, None);
+    let unknown_tool = observe(
+        "chat_completions",
+        &chunked(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"custom\":{\"input\":\"opaque\"}}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n",
+        ),
     );
+    assert_eq!(unknown_tool.output_tokens, Some(3));
+    assert!(unknown_tool.first_output_ms.is_some());
+    assert_eq!(unknown_tool.last_output_ms, None);
     let redacted = observe(
         "messages",
         &chunked(
@@ -453,27 +443,21 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
         ),
     );
     assert_eq!(redacted.output_tokens, Some(3));
-    assert_eq!(redacted.rate_output_issue, None);
+    assert_eq!(redacted.first_output_ms, None);
+    assert_eq!(redacted.last_output_ms, None);
 }
 
 #[test]
 fn unverifiable_choice_and_content_shapes_are_reported() {
-    let cases = [
-        (
-            "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
-            "output_interval_unavailable",
-        ),
-        (
-            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}]}\n\n",
-            "output_interval_unavailable",
-        ),
-    ];
-    for (event, expected) in cases {
+    for event in [
+        "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":[{\"type\":\"text\",\"text\":\"hi\"}]}}]}\n\n",
+    ] {
         let events = format!(
             "{event}data: {{\"choices\":[],\"usage\":{{\"completion_tokens\":3,\"completion_tokens_details\":{{\"reasoning_tokens\":0}}}}}}\n\ndata: [DONE]\n\n"
         );
         let response = observe("chat_completions", &chunked(&events));
-        assert_eq!(response.rate_output_issue.as_deref(), Some(expected));
+        assert_eq!(response.last_output_ms, None);
         assert_eq!(response.output_tokens, Some(3));
     }
 }
@@ -482,10 +466,8 @@ fn unverifiable_choice_and_content_shapes_are_reported() {
 fn response_item_identity_change_cannot_be_mixed_even_with_same_index() {
     let events = "data: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"one\",\"delta\":\"a\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":0,\"item_id\":\"two\",\"delta\":\"b\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":0}}}}\n\n";
     let result = observe("responses", &chunked(events));
-    assert_eq!(
-        result.rate_output_issue.as_deref(),
-        Some("output_interval_unavailable")
-    );
+    assert!(result.first_output_ms.is_some());
+    assert_eq!(result.last_output_ms, None);
     assert_eq!(result.output_tokens, Some(3));
 }
 
@@ -497,12 +479,49 @@ fn latest_output_total_is_kept_when_reasoning_details_disappear() {
 }
 
 #[test]
-fn output_usage_before_last_visible_delta_cannot_prove_final_coverage() {
+fn output_usage_before_last_visible_delta_is_kept_for_rate() {
     let events = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"a\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3,\"completion_tokens_details\":{\"reasoning_tokens\":0}}}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"b\"}}]}\n\ndata: [DONE]\n\n";
     let result = observe("chat_completions", &chunked(events));
+    assert_eq!(result.status, "success");
     assert_eq!(result.output_tokens, Some(3));
-    assert_eq!(
-        result.rate_output_issue.as_deref(),
-        Some("output_usage_unavailable")
-    );
+    assert!(result.last_output_ms.is_some());
+}
+
+#[test]
+fn tool_arguments_are_timed_in_all_three_streaming_protocols() {
+    for (protocol, metadata, delta, terminal) in [
+        (
+            "chat_completions",
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"check","arguments":""}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}"#,
+            "[DONE]",
+        ),
+        (
+            "responses",
+            r#"{"type":"response.output_item.added","item":{"type":"function_call","arguments":""}}"#,
+            r#"{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}"#,
+            r#"{"type":"response.completed"}"#,
+        ),
+        (
+            "messages",
+            r#"{"type":"content_block_start","content_block":{"type":"tool_use","input":{}}}"#,
+            r#"{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+            r#"{"type":"message_stop"}"#,
+        ),
+    ] {
+        let without_arguments = observe(
+            protocol,
+            &chunked(&format!("data: {metadata}\n\ndata: {terminal}\n\n")),
+        );
+        assert_eq!(without_arguments.first_output_ms, None, "{protocol}");
+        let result = observe(
+            protocol,
+            &chunked(&format!(
+                "data: {metadata}\n\ndata: {delta}\n\ndata: {terminal}\n\n"
+            )),
+        );
+        assert_eq!(result.status, "success", "{protocol}");
+        assert!(result.first_output_ms.is_some(), "{protocol}");
+        assert!(result.last_output_ms.is_some(), "{protocol}");
+    }
 }
