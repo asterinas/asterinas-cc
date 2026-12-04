@@ -19,6 +19,8 @@ use tokio::sync::oneshot;
 const NEW_RECORD_QUEUE_LIMIT: usize = 1024;
 pub const DEFAULT_RETENTION_DAYS: u32 = 30;
 pub const MIN_RETENTION_DAYS: u32 = 7;
+/// Upper bound for the saved retention; far beyond realistic use but still bounded.
+pub const MAX_RETENTION_DAYS: u32 = 3650;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const CLEANUP_BATCH: usize = 500;
 const ESTIMATED_FIRST_CHUNK_TOKENS: i64 = 1;
@@ -271,10 +273,13 @@ struct AgentCallState {
     last_send: usize,
     ended: bool,
     ended_without_proxy_ms: Option<i64>,
+    /// The round was cancelled while its row id was still being reserved.
+    cancelled_before_id: bool,
 }
 
 struct AgentCallRecord {
-    id: String,
+    /// Row id; `None` only while the first attempt reserves it outside the lock.
+    id: Option<String>,
     started: Instant,
     attempts: Vec<AgentAttemptResult>,
 }
@@ -303,30 +308,65 @@ impl AgentCall {
         received_at: Instant,
         send: usize,
     ) -> Result<(String, AgentAttempt), String> {
+        // Phase 1: claim the attempt slot under the lock, and note whether the row still
+        // needs an id. Reserving here would block the proxy's finish path on SQLite.
+        let (index, needs_reserve) = {
+            let mut state = self.0.lock().unwrap();
+            if state.ended {
+                return Err("Agent 模型调用已结束".into());
+            }
+            if state.record.is_none() {
+                state.record = Some(AgentCallRecord {
+                    id: None,
+                    started: received_at,
+                    attempts: Vec::new(),
+                });
+            }
+            let record = state.record.as_mut().unwrap();
+            let index = record.attempts.len();
+            let started_after_ms = received_at
+                .saturating_duration_since(record.started)
+                .as_millis()
+                .min(i64::MAX as u128) as i64;
+            record.attempts.push(AgentAttemptResult {
+                send,
+                started_after_ms,
+                update: None,
+            });
+            (index, record.id.is_none())
+        };
+
+        // Phase 2: reserve the row with the lock released.
+        let reserved = if needs_reserve {
+            Some(log.reserve_client(call)?)
+        } else {
+            None
+        };
+
+        // Phase 3: publish the id, or release it if the round already settled.
         let mut state = self.0.lock().unwrap();
-        if state.ended {
+        if state.record.is_none() {
+            drop(state);
+            if let Some(id) = reserved {
+                // The round settled while reserving; keep the row from staying running.
+                let _ = log.mark_cancelled(id);
+            }
             return Err("Agent 模型调用已结束".into());
         }
-        if state.record.is_none() {
-            state.record = Some(AgentCallRecord {
-                id: log.reserve_client(call)?,
-                started: received_at,
-                attempts: Vec::new(),
-            });
+        if let Some(id) = reserved {
+            if state.cancelled_before_id {
+                let _ = log.mark_cancelled(id.clone());
+            }
+            state.record.as_mut().unwrap().id = Some(id);
         }
-        let record = state.record.as_mut().unwrap();
-        let index = record.attempts.len();
-        let started_after_ms = received_at
-            .saturating_duration_since(record.started)
-            .as_millis()
-            .min(i64::MAX as u128) as i64;
-        record.attempts.push(AgentAttemptResult {
-            send,
-            started_after_ms,
-            update: None,
-        });
+        let id = state
+            .record
+            .as_ref()
+            .and_then(|record| record.id.clone())
+            .expect("record id is published before it is returned");
+        state.finish_if_ready(log);
         Ok((
-            record.id.clone(),
+            id,
             AgentAttempt {
                 call: self.clone(),
                 index,
@@ -340,14 +380,24 @@ impl AgentCall {
             return;
         }
         state.ended = true;
-        if let Some(record) = &state.record {
-            if cancelled {
-                let _ = log.mark_cancelled(record.id.clone());
-            } else if !record
+        let last_send = state.last_send;
+        let record_id = state.record.as_ref().and_then(|record| record.id.clone());
+        let last_send_reached_proxy = state.record.as_ref().is_some_and(|record| {
+            record
                 .attempts
                 .iter()
-                .any(|attempt| attempt.send == state.last_send)
-            {
+                .any(|attempt| attempt.send == last_send)
+        });
+        if state.record.is_some() {
+            if cancelled {
+                match record_id {
+                    Some(id) => {
+                        let _ = log.mark_cancelled(id);
+                    }
+                    // The id is still being reserved; mark it once it lands.
+                    None => state.cancelled_before_id = true,
+                }
+            } else if !last_send_reached_proxy {
                 // The last retry can fail without reaching the proxy.
                 state.ended_without_proxy_ms = current_epoch_ms().ok();
             }
@@ -376,7 +426,9 @@ impl AgentCallState {
         let Some(record) = self.record.as_ref() else {
             return;
         };
-        if !self.ended
+        // Wait for the first attempt to publish its row id before settling the round.
+        if record.id.is_none()
+            || !self.ended
             || record
                 .attempts
                 .iter()
@@ -506,6 +558,112 @@ mod send_token_tests {
     }
 }
 
+#[cfg(test)]
+mod retention_bounds_tests {
+    use super::{MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, validate_retention_days};
+
+    #[test]
+    fn retention_days_must_stay_within_the_supported_range() {
+        assert!(validate_retention_days(MIN_RETENTION_DAYS - 1).is_err());
+        assert!(validate_retention_days(MIN_RETENTION_DAYS).is_ok());
+        assert!(validate_retention_days(MAX_RETENTION_DAYS).is_ok());
+        assert!(validate_retention_days(MAX_RETENTION_DAYS + 1).is_err());
+    }
+}
+
+#[cfg(test)]
+mod agent_call_tests {
+    use super::{
+        AgentAttemptResult, AgentCall, AgentCallRecord, Arc, CallLog, CallObservation, CallUpdate,
+        Command, Counters, Duration, Instant, RecvTimeoutError, SendTokens, mpsc,
+    };
+
+    fn test_log() -> (CallLog, mpsc::Receiver<Command>) {
+        let (tx, commands) = mpsc::channel();
+        (
+            CallLog {
+                path: Default::default(),
+                tx,
+                counters: Arc::new(Counters::default()),
+                source_marker: Arc::from("test"),
+                client_sends: Arc::new(SendTokens::default()),
+            },
+            commands,
+        )
+    }
+
+    fn finished_update(id: &str) -> CallUpdate {
+        CallUpdate {
+            id: id.to_string(),
+            status: "success".into(),
+            finished_at_ms: 1,
+            http_status: Some(200),
+            input_tokens: None,
+            output_tokens: None,
+            error_code: None,
+            error_message: None,
+            observation: CallObservation::default(),
+        }
+    }
+
+    #[test]
+    fn ended_round_without_a_row_id_does_not_settle() {
+        let (log, commands) = test_log();
+        let call = AgentCall::default();
+        let mut state = call.0.lock().unwrap();
+        state.record = Some(AgentCallRecord {
+            id: None,
+            started: Instant::now(),
+            attempts: vec![AgentAttemptResult {
+                send: 1,
+                started_after_ms: 0,
+                update: Some(finished_update("1")),
+            }],
+        });
+        state.last_send = 1;
+        state.ended = true;
+        state.finish_if_ready(&log);
+        assert!(matches!(
+            commands.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Timeout)
+        ));
+
+        // Publishing the id lets the round settle on the next pass.
+        state.record.as_mut().unwrap().id = Some("1".into());
+        state.finish_if_ready(&log);
+        drop(state);
+        assert!(matches!(
+            commands.recv_timeout(Duration::from_secs(1)).unwrap(),
+            Command::Finish(_, false)
+        ));
+    }
+
+    #[test]
+    fn cancelling_before_the_row_id_lands_defers_the_mark() {
+        let (log, commands) = test_log();
+        let call = AgentCall::default();
+        {
+            let mut state = call.0.lock().unwrap();
+            state.record = Some(AgentCallRecord {
+                id: None,
+                started: Instant::now(),
+                attempts: vec![AgentAttemptResult {
+                    send: 1,
+                    started_after_ms: 0,
+                    update: None,
+                }],
+            });
+            state.last_send = 1;
+        }
+        call.end(&log, true);
+        assert!(call.0.lock().unwrap().cancelled_before_id);
+        assert!(matches!(
+            commands.recv_timeout(Duration::from_millis(50)),
+            Err(RecvTimeoutError::Timeout)
+        ));
+    }
+}
+
 fn connect(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("无法打开调用日志数据库: {e}"))?;
     conn.busy_timeout(Duration::from_secs(2))
@@ -543,6 +701,8 @@ impl CallLog {
             std::fs::OpenOptions::new()
                 .write(true)
                 .create(true)
+                // Explicitly keep an existing database instead of truncating it.
+                .truncate(false)
                 .mode(0o600)
                 .open(&path)
                 .map_err(|e| e.to_string())?;
@@ -1087,6 +1247,9 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CallRecord> {
 pub fn validate_retention_days(days: u32) -> Result<(), String> {
     if days < MIN_RETENTION_DAYS {
         return Err(format!("调用日志最少保留 {MIN_RETENTION_DAYS} 天"));
+    }
+    if days > MAX_RETENTION_DAYS {
+        return Err(format!("调用日志最多保留 {MAX_RETENTION_DAYS} 天"));
     }
     Ok(())
 }

@@ -5,11 +5,15 @@ members = ["confidential-inference-core", "confidential-inference-chat", "confid
 [workspace.package]
 version = "0.5.2"
 edition = "2024"
+# Lowest toolchain the workspace builds on: tauri 2.12 declares 1.90, and the code
+# uses edition 2024 let-chains plus `slice::as_chunks` (both stable by 1.88).
+rust-version = "1.90"
 
 [package]
 name = "confidential-inference-client"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Confidential Inference Client"
 
 [lib]

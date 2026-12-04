@@ -82,7 +82,7 @@ fn historical_models_are_local_distinct_and_exact_filter_does_not_mix_names() {
     for (id, model) in [("1", "model-a"), ("2", "model-ab"), ("3", "model-a")] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: Some(model.into()),
                 api_path: "/v1/chat/completions".into(),
@@ -106,7 +106,7 @@ fn list_query_matches_id_or_model_before_pagination() {
     for (id, model) in [("1", "other"), ("2", "model-1"), ("3", "other")] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: Some(model.into()),
                 api_path: "/v1/chat/completions".into(),
@@ -151,7 +151,7 @@ fn window_counts_ignore_list_filters() {
     ] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: Some("model-a".into()),
                 api_path: "/v1/chat/completions".into(),
@@ -483,7 +483,7 @@ fn filters_records_without_treating_missing_tokens_as_zero() {
     for (id, model) in [("1", "model-a"), ("2", "model-b")] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: Some(model.into()),
                 api_path: "/v1/messages".into(),
@@ -533,7 +533,7 @@ fn reopens_dead_process_calls_with_unknown_result_without_touching_live_calls() 
     for id in ["1", "2"] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: None,
                 api_path: "/v1/responses".into(),
@@ -567,7 +567,7 @@ fn cleans_expired_calls_by_start_time_regardless_of_status() {
     for id in ["1", "2", "3", "4", "5", "6"] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: None,
                 api_path: "/v1/messages".into(),
@@ -720,7 +720,7 @@ fn persists_proxy_output_timing_and_preserves_missing_values() {
     for id in ["1", "2"] {
         start_fixture(
             &log,
-            &id,
+            id,
             CallStart {
                 model: Some("model".into()),
                 api_path: "/v1/chat/completions".into(),

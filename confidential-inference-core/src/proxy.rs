@@ -9,6 +9,7 @@
 //!
 //! 行为：
 //! - 完整反代：透传 method / query / 头 / body，响应原样回传。
+//! - 上游等待分段：建连、首字节、块间空闲各自独立超时；不设响应总时长上限。
 //! - 对 `POST /v1/chat/completions`、`POST /v1/messages` 和无状态
 //!   `POST /v1/responses`，解析 UTF-8 JSON object 顶层字符串 `model` 后生成
 //!   单一路径 model segment。非法/缺失 model fail-closed。
@@ -189,10 +190,27 @@ pub async fn start_proxy_with_log(
     salt: Arc<CacheSaltHandle>,
     call_log: Option<CallLog>,
 ) -> Result<ProxyHandle, String> {
+    start_proxy_with_timeouts(routes, salt, call_log, DEFAULT_TIMEOUTS).await
+}
+
+async fn start_proxy_with_timeouts(
+    routes: Vec<ProxyRoute>,
+    salt: Arc<CacheSaltHandle>,
+    call_log: Option<CallLog>,
+    timeouts: Timeouts,
+) -> Result<ProxyHandle, String> {
     let diagnostics = Arc::new(ProxyDiagnostics::default());
     let mut listeners = Vec::with_capacity(routes.len());
     for route in routes {
-        match start_one(route, diagnostics.clone(), salt.clone(), call_log.clone()).await {
+        match start_one(
+            route,
+            diagnostics.clone(),
+            salt.clone(),
+            call_log.clone(),
+            timeouts,
+        )
+        .await
+        {
             Ok(l) => listeners.push(l),
             Err(e) => {
                 for l in listeners {
@@ -213,6 +231,7 @@ async fn start_one(
     diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
     call_log: Option<CallLog>,
+    timeouts: Timeouts,
 ) -> Result<ProxyListener, String> {
     let bind = format!("{}:{}", route.out_host, route.out_port);
     let listener = TcpListener::bind(&bind)
@@ -224,10 +243,12 @@ async fn start_one(
             .map_err(|e| format!("读取反代监听地址失败: {e}"))?
             .port();
     }
-    let internal_port = route.internal_port;
-    let remote_host = route.remote_host.clone();
-    let models_origin = route.models_origin.clone();
-    let models_ca_files = route.models_ca_files.clone();
+    let target = Arc::new(ConnTarget {
+        internal_port: route.internal_port,
+        remote_host: route.remote_host.clone(),
+        models_origin: route.models_origin.clone(),
+        models_ca_files: route.models_ca_files.clone(),
+    });
     let (abort_tx, mut abort_rx) = oneshot::channel::<()>();
     let join = tokio::spawn(async move {
         loop {
@@ -239,15 +260,13 @@ async fn start_one(
                         Ok(v) => v,
                         Err(_) => continue, // 单次 accept 失败不终止监听
                     };
-                    let port = internal_port;
-                    let rh = remote_host.clone();
-                    let mo = models_origin.clone();
-                    let ca = models_ca_files.clone();
+                    let target = target.clone();
                     let dg = diagnostics.clone();
                     let salt = salt.clone();
                     let call_log = call_log.clone();
                     tokio::spawn(async move {
-                        let _ = handle_conn(stream, port, rh, mo, ca, dg, salt, call_log).await;
+                        let _ =
+                            handle_conn(stream, target, dg, salt, call_log, timeouts).await;
                     });
                 }
             }
@@ -372,18 +391,45 @@ impl Drop for CallGuard {
 }
 
 const BODY_LIMIT: usize = 10 * 1024 * 1024; // 10 MiB（与 inference.rs 对齐）
-const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// 处理一条客户端连接：读请求 → 注入模型 path → 转发内部 ingress → 原样回传响应。
-async fn handle_conn(
-    mut client: TcpStream,
+/// 连接本机 TNG 内部 ingress 的建连超时。
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// 请求发出到首个响应字节之间的等待上限，覆盖排队与 prefill。
+const FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(300);
+/// 相邻响应块之间的静默上限，覆盖 reasoning 阶段的长静默。
+const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 上游等待的三段超时；生产用默认值，测试可注入更短的时长。
+#[derive(Clone, Copy)]
+struct Timeouts {
+    connect: Duration,
+    first_byte: Duration,
+    idle: Duration,
+}
+
+const DEFAULT_TIMEOUTS: Timeouts = Timeouts {
+    connect: CONNECT_TIMEOUT,
+    first_byte: FIRST_BYTE_TIMEOUT,
+    idle: IDLE_TIMEOUT,
+};
+
+/// 单条连接的转发目标（来自 `ProxyRoute`，按监听器固定）。
+#[derive(Clone)]
+struct ConnTarget {
     internal_port: u16,
     remote_host: String,
     models_origin: Option<String>,
     models_ca_files: Vec<String>,
+}
+
+/// 处理一条客户端连接：读请求 → 注入模型 path → 转发内部 ingress → 原样回传响应。
+async fn handle_conn(
+    mut client: TcpStream,
+    target: Arc<ConnTarget>,
     diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
     call_log: Option<CallLog>,
+    timeouts: Timeouts,
 ) -> std::io::Result<()> {
     // 1. 读请求头（到 \r\n\r\n）
     let (buf, body_off) = match read_until_double_crlf(&mut client).await? {
@@ -403,14 +449,12 @@ async fn handle_conn(
             from_ui && value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
         })
         .map(str::to_owned);
+    // Only the two headers the proxy still reads are stripped; call grouping now travels
+    // through in-memory send tokens instead of reserved headers.
     headers.retain(|(name, _)| {
         ![
             "x-confidential-inference-log-source",
             "x-confidential-inference-request-id",
-            "x-confidential-inference-agent-run-id",
-            "x-confidential-inference-logical-call-id",
-            "x-confidential-inference-attempt",
-            "x-confidential-inference-attempt-id",
         ]
         .iter()
         .any(|reserved| name.eq_ignore_ascii_case(reserved))
@@ -458,9 +502,9 @@ async fn handle_conn(
 
     // 3.1 direct capi model discovery exception：精确 GET /v1/models 不进入 tng。
     if is_exact_model_discovery(&method, &path) {
-        return match models_origin.as_deref() {
+        return match target.models_origin.as_deref() {
             Some(origin) => {
-                match direct_model_request(origin, &path, &headers, &models_ca_files).await {
+                match direct_model_request(origin, &path, &headers, &target.models_ca_files).await {
                     Ok(response) => {
                         if (200..300).contains(&response.status) {
                             diagnostics.increment_discovery_success();
@@ -554,10 +598,10 @@ async fn handle_conn(
     //    "recursion is detected"。故改用非本机远端地址；remote_host 缺省（http_proxy 未配
     //    domain 的退化情形）退回原内部地址。
     strip_hop_by_hop(&mut headers);
-    let host_value = if remote_host.is_empty() {
-        format!("127.0.0.1:{internal_port}")
+    let host_value = if target.remote_host.is_empty() {
+        format!("127.0.0.1:{}", target.internal_port)
     } else {
-        remote_host
+        target.remote_host.clone()
     };
     set_header(&mut headers, "host", &host_value);
     set_header(&mut headers, "connection", "close");
@@ -565,8 +609,8 @@ async fn handle_conn(
 
     // 5. 转发到 upstream 127.0.0.1:<internal_port>
     let up = match tokio::time::timeout(
-        UPSTREAM_TIMEOUT,
-        TcpStream::connect(("127.0.0.1", internal_port)),
+        timeouts.connect,
+        TcpStream::connect(("127.0.0.1", target.internal_port)),
     )
     .await
     {
@@ -610,8 +654,14 @@ async fn handle_conn(
     // 6. 原样回传：把 upstream 字节逐块透传给客户端，直到 upstream EOF（其对 upstream 发了
     //    Connection: close，响应完成后关闭）。逐块写出即流式——SSE 响应经此逐 token 到达客户端。
     let mut pipe = vec![0u8; 8192];
+    let mut first_byte = true;
     loop {
-        let n = match tokio::time::timeout(UPSTREAM_TIMEOUT, up_rd.read(&mut pipe)).await {
+        let read_timeout = if first_byte {
+            timeouts.first_byte
+        } else {
+            timeouts.idle
+        };
+        let n = match tokio::time::timeout(read_timeout, up_rd.read(&mut pipe)).await {
             Ok(Ok(n)) => n,
             Ok(Err(error)) => {
                 diagnostics.increment_upstream_failure();
@@ -634,6 +684,7 @@ async fn handle_conn(
         if n == 0 {
             break;
         }
+        first_byte = false;
         let framed_complete = call
             .as_mut()
             .is_some_and(|call| call.observe_response(&pipe[..n]));
@@ -1807,6 +1858,158 @@ Connection: close
         assert!(response.is_empty() || !response.starts_with("HTTP/1.1 2"));
         assert_eq!(handle.diagnostics().upstream_failure_total, 1);
         handle.stop().await;
+    }
+
+    #[tokio::test]
+    async fn first_byte_silence_uses_first_byte_timeout_not_idle() {
+        let listener = TcpListener::bind((BIND_LOCALHOST, 0)).await.unwrap();
+        let upstream_port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_until_double_crlf(&mut stream).await;
+            // 首字节前的静默长于 idle，但短于 first_byte。
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let body = r#"{"ok":true}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.flush().await;
+        });
+        let handle = start_proxy_with_timeouts(
+            vec![ProxyRoute {
+                out_host: BIND_LOCALHOST.to_string(),
+                out_port: 0,
+                internal_port: upstream_port,
+                remote_host: "10.0.0.1".to_string(),
+                models_origin: None,
+                models_ca_files: Vec::new(),
+            }],
+            no_salt(),
+            None,
+            Timeouts {
+                connect: Duration::from_secs(1),
+                first_byte: Duration::from_secs(2),
+                idle: Duration::from_millis(50),
+            },
+        )
+        .await
+        .unwrap();
+
+        let response = send_request_bytes(
+            handle.endpoints()[0].1,
+            "POST",
+            "/v1/chat/completions",
+            &[],
+            br#"{"model":"m"}"#.to_vec(),
+        )
+        .await;
+
+        assert!(response.starts_with("HTTP/1.1 200"), "resp={response}");
+        assert!(response.contains(r#""ok":true"#), "resp={response}");
+        assert_eq!(handle.diagnostics().upstream_failure_total, 0);
+        handle.stop().await;
+    }
+
+    #[tokio::test]
+    async fn idle_silence_after_first_byte_times_out() {
+        let listener = TcpListener::bind((BIND_LOCALHOST, 0)).await.unwrap();
+        let upstream_port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_until_double_crlf(&mut stream).await;
+            // 先发响应头，再静默超过 idle。
+            let _ = stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            let _ = stream.flush().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let _ = stream.write_all(b"0\r\n\r\n").await;
+        });
+        let handle = start_proxy_with_timeouts(
+            vec![ProxyRoute {
+                out_host: BIND_LOCALHOST.to_string(),
+                out_port: 0,
+                internal_port: upstream_port,
+                remote_host: "10.0.0.1".to_string(),
+                models_origin: None,
+                models_ca_files: Vec::new(),
+            }],
+            no_salt(),
+            None,
+            Timeouts {
+                connect: Duration::from_secs(1),
+                first_byte: Duration::from_secs(2),
+                idle: Duration::from_millis(50),
+            },
+        )
+        .await
+        .unwrap();
+
+        let response = send_request_bytes(
+            handle.endpoints()[0].1,
+            "POST",
+            "/v1/chat/completions",
+            &[],
+            br#"{"model":"m"}"#.to_vec(),
+        )
+        .await;
+
+        assert!(response.starts_with("HTTP/1.1 200"), "resp={response}");
+        assert_eq!(handle.diagnostics().upstream_failure_total, 1);
+        handle.stop().await;
+    }
+
+    #[tokio::test]
+    async fn connect_failure_returns_without_waiting_for_first_byte() {
+        let internal_port = unique_port();
+        let handle = start_proxy_with_timeouts(
+            vec![ProxyRoute {
+                out_host: BIND_LOCALHOST.to_string(),
+                out_port: 0,
+                internal_port,
+                remote_host: "10.0.0.1".to_string(),
+                models_origin: None,
+                models_ca_files: Vec::new(),
+            }],
+            no_salt(),
+            None,
+            Timeouts {
+                connect: Duration::from_millis(100),
+                first_byte: Duration::from_secs(5),
+                idle: Duration::from_secs(5),
+            },
+        )
+        .await
+        .unwrap();
+
+        let started = std::time::Instant::now();
+        let response = send_request_bytes(
+            handle.endpoints()[0].1,
+            "POST",
+            "/v1/chat/completions",
+            &[],
+            br#"{"model":"m"}"#.to_vec(),
+        )
+        .await;
+
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "connect failure should not wait for first-byte timeout"
+        );
+        assert!(response.is_empty() || !response.starts_with("HTTP/1.1 2"));
+        assert_eq!(handle.diagnostics().upstream_failure_total, 1);
+        handle.stop().await;
+    }
+
+    #[test]
+    fn production_timeouts_tolerate_reasoning_silence_longer_than_one_minute() {
+        assert!(FIRST_BYTE_TIMEOUT > Duration::from_secs(60));
+        assert!(IDLE_TIMEOUT > Duration::from_secs(60));
+        assert!(CONNECT_TIMEOUT <= Duration::from_secs(10));
     }
 
     #[tokio::test]

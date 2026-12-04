@@ -64,6 +64,7 @@ const saltCountThreshold = computed({
 });
 
 const MIN_CALL_LOG_RETENTION_DAYS = 7;
+const MAX_CALL_LOG_RETENTION_DAYS = 3650;
 const retentionDays = ref<number | null>(null);
 const savedCleanup = ref<CallLogCleanupSettings | null>(null);
 const pendingCleanup = ref<{ enabled: boolean; retentionDays: number | null } | null>(null);
@@ -75,7 +76,7 @@ const enablingCleanup = computed(() => savedCleanup.value?.enabled === false &&
 
 function validRetentionDays(days: number | null): days is number {
   return days !== null && Number.isInteger(days) &&
-    days >= MIN_CALL_LOG_RETENTION_DAYS && days <= 0xffff_ffff;
+    days >= MIN_CALL_LOG_RETENTION_DAYS && days <= MAX_CALL_LOG_RETENTION_DAYS;
 }
 
 const cleanupConfirmation = computed(() => {
@@ -83,7 +84,7 @@ const cleanupConfirmation = computed(() => {
   const pending = pendingCleanup.value;
   if (!saved || !pending) return "";
   if (!pending.enabled) return "确认后将停止自动清理，客户端会继续记录调用日志。";
-  if (enablingCleanup.value) return "至少保留 7 天。确认后，后台将按调用开始时间分批删除过期日志。";
+  if (enablingCleanup.value) return `保留 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天。确认后，后台将按调用开始时间分批删除过期日志。`;
   if (pending.retentionDays === null) return "";
   if (pending.retentionDays < saved.retentionDays) {
     return "确认后保留 " + pending.retentionDays + " 天，后台将按调用开始时间分批删除过期日志。";
@@ -112,7 +113,7 @@ function confirmRetentionChange() {
   const days = retentionDays.value;
   if (!saved?.enabled || pendingCleanup.value || days === saved.retentionDays) return;
   if (!validRetentionDays(days)) {
-    message.warning("请输入至少 7 天的整数保留期限");
+    message.warning(`请输入 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天的整数保留期限`);
     retentionDays.value = saved.retentionDays;
     return;
   }
@@ -397,6 +398,7 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
                 v-model:value="retentionDays"
                 aria-label="客户端调用日志保存时间"
                 :min="MIN_CALL_LOG_RETENTION_DAYS"
+                :max="MAX_CALL_LOG_RETENTION_DAYS"
                 :step="1"
                 :disabled="cleanupControlsDisabled"
                 style="width:200px"
@@ -465,6 +467,8 @@ watch(() => model.value, () => { if (activeTab.value === "raw") syncRaw(); }, { 
           id="cleanup-enable-days"
           v-model:value="pendingCleanup.retentionDays"
           aria-label="日志保留天数"
+          :min="MIN_CALL_LOG_RETENTION_DAYS"
+          :max="MAX_CALL_LOG_RETENTION_DAYS"
           :step="1"
           :disabled="savingCleanup"
         />

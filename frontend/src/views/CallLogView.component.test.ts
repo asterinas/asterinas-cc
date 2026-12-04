@@ -301,7 +301,7 @@ describe("本机调用日志", () => {
     await wrapper.get('[data-test="call-detail"]').trigger('click'); await flushPromises();
     const detail = wrapper.get('[role="dialog"]');
     expect(detail.text()).toContain("client_response_wait_failed");
-    expect(detail.get('.metric-note').text()).toBe("错误摘要 · 本地代理连续 60 秒未收到响应数据");
+    expect(detail.get('.metric-note').text()).toBe("错误摘要 · 本地代理等待上游响应超时");
     wrapper.unmount();
   });
   it.each([

@@ -34,16 +34,9 @@ async fn records_response_and_preserves_wire_bytes_without_secrets() {
         let (mut s, _) = upstream.accept().await.unwrap();
         let mut b = [0; 4096];
         let n = s.read(&mut b).await.unwrap();
-        assert!(
-            !String::from_utf8_lossy(&b[..n])
-                .to_ascii_lowercase()
-                .contains("x-confidential-inference-agent-run-id")
-        );
-        assert!(
-            !String::from_utf8_lossy(&b[..n])
-                .to_ascii_lowercase()
-                .contains("x-confidential-inference-log-source")
-        );
+        let forwarded = String::from_utf8_lossy(&b[..n]).to_ascii_lowercase();
+        assert!(!forwarded.contains("x-confidential-inference-request-id"));
+        assert!(!forwarded.contains("x-confidential-inference-log-source"));
         s.write_all(&response).await.unwrap();
     });
     let reserve = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -65,7 +58,7 @@ async fn records_response_and_preserves_wire_bytes_without_secrets() {
     .unwrap();
     let body = r#"{"model":"model-a","messages":[{"role":"user","content":"secret prompt"}]}"#;
     let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    client.write_all(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nX-Confidential-Inference-Log-Source: {}\r\nAuthorization: Bearer   secret-key\r\nContent-Length: {}\r\n\r\n{}",log.source_marker(),body.len(),body).as_bytes()).await.unwrap();
+    client.write_all(format!("POST /v1/chat/completions HTTP/1.1\r\nHost: localhost\r\nX-Confidential-Inference-Log-Source: {}\r\nX-Confidential-Inference-Request-Id: not-a-send-token\r\nAuthorization: Bearer   secret-key\r\nContent-Length: {}\r\n\r\n{}",log.source_marker(),body.len(),body).as_bytes()).await.unwrap();
     let mut got = Vec::new();
     client.read_to_end(&mut got).await.unwrap();
     assert_eq!(got, expected);
@@ -249,7 +242,7 @@ async fn unreachable_tng_is_logged_as_a_connection_failure() {
 #[tokio::test]
 async fn proxy_records_only_complete_requests_it_can_route() {
     let dir = tempfile::tempdir().unwrap();
-    let log = CallLog::open(&dir.path().join("calls.sqlite3")).unwrap();
+    let log = CallLog::open(dir.path().join("calls.sqlite3")).unwrap();
     let upstream = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = reservation.local_addr().unwrap().port();

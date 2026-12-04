@@ -325,20 +325,24 @@ pub fn inspect_certificate(name: &str, bytes: &[u8]) -> Result<String, Certifica
 
 fn decode_text(bytes: &[u8]) -> Option<Cow<'_, str>> {
     let text = match bytes {
-        [0xff, 0xfe, ..] if bytes.len() % 2 == 0 => Cow::Owned(
+        [0xff, 0xfe, ..] if bytes.len().is_multiple_of(2) => Cow::Owned(
             String::from_utf16(
                 &bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_le_bytes(*pair))
                     .collect::<Vec<_>>(),
             )
             .ok()?,
         ),
-        [0xfe, 0xff, ..] if bytes.len() % 2 == 0 => Cow::Owned(
+        [0xfe, 0xff, ..] if bytes.len().is_multiple_of(2) => Cow::Owned(
             String::from_utf16(
                 &bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| u16::from_be_bytes(*pair))
                     .collect::<Vec<_>>(),
             )
             .ok()?,

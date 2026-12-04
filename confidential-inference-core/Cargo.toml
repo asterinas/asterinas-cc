@@ -2,6 +2,7 @@
 name = "confidential-inference-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "Confidential Inference Core"
 
 [dependencies]
@@ -13,10 +14,11 @@ serde_json = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
 # 生成自动模式的 cache_salt（跨平台系统随机源）。
 getrandom = "0.4"
+# tz-system：本地时区；tzdb-zoneinfo：Unix 的 IANA 数据库；tzdb-bundle-platform：Windows 打包库。
+# 不启用 tzdb-concatenated——它只服务 Android 的 tzdata 读取路径。
 jiff = { version = "0.2", default-features = false, features = [
     "tz-system",
     "tzdb-zoneinfo",
-    "tzdb-concatenated",
     "tzdb-bundle-platform",
 ] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
