@@ -179,6 +179,38 @@ function callResult(record: CallRecord): CallRecord["status"] {
   if (record.status !== "interrupted") return record.status;
   return record.error_code === "process_stopped" ? "unknown" : "failure";
 }
+const tngInferenceErrorCodes = new Set([
+  "BadExpireTimeStamp",
+  "Base64DecodeError",
+  "BhttpError",
+  "ClaimsEncodeError",
+  "ClientGenerateClientKeyFailed",
+  "ClientRequestKeyConfigFailed",
+  "ClientSelectHpkeConfigurationFailed",
+  "CreateOHttpClientFailed",
+  "EvidenceVerifyError",
+  "HttpCipherTextBadResponse",
+  "HttpCipherTextForwardError",
+  "InvalidHttpResponse",
+  "InvalidOHttpResponse",
+  "InvalidParameter",
+  "MetadataEncodeError",
+  "MetadataTooLong",
+  "OhttpError",
+  "ShouldRequestNewKeyConfigFromServerError",
+  "TngEvidenceDecodeError",
+  "TngTokenDecodeError",
+]);
+function callErrorSummary(record: CallRecord, view: "list" | "detail"): string {
+  if (record.error_code === "client_response_wait_failed") {
+    return view === "list" ? "响应超时" : "本地代理连续 60 秒未收到响应数据";
+  }
+  if (view === "list" && tngInferenceErrorCodes.has(record.error_code ?? "")) {
+    return "密态网关处理失败";
+  }
+  return record.error_message ?? "未知错误";
+}
+
 const clock = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
 const clockWithSeconds = new Intl.DateTimeFormat("zh-CN", {
   hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
@@ -529,7 +561,9 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
                 <td>{{ token(item.input_tokens) }}</td><td>{{ token(item.output_tokens) }}</td>
                 <td>
                   <span class="badge" :class="callResult(item)">{{ labels[callResult(item)] ?? item.status }}</span>
-                  <small v-if="callResult(item) === 'failure' || (callResult(item) === 'unknown' && item.error_message)">{{ item.error_message ?? '未知错误' }}</small>
+                  <small v-if="callResult(item) === 'failure' || (callResult(item) === 'unknown' && item.error_message)">
+                    {{ callErrorSummary(item, 'list') }}
+                  </small>
                 </td>
                 <td>{{ totalDuration(item) }}</td>
                 <td><button data-test="call-detail" class="link" type="button" @click="openDetail(item.id, $event)">详情</button></td>
@@ -600,7 +634,7 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
             </dl>
             <p v-if="selectedRate.estimated" class="metric-note">首块按 1 Token 估算。</p>
           </template>
-          <p v-if="selected.error_message || callResult(selected) === 'failure'" class="metric-note">错误摘要 · {{ selected.error_message ?? '未知错误' }}</p>
+          <p v-if="selected.error_message || callResult(selected) === 'failure'" class="metric-note">错误摘要 · {{ callErrorSummary(selected, 'detail') }}</p>
         </div>
         <footer><button class="secondary" type="button" @click="closeDialog()">关闭</button></footer>
       </section>

@@ -63,7 +63,7 @@
 
 #### Scenario: 响应不完整
 - **WHEN** 流式响应已经开始但在协议终止前断开
-- **THEN** 调用按失败展示和统计，使用 `client_response_delivery_failed`，缺失用量为未知
+- **THEN** 调用按失败展示和统计，使用 `client_response_delivery_failed`，列表和详情显示「响应未完整返回」，缺失用量为未知
 
 #### Scenario: 响应无法解析
 - **WHEN** 已建档调用收到非法 SSE，或代理无法解析响应以确认协议正常结束
@@ -71,11 +71,11 @@
 
 #### Scenario: 响应返回结构化错误
 - **WHEN** 代理从本机 TNG 收到错误响应或流式错误事件
-- **THEN** 代理独立记录实际 HTTP 状态，按原值记录 `code` 和 `message` 作为错误码和摘要。返回方负责这两个字段的内容。缺失或为空的错误码留空，失败已确定且摘要缺失或为空时展示「未知错误」
+- **THEN** 代理独立记录实际 HTTP 状态，按原值记录 `code` 和 `message`。调用列表识别到本机 TNG 的 OHTTP 推理错误码时展示「密态网关处理失败」。其他错误在列表展示原始消息。调用详情展示原始错误码和消息。缺失或为空的错误码留空，失败已确定且没有可展示的摘要时展示「未知错误」
 
 #### Scenario: 调用建档后发生客户端异常
 - **WHEN** 调用已建档，代理连接或向本机 TNG 发送失败、读取响应失败或超时、流缺少正常结束事件，或无法将响应返回调用方
-- **THEN** 连接或发送失败使用 `client_tng_connection_failed`，摘要为「无法向本机 TNG 发送请求」。响应读取超时使用 `client_response_wait_failed`，摘要为「等待本机 TNG 响应超时」。其余已确认的响应中断或回传失败使用 `client_response_delivery_failed`，摘要为「响应未完整返回」。已确认失败且无法分类时使用 `client_request_failed`，摘要为「未知错误」。HTTP 状态仅在实际收到时记录
+- **THEN** 连接或发送失败使用 `client_tng_connection_failed`，摘要为「无法向本机 TNG 发送请求」。响应读取超时使用 `client_response_wait_failed`，列表显示「响应超时」，详情显示「本地代理连续 60 秒未收到响应数据」。其余已确认的响应中断或回传失败使用 `client_response_delivery_failed`，摘要为「响应未完整返回」。已确认失败且无法分类时使用 `client_request_failed`，摘要为「未知错误」。HTTP 状态仅在实际收到时记录
 
 #### Scenario: 已建档调用主动取消
 - **WHEN** 已建档的调用收到明确的用户停止信号
