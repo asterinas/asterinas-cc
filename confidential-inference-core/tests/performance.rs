@@ -102,6 +102,7 @@ fn statistics_count_requests_and_do_not_use_list_only_filters() {
                 observation: if i < 3 {
                     let first = (i + 1) * 100;
                     CallObservation {
+                        first_content_ms: Some(first),
                         first_output_ms: Some(first),
                         last_output_ms: Some(2100),
                     }
@@ -313,6 +314,7 @@ fn rate_derives_first_exclusion_in_details_and_overview() {
             error_code: None,
             error_message: None,
             observation: CallObservation {
+                first_content_ms: first,
                 first_output_ms: first,
                 last_output_ms: last,
             },

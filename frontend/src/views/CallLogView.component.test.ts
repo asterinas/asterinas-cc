@@ -167,7 +167,8 @@ describe("本机调用日志", () => {
     expect(dialog.text()).toContain('调用日志和性能指标由本地代理采集');
     expect(dialog.text()).toContain('代理完整接收请求后开始计时');
     expect(dialog.text()).toContain('读到本机 TNG 返回的有效正文或思考增量时采样');
-    expect(dialog.text()).toContain('Agent 重试从该次请求到达代理时起算');
+    expect(dialog.text()).toContain('TTFT、TPS 和 ITL 共用此口径，工具参数不参与计时');
+    expect(dialog.text()).toContain('Agent 重试沿用首次请求的计时起点');
     expect(dialog.text()).toContain('心跳、空块和角色字段');
     expect(dialog.text()).toContain('非流式不适用');
     expect(dialog.text()).toContain('首块按 1 Token 估算');
@@ -175,7 +176,7 @@ describe("本机调用日志", () => {
     expect(dialog.text()).toContain('包含上游计入的思考 Token');
     expect(dialog.text()).toContain('P95 是各请求均摊值的 P95');
     expect(dialog.text()).toContain('响应中断计入失败');
-    expect(dialog.text()).toContain('Agent 的首次请求和每次重试分别计入');
+    expect(dialog.text()).toContain('Agent 同一轮的自动重试合为一次调用');
     expect(dialog.text()).toContain('分母为 0 时显示「无数据」');
     expect(dialog.text()).toContain('不平均各时段的分位数');
     await dialog.trigger('keydown', { key: 'Escape' });

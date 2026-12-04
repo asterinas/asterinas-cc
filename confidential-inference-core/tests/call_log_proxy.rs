@@ -622,7 +622,7 @@ async fn chat_rate_uses_total_usage_including_hidden_reasoning() {
 }
 
 #[tokio::test]
-async fn proxy_counts_tool_arguments_in_stream_rate() {
+async fn tool_only_stream_preserves_usage_without_performance_samples() {
     verify_proxy_stream_rate("chat_completions", true).await;
 }
 
@@ -636,7 +636,7 @@ async fn messages_rate_uses_total_usage_without_reasoning_breakdown() {
     verify_proxy_stream_rate("messages", false).await;
 }
 
-async fn verify_proxy_stream_rate(protocol: &str, include_tool: bool) {
+async fn verify_proxy_stream_rate(protocol: &str, tool_only: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("calls.sqlite3");
     let log = CallLog::open(&path).unwrap();
@@ -646,7 +646,7 @@ async fn verify_proxy_stream_rate(protocol: &str, include_tool: bool) {
         b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n".to_vec();
     let (endpoint, first, last) = match protocol {
         "chat_completions" => {
-            let (first, last) = if include_tool {
+            let (first, last) = if tool_only {
                 (
                     r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]}}]}"#,
                     r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]}}]}"#,
@@ -724,11 +724,20 @@ async fn verify_proxy_stream_rate(protocol: &str, include_tool: bool) {
     log.flush().unwrap();
     let perf = log.performance(&CallFilter::default(), 60_000).unwrap();
     assert_eq!(perf.success, 1);
-    assert_eq!(perf.ttft.samples, 1);
+    assert_eq!(perf.ttft.samples, u64::from(!tool_only));
     let item = log.list(&CallFilter::default()).unwrap().items.remove(0);
     let details = log.get(&item.id).unwrap().unwrap();
-    assert!(details.ttft_ms.is_some());
+    assert_eq!(details.ttft_ms.is_some(), !tool_only);
     assert_eq!(details.output_tokens, Some(101));
+    if tool_only {
+        assert_eq!(
+            details.rate.reason.as_deref(),
+            Some("output_interval_unavailable"),
+        );
+        assert_eq!(perf.proxy_tps.samples, 0);
+        assert_eq!(perf.proxy_itl.samples, 0);
+        return;
+    }
     assert_eq!(perf.proxy_tps.samples, 1, "{:?}", details.rate.reason);
     assert!(perf.proxy_tps.p50.unwrap() > 0.0);
     assert_eq!(details.rate.reason, None);

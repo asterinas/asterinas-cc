@@ -34,8 +34,8 @@ use confidential_inference_chat::{
     send_inference_stream_tracked as send_chat_inference_stream,
 };
 use confidential_inference_core::call_log::{
-    CallFilter, CallLog, CallPage, CallRecord, ClientSend, CollectionStatus, DEFAULT_RETENTION_DAYS,
-    PerformanceSummary, validate_retention_days,
+    AgentCall, CallFilter, CallLog, CallPage, CallRecord, ClientSend, CollectionStatus,
+    DEFAULT_RETENTION_DAYS, PerformanceSummary, validate_retention_days,
 };
 use confidential_inference_core::certificates::CertificateStore;
 use confidential_inference_core::config::apply_entry_cas;
@@ -536,7 +536,10 @@ impl CallLogCleanupSettings {
         let retention_days = valid_days(&cleanup["retentionDays"])
             .or_else(|| valid_days(&payload[LEGACY_CALL_LOG_RETENTION_DAYS_KEY]))
             .unwrap_or(DEFAULT_RETENTION_DAYS);
-        Self { enabled, retention_days }
+        Self {
+            enabled,
+            retention_days,
+        }
     }
 
     fn write_to_cache(self, payload: &mut Value) {
@@ -790,9 +793,12 @@ mod tests {
         super::write_settings_cache_snapshot(&dir, snapshot.clone()).unwrap();
         let stored = read_settings_cache_file(&dir);
         assert_eq!(stored["tng"], snapshot["tng"]);
-        assert_eq!(stored["client"]["callLog"]["cleanup"], json!({
-            "enabled": false, "retentionDays": 14
-        }));
+        assert_eq!(
+            stored["client"]["callLog"]["cleanup"],
+            json!({
+                "enabled": false, "retentionDays": 14
+            })
+        );
         assert!(stored.get("callLogCleanupEnabled").is_none());
         assert!(stored.get("callLogRetentionDays").is_none());
         assert_eq!(super::read_call_log_cleanup_settings(&dir), legacy);
@@ -820,11 +826,17 @@ mod tests {
         assert_eq!(current.active_retention_days(), None);
         assert_eq!(current.retention_days, 21);
 
-        let updated = super::CallLogCleanupSettings { enabled: true, ..current };
+        let updated = super::CallLogCleanupSettings {
+            enabled: true,
+            ..current
+        };
         super::persist_call_log_cleanup_settings(&dir, updated).unwrap();
         let stored = read_settings_cache_file(&dir);
         assert_eq!(stored["tng"], initial["tng"]);
-        let invalid = super::CallLogCleanupSettings { retention_days: 6, ..updated };
+        let invalid = super::CallLogCleanupSettings {
+            retention_days: 6,
+            ..updated
+        };
         assert!(super::persist_call_log_cleanup_settings(&dir, invalid).is_err());
 
         let snapshot = json!({ "schemaVersion": 1, "tng": { "apiKey": "updated" } });
@@ -1716,7 +1728,7 @@ async fn send_inference_stream(
     .await
 }
 
-/// Give each Agent send a cancellation token for its own proxy record.
+/// Track a model round until its final response or cancellation.
 pub async fn run_logged_agent_turn(
     config: AgentRunConfig,
     request: AgentRunRequest,
@@ -1726,17 +1738,34 @@ pub async fn run_logged_agent_turn(
 ) -> Result<confidential_inference_agent::runner::AgentRunOutcome, String> {
     use confidential_inference_agent::runner::AgentCallTracking;
     let active_send = Arc::new(StdMutex::new(None));
-    let tracking = log.map(|log| {
+    let active_call = Arc::new(StdMutex::new(None::<AgentCall>));
+    let tracking = log.as_ref().map(|log| {
         let sending = active_send.clone();
         let completed = active_send.clone();
+        let sending_call = active_call.clone();
+        let completed_call = active_call.clone();
+        let sending_log = log.clone();
+        let completed_log = log.clone();
         Arc::new(AgentCallTracking {
             source: log.source_marker().to_owned(),
             on_send: Box::new(move || {
+                let call = sending_call
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(AgentCall::default)
+                    .clone();
                 let mut send = sending.lock().unwrap();
-                *send = log.register_client_send();
+                *send = sending_log.register_agent_send(call);
                 send.as_ref().map(|send| send.token().to_owned())
             }),
             on_response_end: Box::new(move || drop(completed.lock().unwrap().take())),
+            on_round_complete: Box::new(move || {
+                let mut slot = completed_call.lock().unwrap();
+                if let Some(call) = slot.as_ref().filter(|call| !call.is_ended()) {
+                    call.end(&completed_log, false);
+                    slot.take();
+                }
+            }),
         })
     });
     let (abort, abort_signal) = oneshot::channel();
@@ -1748,18 +1777,26 @@ pub async fn run_logged_agent_turn(
         tracking,
     );
     tokio::pin!(agent);
-    tokio::select! {
+    let result = tokio::select! {
         result = &mut agent => result,
         Ok(()) = cancellation => {
-            // The proxy can report a delivery error as soon as the harness closes the connection.
-            let send = active_send.lock().unwrap().take();
-            if let Some(send) = send {
-                send.cancel().await;
+            if let Some(log) = &log {
+                // Keep the ended group in the slot until the harness observes the abort.
+                active_call
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(AgentCall::default)
+                    .end(log, true);
             }
             let _ = abort.send(());
             agent.await
         }
+    };
+    // An exhausted retry policy leaves the last failed model round to settle here.
+    if let (Some(log), Some(call)) = (&log, active_call.lock().unwrap().take()) {
+        call.end(log, false);
     }
+    result
 }
 
 /// Agent 模式：单次发送内驱动"模型 ↔ 工具"多轮循环，事件经统一通道推送。

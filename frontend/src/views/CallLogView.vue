@@ -116,6 +116,7 @@ function selectBucketIndex(index: number) {
 const insufficientRateReason = "不可计算：有效输出间隔或Token数量不足";
 const rateReasons: Record<string, string> = {
   not_success: "调用未完整成功",
+  output_before_retry: "输出后重试，速率不可计算",
   output_usage_unavailable: insufficientRateReason,
   output_interval_unavailable: insufficientRateReason,
 };
@@ -645,12 +646,12 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
         <dl class="detail-body">
           <div>
             <dt>采样位置</dt>
-            <dd>调用日志和性能指标由本地代理采集。代理完整接收请求后开始计时，读到本机 TNG 返回的有效正文或思考增量时采样。</dd>
+            <dd>调用日志和性能指标由本地代理采集。代理完整接收请求后开始计时，读到本机 TNG 返回的有效正文或思考增量时采样。TTFT、TPS 和 ITL 共用此口径，工具参数不参与计时。</dd>
             <dd>统计客户端通过本地代理发送的实际推理请求，包括对话、内置 Agent 和外部程序的调用。</dd>
           </div>
           <div>
             <dt>TTFT · 首 Token 时延</dt><dd><code>首个有效输出时刻 − 请求开始时刻</code></dd>
-            <dd>单位 ms。正文、思考和模型生成的工具参数增量算有效输出，心跳、空块和角色字段不计。Agent 重试从该次请求到达代理时起算。非流式不适用，时点不可靠时显示未知。</dd>
+            <dd>单位 ms。心跳、空块和角色字段不计。Agent 重试沿用首次请求的计时起点。非流式不适用，时点不可靠时显示未知。</dd>
           </div>
           <div>
             <dt>TPS · 单请求生成速率</dt><dd><code>（上游输出 Token 总量 − 1）÷ 首末有效输出间隔（秒）</code></dd>
@@ -659,11 +660,11 @@ onBeforeUnmount(() => { if (searchTimer) window.clearTimeout(searchTimer); chart
           <div>
             <dt>ITL（均摊估算）</dt><dd><code>首末有效输出间隔（毫秒）÷（上游输出 Token 总量 − 1）</code></dd>
             <dd>单位 ms/Token。流式分块可能包含多个 Token，ITL 按每次请求的间隔和用量均摊，P95 是各请求均摊值的 P95。</dd>
-            <dd>TPS 和 ITL 仅统计完整成功的流式请求，要求可靠的首末计时，以及上游最后一次报告至少 2 个输出 Token。条件不足时，详情显示不可计算的原因。</dd>
+            <dd>TPS 和 ITL 仅统计完整成功的流式请求，要求可靠的首末计时，以及上游最后一次报告至少 2 个输出 Token。重试前已返回正文或思考时，详情显示「输出后重试，速率不可计算」。</dd>
           </div>
           <div>
             <dt>成功率</dt><dd><code>成功数 ÷（成功数 + 失败数）</code></dd>
-            <dd>响应中断计入失败。主动取消、进行中和结果未知排除在分母外，分母为 0 时显示「无数据」。Agent 的首次请求和每次重试分别计入。</dd>
+            <dd>最终响应中断计入失败。主动取消、进行中和结果未知排除在分母外，分母为 0 时显示「无数据」。Agent 同一轮的自动重试合为一次调用，按最终结果统计。</dd>
           </div>
           <div>
             <dt>统计与历史</dt>

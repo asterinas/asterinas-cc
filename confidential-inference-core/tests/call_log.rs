@@ -23,6 +23,60 @@ fn temporary_db() -> std::path::PathBuf {
 }
 
 #[test]
+fn reopening_legacy_logs_preserves_new_ttft_values_after_migration() {
+    let path = temporary_db();
+    drop(CallLog::open_with_retention_days(&path, None).unwrap());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE calls DROP COLUMN ttft_elapsed_ms;
+         ALTER TABLE calls DROP COLUMN output_before_retry;
+         INSERT INTO calls (source, api_path, is_stream, started_at_epoch_ms, status,
+                            output_tokens, first_output_elapsed_ms, last_output_elapsed_ms)
+         VALUES ('client_ui', '/v1/chat/completions', 1, 1000, 'success', 11, 20, 50);",
+    )
+    .unwrap();
+    drop(db);
+
+    let log = CallLog::open_with_retention_days(&path, None).unwrap();
+    assert_eq!(log.get("1").unwrap().unwrap().ttft_ms, Some(20));
+    start_fixture(
+        &log,
+        "2",
+        CallStart {
+            model: None,
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: 2000,
+        },
+    )
+    .unwrap();
+    log.finish(CallUpdate {
+        id: "2".into(),
+        status: "success".into(),
+        finished_at_ms: 2100,
+        http_status: Some(200),
+        input_tokens: None,
+        output_tokens: Some(11),
+        error_code: None,
+        error_message: None,
+        observation: CallObservation {
+            first_content_ms: Some(125),
+            first_output_ms: Some(25),
+            last_output_ms: Some(75),
+        },
+    })
+    .unwrap();
+    log.flush().unwrap();
+    drop(log);
+
+    let log = CallLog::open_with_retention_days(&path, None).unwrap();
+    assert_eq!(log.get("1").unwrap().unwrap().ttft_ms, Some(20));
+    let retried = log.get("2").unwrap().unwrap();
+    assert_eq!(retried.ttft_ms, Some(125));
+    assert_eq!(retried.rate.tps, Some(200.0));
+}
+
+#[test]
 fn historical_models_are_local_distinct_and_exact_filter_does_not_mix_names() {
     let log = CallLog::open(temporary_db()).unwrap();
     for (id, model) in [("1", "model-a"), ("2", "model-ab"), ("3", "model-a")] {
@@ -227,6 +281,8 @@ fn persists_a_call_across_reopen_without_storing_request_content() {
             "output_tokens",
             "first_output_elapsed_ms",
             "last_output_elapsed_ms",
+            "ttft_elapsed_ms",
+            "output_before_retry",
             "error_code",
             "error_message",
             "owner_pid",
@@ -684,6 +740,7 @@ fn persists_proxy_output_timing_and_preserves_missing_values() {
         error_code: None,
         error_message: None,
         observation: CallObservation {
+            first_content_ms: Some(123),
             first_output_ms: Some(123),
             last_output_ms: Some(456),
         },

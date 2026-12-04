@@ -24,6 +24,7 @@ const CLEANUP_BATCH: usize = 500;
 const ESTIMATED_FIRST_CHUNK_TOKENS: i64 = 1;
 const OUTPUT_USAGE_UNAVAILABLE: &str = "output_usage_unavailable";
 const OUTPUT_INTERVAL_UNAVAILABLE: &str = "output_interval_unavailable";
+const OUTPUT_BEFORE_RETRY: &str = "output_before_retry";
 
 #[derive(Clone, Debug)]
 pub struct CallStart {
@@ -46,9 +47,11 @@ pub struct CallUpdate {
     pub observation: CallObservation,
 }
 
-/// Monotonic offsets for the first and last effective output of a call.
+/// Monotonic offsets used for TTFT and for estimating the output rate.
 #[derive(Clone, Debug, Default)]
 pub struct CallObservation {
+    /// Offset from the first attempt, including retry waits when applicable.
+    pub first_content_ms: Option<i64>,
     pub first_output_ms: Option<i64>,
     pub last_output_ms: Option<i64>,
 }
@@ -56,6 +59,7 @@ pub struct CallObservation {
 impl From<&ObservedResponse> for CallObservation {
     fn from(response: &ObservedResponse) -> Self {
         Self {
+            first_content_ms: response.first_output_ms,
             first_output_ms: response.first_output_ms,
             last_output_ms: response.last_output_ms,
         }
@@ -116,11 +120,14 @@ fn read_rate(
     first: Option<i64>,
     last: Option<i64>,
     tokens: Option<i64>,
+    output_before_retry: bool,
 ) -> RateResult {
     let inputs = if !stream {
         Err("not_stream")
     } else if status != "success" {
         Err("not_success")
+    } else if output_before_retry {
+        Err(OUTPUT_BEFORE_RETRY)
     } else {
         rate_inputs(first, last, tokens)
     };
@@ -235,7 +242,7 @@ enum Command {
         mpsc::Sender<Result<String, String>>,
     ),
     Cancelled(String, i64),
-    Finish(CallUpdate),
+    Finish(CallUpdate, bool),
     SetRetentionDays(Option<u32>, mpsc::Sender<()>),
     Flush(mpsc::Sender<()>),
 }
@@ -246,7 +253,163 @@ pub struct CallLog {
     tx: mpsc::Sender<Command>,
     counters: Arc<Counters>,
     source_marker: Arc<str>,
-    pub(crate) client_sends: Arc<SendTokens<oneshot::Sender<String>>>,
+    pub(crate) client_sends: Arc<SendTokens<TrackedSend>>,
+}
+
+pub(crate) struct TrackedSend {
+    pub(crate) started: oneshot::Sender<String>,
+    pub(crate) agent_call: Option<(AgentCall, usize)>,
+}
+
+/// One model turn, shared by its initial request and automatic retries.
+#[derive(Clone, Default)]
+pub struct AgentCall(Arc<Mutex<AgentCallState>>);
+
+#[derive(Default)]
+struct AgentCallState {
+    record: Option<AgentCallRecord>,
+    last_send: usize,
+    ended: bool,
+    ended_without_proxy_ms: Option<i64>,
+}
+
+struct AgentCallRecord {
+    id: String,
+    started: Instant,
+    attempts: Vec<AgentAttemptResult>,
+}
+
+struct AgentAttemptResult {
+    send: usize,
+    started_after_ms: i64,
+    update: Option<CallUpdate>,
+}
+
+impl AgentCall {
+    fn expect_send(&self) -> usize {
+        let mut state = self.0.lock().unwrap();
+        state.last_send += 1;
+        state.last_send
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.0.lock().unwrap().ended
+    }
+
+    pub(crate) fn begin_attempt(
+        &self,
+        log: &CallLog,
+        call: CallStart,
+        received_at: Instant,
+        send: usize,
+    ) -> Result<(String, AgentAttempt), String> {
+        let mut state = self.0.lock().unwrap();
+        if state.ended {
+            return Err("Agent 模型调用已结束".into());
+        }
+        if state.record.is_none() {
+            state.record = Some(AgentCallRecord {
+                id: log.reserve_client(call)?,
+                started: received_at,
+                attempts: Vec::new(),
+            });
+        }
+        let record = state.record.as_mut().unwrap();
+        let index = record.attempts.len();
+        let started_after_ms = received_at
+            .saturating_duration_since(record.started)
+            .as_millis()
+            .min(i64::MAX as u128) as i64;
+        record.attempts.push(AgentAttemptResult {
+            send,
+            started_after_ms,
+            update: None,
+        });
+        Ok((
+            record.id.clone(),
+            AgentAttempt {
+                call: self.clone(),
+                index,
+            },
+        ))
+    }
+
+    pub fn end(&self, log: &CallLog, cancelled: bool) {
+        let mut state = self.0.lock().unwrap();
+        if state.ended {
+            return;
+        }
+        state.ended = true;
+        if let Some(record) = &state.record {
+            if cancelled {
+                let _ = log.mark_cancelled(record.id.clone());
+            } else if !record
+                .attempts
+                .iter()
+                .any(|attempt| attempt.send == state.last_send)
+            {
+                // The last retry can fail without reaching the proxy.
+                state.ended_without_proxy_ms = current_epoch_ms().ok();
+            }
+        }
+        state.finish_if_ready(log);
+    }
+}
+
+pub(crate) struct AgentAttempt {
+    call: AgentCall,
+    index: usize,
+}
+
+impl AgentAttempt {
+    pub(crate) fn finish(self, log: &CallLog, update: CallUpdate) {
+        let mut state = self.call.0.lock().unwrap();
+        if let Some(record) = &mut state.record {
+            record.attempts[self.index].update = Some(update);
+            state.finish_if_ready(log);
+        }
+    }
+}
+
+impl AgentCallState {
+    fn finish_if_ready(&mut self, log: &CallLog) {
+        let Some(record) = self.record.as_ref() else {
+            return;
+        };
+        if !self.ended
+            || record
+                .attempts
+                .iter()
+                .any(|attempt| attempt.update.is_none())
+        {
+            return;
+        }
+
+        let mut record = self.record.take().unwrap();
+        record.attempts.sort_unstable_by_key(|attempt| attempt.send);
+        let last = record.attempts.pop().unwrap();
+        let earlier_content = record
+            .attempts
+            .into_iter()
+            .filter_map(|attempt| {
+                let elapsed = attempt.update?.observation.first_content_ms?;
+                Some(attempt.started_after_ms.saturating_add(elapsed))
+            })
+            .min();
+
+        let mut update = last.update.unwrap();
+        if let Some(ended_at) = self.ended_without_proxy_ms {
+            update.finished_at_ms = update.finished_at_ms.max(ended_at);
+        }
+        let final_content = update
+            .observation
+            .first_content_ms
+            .map(|elapsed| last.started_after_ms.saturating_add(elapsed));
+        update.observation.first_content_ms =
+            earlier_content.into_iter().chain(final_content).min();
+        // Only the final attempt supplies usage and rate timestamps.
+        let _ = log.enqueue(Command::Finish(update, earlier_content.is_some()));
+    }
 }
 
 /// Identifies one UI request so an explicit stop can update its proxy record.
@@ -384,8 +547,9 @@ impl CallLog {
                 .open(&path)
                 .map_err(|e| e.to_string())?;
         }
-        let conn = connect(&path)?;
+        let mut conn = connect(&path)?;
         conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+        migrate_output_fields(&mut conn).map_err(|e| e.to_string())?;
         recover_dead_calls(&conn)?;
         let (tx, rx) = mpsc::channel();
         let counters = Arc::new(Counters::default());
@@ -423,7 +587,9 @@ impl CallLog {
                          WHERE id=?1 AND status='running'",
                         params![id,at],
                     ).map(|_| ()),
-                    Command::Finish(call) => write_finished_call(&conn, call),
+                    Command::Finish(call, output_before_retry) => {
+                        write_finished_call(&conn, call, output_before_retry)
+                    },
                     Command::Reserve(call, source, done) => {
                         let result = reserve_row(&conn, call, source);
                         if result.is_err() {
@@ -491,23 +657,31 @@ impl CallLog {
     }
 
     pub fn register_client_send(&self) -> Option<ClientSend> {
-        let (tx, rx) = oneshot::channel();
+        self.register_send(None)
+    }
+
+    pub fn register_agent_send(&self, call: AgentCall) -> Option<ClientSend> {
+        let send = call.expect_send();
+        self.register_send(Some((call, send)))
+    }
+
+    fn register_send(&self, agent_call: Option<(AgentCall, usize)>) -> Option<ClientSend> {
+        let (started, received) = oneshot::channel();
         Some(ClientSend {
             log: self.clone(),
-            token: self.client_sends.register(tx)?,
-            started: Some(rx),
+            token: self.client_sends.register(TrackedSend {
+                started,
+                agent_call,
+            })?,
+            started: Some(received),
         })
     }
     pub fn mark_cancelled(&self, id: String) -> Result<(), String> {
-        let at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|e| e.to_string())?
-            .as_millis()
-            .min(i64::MAX as u128) as i64;
+        let at = current_epoch_ms().map_err(|e| e.to_string())?;
         self.enqueue(Command::Cancelled(id, at))
     }
     pub fn finish(&self, call: CallUpdate) -> Result<(), String> {
-        self.enqueue(Command::Finish(call))
+        self.enqueue(Command::Finish(call, false))
     }
     pub fn set_retention_days(&self, days: Option<u32>) -> Result<(), String> {
         if let Some(days) = days {
@@ -783,7 +957,11 @@ fn reserve_row(conn: &Connection, call: CallStart, source: &str) -> Result<Strin
     Ok(conn.last_insert_rowid().to_string())
 }
 
-fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<()> {
+fn write_finished_call(
+    conn: &Connection,
+    call: CallUpdate,
+    output_before_retry: bool,
+) -> rusqlite::Result<()> {
     let observation = &call.observation;
     // The call may have expired while the request was still running.
     conn.execute(
@@ -793,7 +971,8 @@ fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<
             http_status=?4, input_tokens=?5, output_tokens=?6,
             error_code=CASE WHEN status='cancelled' OR ?2='cancelled' THEN NULL ELSE ?7 END,
             error_message=CASE WHEN status='cancelled' OR ?2='cancelled' THEN NULL ELSE ?8 END,
-            first_output_elapsed_ms=?9, last_output_elapsed_ms=?10
+            first_output_elapsed_ms=?9, last_output_elapsed_ms=?10,
+            ttft_elapsed_ms=?11, output_before_retry=?12
          WHERE id=?1",
         params![
             call.id,
@@ -806,6 +985,8 @@ fn write_finished_call(conn: &Connection, call: CallUpdate) -> rusqlite::Result<
             call.error_message,
             observation.first_output_ms,
             observation.last_output_ms,
+            observation.first_content_ms,
+            output_before_retry,
         ],
     )
     .map(|_| ())
@@ -826,6 +1007,8 @@ CREATE TABLE IF NOT EXISTS calls (
     output_tokens INTEGER,
     first_output_elapsed_ms INTEGER,
     last_output_elapsed_ms INTEGER,
+    ttft_elapsed_ms INTEGER,
+    output_before_retry INTEGER NOT NULL DEFAULT 0,
     error_code TEXT,
     error_message TEXT,
     owner_pid INTEGER
@@ -835,9 +1018,32 @@ CREATE INDEX IF NOT EXISTS idx_calls_model_started_at_epoch_ms ON calls(model, s
 CREATE INDEX IF NOT EXISTS idx_calls_status_started_at_epoch_ms ON calls(status, started_at_epoch_ms DESC);
 ";
 
+fn migrate_output_fields(conn: &mut Connection) -> rusqlite::Result<()> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let has_column = |name: &str| {
+        tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('calls') WHERE name=?1)",
+            [name],
+            |row| row.get::<_, bool>(0),
+        )
+    };
+    if !has_column("ttft_elapsed_ms")? {
+        tx.execute_batch(
+            "ALTER TABLE calls ADD COLUMN ttft_elapsed_ms INTEGER;
+             UPDATE calls SET ttft_elapsed_ms=first_output_elapsed_ms;",
+        )?;
+    }
+    if !has_column("output_before_retry")? {
+        tx.execute_batch(
+            "ALTER TABLE calls ADD COLUMN output_before_retry INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    tx.commit()
+}
+
 const COLUMNS: &str = "id,source,model,api_path,is_stream,started_at_epoch_ms,finished_at_epoch_ms,\
                        status,http_status,input_tokens,output_tokens,first_output_elapsed_ms,\
-                       last_output_elapsed_ms,error_code,error_message";
+                       last_output_elapsed_ms,ttft_elapsed_ms,output_before_retry,error_code,error_message";
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CallRecord> {
     let status: String = row.get("status")?;
@@ -850,15 +1056,17 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CallRecord> {
         first_output_ms,
         row.get("last_output_elapsed_ms")?,
         output_tokens,
+        row.get("output_before_retry")?,
     );
     let started_at_ms: i64 = row.get("started_at_epoch_ms")?;
     let finished_at_ms: Option<i64> = row.get("finished_at_epoch_ms")?;
     let duration_ms = finished_at_ms
         .and_then(|finished| finished.checked_sub(started_at_ms))
         .filter(|duration| *duration >= 0);
+    let ttft_ms: Option<i64> = row.get("ttft_elapsed_ms")?;
     Ok(CallRecord {
         rate,
-        ttft_ms: first_output_ms.filter(|value| stream && *value >= 0),
+        ttft_ms: ttft_ms.filter(|value| stream && *value >= 0),
         id: row.get::<_, i64>("id")?.to_string(),
         source: row.get("source")?,
         model: row.get("model")?,
@@ -934,7 +1142,12 @@ mod cleanup_schedule_tests {
         ));
 
         drop(command);
-        assert!(results.recv_timeout(Duration::from_secs(2)).unwrap().is_err());
+        assert!(
+            results
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+                .is_err()
+        );
         change.join().unwrap();
     }
 
@@ -967,18 +1180,22 @@ mod cleanup_schedule_tests {
             ("2026-10-04T01:50:00+10:30[Australia/Lord_Howe]", 40),
         ] {
             let now = now.parse().unwrap();
-            assert_eq!(delay_until_next_local_hour(&now), Duration::from_secs(expected_minutes * 60));
+            assert_eq!(
+                delay_until_next_local_hour(&now),
+                Duration::from_secs(expected_minutes * 60)
+            );
         }
     }
 }
 
+fn current_epoch_ms() -> Result<i64, std::time::SystemTimeError> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(now.as_millis().min(i64::MAX as u128) as i64)
+}
+
 // Delete only a bounded batch on the writer thread, keeping the proxy independent of SQLite.
 fn clean_expired_calls(conn: &Connection, retention_days: u32) -> Result<usize, String> {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_millis()
-        .min(i64::MAX as u128) as i64;
+    let now = current_epoch_ms().map_err(|e| e.to_string())?;
     conn.execute(
         "DELETE FROM calls WHERE rowid IN (SELECT rowid FROM calls WHERE started_at_epoch_ms < ?1 ORDER BY started_at_epoch_ms LIMIT ?2)",
         params![now.saturating_sub(i64::from(retention_days) * DAY_MS), CLEANUP_BATCH as i64],
