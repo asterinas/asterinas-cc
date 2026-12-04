@@ -50,12 +50,12 @@ async fn send_chunk(stream: &mut TcpStream, text: &str) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn agent_retries_have_individual_records() {
+async fn agent_retries_are_counted_as_one_logical_call() {
     verify_agent_retry_metrics(false).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn agent_partial_output_is_recorded_only_for_its_own_attempt() {
+async fn agent_retry_preserves_first_content_but_excludes_rate() {
     verify_agent_retry_metrics(true).await;
 }
 
@@ -108,6 +108,7 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
             vec![
                 json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":arguments}}]},"finish_reason":null}]}),
                 json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+                json!({"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":7}}),
             ],
             vec![
                 json!({"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":null}]}),
@@ -185,7 +186,7 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
     })
     .await
     .expect("Agent calls should be collected and finalized");
-    assert_eq!(page.total, 4);
+    assert_eq!(page.total, 2);
     let mut ids = page
         .items
         .iter()
@@ -193,7 +194,7 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
         .collect::<Vec<_>>();
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 4);
+    assert_eq!(ids.len(), 2);
     assert!(
         page.items
             .iter()
@@ -203,9 +204,9 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
     let stats = log.performance(&CallFilter::default(), 60_000).unwrap();
     assert_eq!(
         (stats.success, stats.failure, stats.ttft.samples),
-        (2, 2, 1)
+        (2, 0, 1)
     );
-    assert_eq!(stats.success_rate, Some(50.0));
+    assert_eq!(stats.success_rate, Some(100.0));
     let summary = page
         .items
         .iter()
@@ -219,39 +220,44 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
             .finished_at_ms
             .map(|finished| finished - summary.started_at_ms)
     );
-    let failures = page
-        .items
-        .iter()
-        .filter(|row| row.status == "failure")
-        .collect::<Vec<_>>();
-    let first_failed_start = failures.iter().map(|row| row.started_at_ms).min().unwrap();
-    let retry_elapsed = summary.started_at_ms - first_failed_start;
-    assert!(retry_elapsed >= 5_900);
-    assert!(summary.ttft_ms.is_some_and(|value| value < retry_elapsed));
-    assert!(
-        summary
-            .duration_ms
-            .is_some_and(|value| value < retry_elapsed)
-    );
+    let tool_only = page.items.iter().find(|row| row.id != summary.id).unwrap();
+    assert_eq!(tool_only.status, "success");
+    assert_eq!(tool_only.ttft_ms, None);
+    assert_eq!(tool_only.output_tokens, Some(7));
     assert_eq!(
-        failures.iter().filter(|row| row.ttft_ms.is_some()).count(),
-        usize::from(prior_output)
+        tool_only.rate.reason.as_deref(),
+        Some("output_interval_unavailable"),
     );
-    assert_eq!(summary.rate.reason, None);
-    assert_eq!(stats.proxy_tps.samples, 1);
-    assert_eq!(stats.proxy_itl.samples, 1);
+    assert_eq!(summary.status, "success");
+    assert_eq!(summary.error_code, None);
+    let duration = summary.duration_ms.unwrap();
+    assert!(duration >= 5_900);
+    let ttft = summary.ttft_ms.unwrap();
+    if prior_output {
+        assert!(
+            duration - ttft >= 5_900,
+            "TTFT should retain the first attempt's content"
+        );
+        assert_eq!(summary.rate.reason.as_deref(), Some("output_before_retry"));
+    } else {
+        assert!(ttft >= 5_900, "TTFT should include both retry waits");
+        assert_eq!(summary.rate.reason, None);
+    }
+    let rate_samples = u64::from(!prior_output);
+    assert_eq!(stats.proxy_tps.samples, rate_samples);
+    assert_eq!(stats.proxy_itl.samples, rate_samples);
     assert_eq!(stats.proxy_tps.p50, summary.rate.tps);
     assert_eq!(stats.proxy_itl.p50, summary.rate.itl_ms_per_token);
     proxy.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stopping_agent_in_backoff_keeps_the_failed_attempt() {
+async fn stopping_agent_in_backoff_cancels_the_logical_call() {
     verify_agent_cancellation(true).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stopping_agent_marks_the_active_attempt_cancelled() {
+async fn stopping_agent_cancels_the_active_logical_call() {
     verify_agent_cancellation(false).await;
 }
 
@@ -312,15 +318,8 @@ async fn verify_agent_cancellation(during_backoff: bool) {
     log.flush().unwrap();
     let page = log.list(&CallFilter::default()).unwrap();
     assert_eq!(page.total, 1);
-    let expected = if during_backoff {
-        "failure"
-    } else {
-        "cancelled"
-    };
-    assert_eq!(page.items[0].status, expected);
-    if !during_backoff {
-        assert_eq!(page.items[0].error_code, None);
-        assert_eq!(page.items[0].error_message, None);
-    }
+    assert_eq!(page.items[0].status, "cancelled");
+    assert_eq!(page.items[0].error_code, None);
+    assert_eq!(page.items[0].error_message, None);
     proxy.stop().await;
 }

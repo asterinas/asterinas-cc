@@ -427,15 +427,15 @@ fn three_protocols_preserve_usage_evidence_and_report_specific_output_issues() {
     );
     assert!(audio.first_output_ms.is_some());
     assert_eq!(audio.last_output_ms, None);
-    let unknown_tool = observe(
+    let custom_tool = observe(
         "chat_completions",
         &chunked(
             "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"custom\":{\"input\":\"opaque\"}}]}}]}\n\ndata: {\"choices\":[],\"usage\":{\"completion_tokens\":3}}\n\ndata: [DONE]\n\n",
         ),
     );
-    assert_eq!(unknown_tool.output_tokens, Some(3));
-    assert!(unknown_tool.first_output_ms.is_some());
-    assert_eq!(unknown_tool.last_output_ms, None);
+    assert_eq!(custom_tool.output_tokens, Some(3));
+    assert!(custom_tool.first_output_ms.is_some());
+    assert_eq!(custom_tool.last_output_ms, custom_tool.first_output_ms);
     let redacted = observe(
         "messages",
         &chunked(
@@ -488,24 +488,27 @@ fn output_usage_before_last_visible_delta_is_kept_for_rate() {
 }
 
 #[test]
-fn tool_arguments_are_timed_in_all_three_streaming_protocols() {
-    for (protocol, metadata, delta, terminal) in [
+fn only_text_and_thinking_are_timed_in_all_three_streaming_protocols() {
+    for (protocol, metadata, delta, content, terminal) in [
         (
             "chat_completions",
             r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"check","arguments":""}}]}}]}"#,
             r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":"正文"}}]}"#,
             "[DONE]",
         ),
         (
             "responses",
             r#"{"type":"response.output_item.added","item":{"type":"function_call","arguments":""}}"#,
             r#"{"type":"response.function_call_arguments.delta","output_index":0,"delta":"{}"}"#,
+            r#"{"type":"response.reasoning_text.delta","output_index":0,"delta":"思考"}"#,
             r#"{"type":"response.completed"}"#,
         ),
         (
             "messages",
             r#"{"type":"content_block_start","content_block":{"type":"tool_use","input":{}}}"#,
             r#"{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+            r#"{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"思考"}}"#,
             r#"{"type":"message_stop"}"#,
         ),
     ] {
@@ -521,7 +524,26 @@ fn tool_arguments_are_timed_in_all_three_streaming_protocols() {
             )),
         );
         assert_eq!(result.status, "success", "{protocol}");
-        assert!(result.first_output_ms.is_some(), "{protocol}");
-        assert!(result.last_output_ms.is_some(), "{protocol}");
+        assert_eq!(result.first_output_ms, None, "{protocol}");
+        assert_eq!(result.last_output_ms, None, "{protocol}");
+
+        let mut mixed = ResponseObserver::new(protocol, true);
+        mixed.feed(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
+        mixed.feed(format!("data: {metadata}\n\ndata: {delta}\n\n").as_bytes());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        mixed.feed(format!("data: {content}\n\n").as_bytes());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        mixed.feed(format!("data: {delta}\n\ndata: {terminal}\n\n").as_bytes());
+
+        let with_content = mixed.finish(true);
+        assert_eq!(with_content.status, "success", "{protocol}");
+        assert!(
+            with_content.first_output_ms.is_some_and(|ms| ms >= 2),
+            "{protocol}: tool parameters must not start timing",
+        );
+        assert_eq!(
+            with_content.first_output_ms, with_content.last_output_ms,
+            "{protocol}: tool parameters must not extend the timed interval",
+        );
     }
 }

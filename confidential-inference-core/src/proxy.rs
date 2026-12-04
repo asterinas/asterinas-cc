@@ -30,7 +30,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::cache_salt::{CacheSaltHandle, SaltDecision};
-use crate::call_log::{CallLog, CallObservation, CallStart, CallUpdate};
+use crate::call_log::{AgentAttempt, CallLog, CallObservation, CallStart, CallUpdate};
 use crate::call_observer::{ClientCallError, ObservedResponse, ResponseObserver};
 
 /// 对外绑定 host 候选（D1：默认仅本机；0.0.0.0 为用户显式 opt-in）。
@@ -264,6 +264,7 @@ async fn start_one(
 struct CallGuard {
     log: CallLog,
     id: String,
+    agent_attempt: Option<AgentAttempt>,
     observer: Option<ResponseObserver>,
 }
 fn wall_ms() -> i64 {
@@ -287,25 +288,34 @@ impl CallGuard {
             _ => return None,
         };
         let observer = ResponseObserver::new_at(protocol, call.stream, received_at);
-        let tracked_send = request_id
-            .as_deref()
-            .and_then(|token| log.client_sends.claim(token));
-        let id = log
-            .reserve(
-                call,
-                if from_ui {
-                    "client_ui"
-                } else {
-                    "external_proxy"
-                },
-            )
-            .ok()?;
-        if let Some(sender) = tracked_send {
-            let _ = sender.send(id.clone());
+        let tracked_send = match request_id.as_deref() {
+            // A released or duplicate token must not create a standalone call.
+            Some(token) => Some(log.client_sends.claim(token)?),
+            None => None,
+        };
+        let (id, agent_attempt) = if let Some((call_group, send)) = tracked_send
+            .as_ref()
+            .and_then(|send| send.agent_call.as_ref())
+        {
+            let (id, attempt) = call_group
+                .begin_attempt(&log, call, received_at, *send)
+                .ok()?;
+            (id, Some(attempt))
+        } else {
+            let source = if from_ui {
+                "client_ui"
+            } else {
+                "external_proxy"
+            };
+            (log.reserve(call, source).ok()?, None)
+        };
+        if let Some(send) = tracked_send {
+            let _ = send.started.send(id.clone());
         }
         Some(Self {
             log,
             id,
+            agent_attempt,
             observer: Some(observer),
         })
     }
@@ -313,6 +323,7 @@ impl CallGuard {
         self.observer.as_mut().is_some_and(|observer| {
             observer.feed(bytes);
             observer.is_framed_complete()
+                || (self.agent_attempt.is_some() && observer.has_terminal_error())
         })
     }
     fn complete(&mut self) {
@@ -336,7 +347,7 @@ impl CallGuard {
     }
     fn record(&mut self, result: ObservedResponse) {
         let observation = CallObservation::from(&result);
-        let _ = self.log.finish(CallUpdate {
+        let update = CallUpdate {
             id: self.id.clone(),
             status: result.status,
             finished_at_ms: wall_ms(),
@@ -346,7 +357,12 @@ impl CallGuard {
             error_code: result.error_code,
             error_message: result.error_message,
             observation,
-        });
+        };
+        if let Some(attempt) = self.agent_attempt.take() {
+            attempt.finish(&self.log, update);
+        } else {
+            let _ = self.log.finish(update);
+        }
     }
 }
 impl Drop for CallGuard {
@@ -1137,6 +1153,7 @@ mod tests {
     use super::*;
     use crate::cache_salt::{CacheSaltMode, CacheSaltPolicy};
     use std::sync::Arc;
+    use std::time::Instant;
     use tokio::sync::Mutex;
 
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1145,6 +1162,62 @@ mod tests {
         path: String,
         headers: Headers,
         body: Vec<u8>,
+    }
+
+    #[test]
+    fn a_released_send_token_does_not_create_a_standalone_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = CallLog::open(dir.path().join("calls.sqlite")).unwrap();
+        let send = log.register_client_send().unwrap();
+        let token = send.token().to_owned();
+        drop(send);
+        let call = CallStart {
+            model: None,
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: wall_ms(),
+        };
+
+        assert!(CallGuard::begin(log.clone(), call, true, Some(token), Instant::now()).is_none());
+        assert_eq!(log.list(&Default::default()).unwrap().total, 0);
+    }
+
+    #[test]
+    fn retries_without_a_proxy_response_keep_the_round_end_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = CallLog::open(dir.path().join("calls.sqlite")).unwrap();
+        let group = crate::call_log::AgentCall::default();
+        let first_send = log.register_agent_send(group.clone()).unwrap();
+        let call = CallStart {
+            model: None,
+            api_path: "/v1/chat/completions".into(),
+            stream: true,
+            started_at_ms: wall_ms(),
+        };
+        let mut guard = CallGuard::begin(
+            log.clone(),
+            call,
+            true,
+            Some(first_send.token().to_owned()),
+            Instant::now(),
+        )
+        .unwrap();
+        // An SSE failure ends the Agent response even if the upstream keeps the connection open.
+        assert!(guard.observe_response(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {\"error\":{\"message\":\"service unavailable\"}}\n\n",
+        ));
+        guard.complete();
+
+        let _retry = log.register_agent_send(group.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(3));
+        let before_end = wall_ms();
+        group.end(&log, false);
+        log.flush().unwrap();
+
+        let row = log.get(&guard.id).unwrap().unwrap();
+        assert_eq!(row.status, "failure");
+        assert_eq!(row.http_status, Some(200));
+        assert!(row.finished_at_ms.unwrap() >= before_end);
     }
 
     /// Bind before spawning so parallel tests cannot take the port before the mock starts.

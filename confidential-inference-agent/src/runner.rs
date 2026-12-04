@@ -39,6 +39,7 @@ pub struct AgentCallTracking {
     pub source: String,
     pub on_send: Box<dyn Fn() -> Option<String> + Send + Sync>,
     pub on_response_end: Box<dyn Fn() + Send + Sync>,
+    pub on_round_complete: Box<dyn Fn() + Send + Sync>,
 }
 
 impl ProviderHooks for AgentCallTracking {
@@ -148,6 +149,11 @@ impl InferenceEventEmitter {
                     && let Some(tracking) = &self.tracking
                 {
                     (tracking.on_response_end)();
+                    // The harness can restart the loop after a failed assistant response.
+                    // A successful response closes this model round before any tool runs.
+                    if message.stop_reason != StopReason::Error {
+                        (tracking.on_round_complete)();
+                    }
                 }
             }
             AgentEvent::ToolExecutionStart {

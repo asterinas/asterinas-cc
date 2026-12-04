@@ -25,6 +25,7 @@ impl ClientCallError {
 
 #[derive(Debug)]
 pub struct ObservedResponse {
+    /// First non-empty text or thinking delta.
     pub first_output_ms: Option<i64>,
     pub last_output_ms: Option<i64>,
     pub status: String,
@@ -346,7 +347,7 @@ impl ResponseObserver {
                 }
             }
         }
-        let mut chat_output = false;
+        let mut chat_content = false;
         if self.protocol == "chat_completions" {
             if let Some(choices) = value.get("choices").and_then(Value::as_array) {
                 if choices.len() > 1 {
@@ -374,43 +375,9 @@ impl ResponseObserver {
                         {
                             self.output_timing_unreliable = true;
                         }
-                        let tool_calls = delta.get("tool_calls").filter(|v| !v.is_null());
-                        if let Some(tools) = tool_calls.and_then(Value::as_array) {
-                            self.output_timing_unreliable |= tools.iter().any(|tool| {
-                                tool.as_object().is_none_or(|fields| {
-                                    fields.iter().any(|(key, value)| {
-                                        !matches!(
-                                            key.as_str(),
-                                            "index" | "id" | "type" | "function"
-                                        ) && !value.is_null()
-                                    })
-                                })
-                            });
-                        } else if tool_calls.is_some() {
+                        chat_content |= has_content;
+                        if has_content && choice.get("index").and_then(Value::as_u64).is_none() {
                             self.output_timing_unreliable = true;
-                        }
-                        let functions = tool_calls
-                            .and_then(Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|tool| tool.get("function"));
-                        let mut has_arguments = false;
-                        for function in
-                            functions.chain(delta.get("function_call").filter(|v| !v.is_null()))
-                        {
-                            let arguments = function.get("arguments");
-                            if !function.is_object()
-                                || arguments.is_some_and(|v| !v.is_null() && !v.is_string())
-                            {
-                                self.output_timing_unreliable = true;
-                            }
-                            has_arguments |= nonempty(arguments);
-                        }
-                        if has_content || has_arguments {
-                            chat_output = true;
-                            if choice.get("index").and_then(Value::as_u64).is_none() {
-                                self.output_timing_unreliable = true;
-                            }
                         }
                         for (key, value) in delta {
                             if !matches!(
@@ -432,16 +399,18 @@ impl ResponseObserver {
                 }
             }
         }
-        let responses_output = matches!(
+        let responses_content = matches!(
             kind,
             "response.output_text.delta"
                 | "response.reasoning_text.delta"
                 | "response.reasoning_summary_text.delta"
-                | "response.function_call_arguments.delta"
-                | "response.custom_tool_call_input.delta"
+        );
+        let responses_arguments = matches!(
+            kind,
+            "response.function_call_arguments.delta" | "response.custom_tool_call_input.delta"
         );
         if self.protocol == "responses" {
-            if kind.ends_with(".delta") && !responses_output {
+            if kind.ends_with(".delta") && !(responses_content || responses_arguments) {
                 self.output_timing_unreliable = true;
             }
             if matches!(
@@ -463,25 +432,24 @@ impl ResponseObserver {
         {
             self.output_timing_unreliable = true;
         }
-        let output = match self.protocol.as_str() {
-            "chat_completions" => chat_output,
+        let has_content = match self.protocol.as_str() {
+            "chat_completions" => chat_content,
             "messages" if kind == "content_block_delta" => {
                 let delta = value.get("delta");
                 match delta.and_then(|d| d.get("type")).and_then(Value::as_str) {
                     Some("text_delta") => nonempty(delta.and_then(|d| d.get("text"))),
                     Some("thinking_delta") => nonempty(delta.and_then(|d| d.get("thinking"))),
-                    Some("input_json_delta") => nonempty(delta.and_then(|d| d.get("partial_json"))),
-                    Some("signature_delta") => false,
+                    Some("input_json_delta" | "signature_delta") => false,
                     _ => {
                         self.output_timing_unreliable = true;
                         false
                     }
                 }
             }
-            "responses" if responses_output => nonempty(value.get("delta")),
+            "responses" => responses_content && nonempty(value.get("delta")),
             _ => false,
         };
-        if output {
+        if has_content {
             self.first_output_ms.get_or_insert(elapsed_ms);
             self.last_output_ms = Some(elapsed_ms);
         }
@@ -594,6 +562,10 @@ impl ResponseObserver {
         }
     }
     /// The peer may keep the connection open after sending the complete response.
+    pub(crate) fn has_terminal_error(&self) -> bool {
+        self.failed_event
+    }
+
     pub(crate) fn is_framed_complete(&self) -> bool {
         self.header_done
             && if self.chunked {
