@@ -29,7 +29,7 @@ fn saves_the_original_and_metadata_and_previews_der_as_pem() {
     );
     assert_eq!(
         CertificateStore::new(profile.path()).list().unwrap(),
-        [record.clone()]
+        std::slice::from_ref(&record)
     );
     fs::write(&path, b"modified").unwrap();
     assert!(store.original_path().unwrap_err().is_damaged());
@@ -43,7 +43,7 @@ fn a_plain_text_file_can_be_saved_and_previewed() {
     let record = store.save("document.txt", text.as_bytes()).unwrap();
     assert_eq!(record.format, "TXT");
     assert_eq!(store.preview(&record.id).unwrap().text, text);
-    assert_eq!(store.list().unwrap(), [record.clone()]);
+    assert_eq!(store.list().unwrap(), std::slice::from_ref(&record));
     store.remove(&record.id).unwrap();
     assert_eq!(store.original_path().unwrap(), None);
 }

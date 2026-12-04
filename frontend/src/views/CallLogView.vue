@@ -182,7 +182,7 @@ function callResult(record: CallRecord): CallRecord["status"] {
 }
 function callErrorSummary(record: CallRecord, view: "list" | "detail"): string {
   if (record.error_code === "client_response_wait_failed") {
-    return view === "list" ? "响应超时" : "本地代理连续 60 秒未收到响应数据";
+    return view === "list" ? "响应超时" : "本地代理等待上游响应超时";
   }
   if (view === "detail" || callResult(record) === "unknown") {
     return record.error_message ?? "未知错误";

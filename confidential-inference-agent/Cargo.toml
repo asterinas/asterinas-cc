@@ -2,6 +2,7 @@
 name = "confidential-inference-agent"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 description = "密态推理客户端 Agent 模式：基于 rpi 的单次多轮工具调用运行器"
 
 [dependencies]

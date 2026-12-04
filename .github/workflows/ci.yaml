@@ -53,15 +53,16 @@ jobs:
         working-directory: frontend
 
       - name: cargo test（全 workspace；webkit 已装）
-        run: cargo test
+        run: cargo test --workspace
 
       - name: Install clippy sarif tools
         run: cargo install clippy-sarif sarif-fmt
 
-      - name: cargo clippy (sarif, 非阻塞)
-        continue-on-error: true
+      - name: cargo clippy（阻断）
+        # pipefail 让 clippy 的非零退出码穿过管道，门禁才真正生效。
         run: |
-          cargo clippy --all-targets --message-format=json |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --all-features --message-format=json -- -D warnings |
             clippy-sarif | tee rust-clippy-results.sarif | sarif-fmt
 
       - name: Upload clippy sarif

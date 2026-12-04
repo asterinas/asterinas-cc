@@ -348,54 +348,54 @@ impl ResponseObserver {
             }
         }
         let mut chat_content = false;
-        if self.protocol == "chat_completions" {
-            if let Some(choices) = value.get("choices").and_then(Value::as_array) {
-                if choices.len() > 1 {
+        if self.protocol == "chat_completions"
+            && let Some(choices) = value.get("choices").and_then(Value::as_array)
+        {
+            if choices.len() > 1 {
+                self.output_timing_unreliable = true;
+            }
+            for choice in choices {
+                if choice
+                    .get("index")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|index| index != 0)
+                {
                     self.output_timing_unreliable = true;
                 }
-                for choice in choices {
-                    if choice
-                        .get("index")
-                        .and_then(Value::as_u64)
-                        .is_some_and(|index| index != 0)
+                if let Some(delta) = choice.get("delta").and_then(Value::as_object) {
+                    let has_content = ["content", "reasoning", "reasoning_content"]
+                        .iter()
+                        .any(|key| nonempty(delta.get(*key)));
+                    if ["content", "reasoning", "reasoning_content"]
+                        .iter()
+                        .any(|key| {
+                            delta
+                                .get(*key)
+                                .is_some_and(|v| !v.is_null() && !v.is_string())
+                        })
                     {
                         self.output_timing_unreliable = true;
                     }
-                    if let Some(delta) = choice.get("delta").and_then(Value::as_object) {
-                        let has_content = ["content", "reasoning", "reasoning_content"]
-                            .iter()
-                            .any(|key| nonempty(delta.get(*key)));
-                        if ["content", "reasoning", "reasoning_content"]
-                            .iter()
-                            .any(|key| {
-                                delta
-                                    .get(*key)
-                                    .is_some_and(|v| !v.is_null() && !v.is_string())
-                            })
+                    chat_content |= has_content;
+                    if has_content && choice.get("index").and_then(Value::as_u64).is_none() {
+                        self.output_timing_unreliable = true;
+                    }
+                    for (key, value) in delta {
+                        if !matches!(
+                            key.as_str(),
+                            "role"
+                                | "content"
+                                | "reasoning"
+                                | "reasoning_content"
+                                | "tool_calls"
+                                | "function_call"
+                        ) && !value.is_null()
                         {
                             self.output_timing_unreliable = true;
                         }
-                        chat_content |= has_content;
-                        if has_content && choice.get("index").and_then(Value::as_u64).is_none() {
-                            self.output_timing_unreliable = true;
-                        }
-                        for (key, value) in delta {
-                            if !matches!(
-                                key.as_str(),
-                                "role"
-                                    | "content"
-                                    | "reasoning"
-                                    | "reasoning_content"
-                                    | "tool_calls"
-                                    | "function_call"
-                            ) && !value.is_null()
-                            {
-                                self.output_timing_unreliable = true;
-                            }
-                        }
-                    } else if choice.get("delta").is_some_and(|v| !v.is_null()) {
-                        self.output_timing_unreliable = true;
                     }
+                } else if choice.get("delta").is_some_and(|v| !v.is_null()) {
+                    self.output_timing_unreliable = true;
                 }
             }
         }

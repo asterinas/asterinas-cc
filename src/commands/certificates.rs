@@ -1,8 +1,11 @@
+//! 证书管理与入口 CA 导入命令。
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use confidential_inference_core::certificates::{
     CertificateError, CertificatePreview, CertificateRecord, CertificateStore,
     MAX_CERTIFICATE_BYTES, inspect_certificate,
 };
+use confidential_inference_core::entry_ca::{self, ImportedEntryCa};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
@@ -56,6 +59,23 @@ async fn run_io<T: Send + 'static>(
             message: "本地证书操作已中断，请重试。".to_owned(),
         })?
         .map_err(Into::into)
+}
+
+/// 保存 HTTPS 入口使用的公开 CA 证书。
+#[tauri::command]
+pub(crate) async fn import_entry_ca(
+    app: AppHandle,
+    path: String,
+) -> Result<ImportedEntryCa, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        entry_ca::import_entry_ca(&dir, std::path::Path::new(&path))
+    })
+    .await
+    .map_err(|e| format!("导入入口 CA 失败: {e}"))?
 }
 
 #[tauri::command]
