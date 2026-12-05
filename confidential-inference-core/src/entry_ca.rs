@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rustls_pki_types::CertificateDer;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -21,15 +22,6 @@ pub struct ImportedEntryCa {
 pub fn import_entry_ca(app_data: &Path, source: &Path) -> Result<ImportedEntryCa, String> {
     let bytes = read_certificate_file(source)?;
     let pem = normalize_pem(&bytes)?;
-    let certificates = reqwest::Certificate::from_pem_bundle(&pem)
-        .map_err(|_| "请选择有效的 X.509 PEM 或 DER 公开证书文件".to_string())?;
-    if certificates.is_empty() {
-        return Err("请选择有效的 X.509 PEM 或 DER 公开证书文件".to_string());
-    }
-    reqwest::Client::builder()
-        .tls_certs_merge(certificates)
-        .build()
-        .map_err(|_| "请选择有效的 X.509 PEM 或 DER 公开证书文件".to_string())?;
     let id = fingerprint(&pem);
     let path = entry_ca_path(app_data, &id);
     let directory = app_data.join("entry-cas");
@@ -92,9 +84,22 @@ pub(crate) fn read_certificate_file(source: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// 按 X.509 解析校验。
+///
+/// 刻意直接调用解析器，而不是通过构建 TLS 客户端间接校验：后者的严格度取决于平台
+/// 后端（macOS 走 Security.framework 会拒绝非法证书，Linux 走 `RootCertStore::add`
+/// 却会接受结构非法的 DER），同一份代码在不同平台会得出不同结论。
+fn validate_x509(der: &[u8]) -> bool {
+    let der = CertificateDer::from(der);
+    webpki::EndEntityCert::try_from(&der).is_ok()
+}
+
 fn normalize_pem(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let invalid = || "请选择 X.509 PEM 或 DER 公开证书文件".to_string();
     if is_der_certificate(bytes) {
+        if !validate_x509(bytes) {
+            return Err(invalid());
+        }
         let encoded = STANDARD.encode(bytes);
         let mut pem = format!("{BEGIN}\n").into_bytes();
         for line in encoded.as_bytes().chunks(64) {
@@ -120,7 +125,7 @@ fn normalize_pem(bytes: &[u8]) -> Result<Vec<u8>, String> {
             .filter(|byte| !byte.is_ascii_whitespace())
             .collect();
         let der = STANDARD.decode(encoded).map_err(|_| invalid())?;
-        if !is_der_certificate(&der) {
+        if !is_der_certificate(&der) || !validate_x509(&der) {
             return Err(invalid());
         }
         remaining = rest.trim_start();
@@ -165,6 +170,27 @@ m00UQ8jmzHk35V03Pyu0SIIO6/v2dwcPkD6sYBJkKAYKc45Ggqe9eS6Kp7ByZeY=\n\
         let profile = tempfile::tempdir().unwrap();
         let source = profile.path().join("invalid.der");
         fs::write(&source, STRUCTURAL_DER_ONLY).unwrap();
+
+        let error = match import_entry_ca(profile.path(), &source) {
+            Ok(_) => panic!("invalid certificate should not be imported"),
+            Err(error) => error,
+        };
+
+        assert!(error.contains("X.509"), "error={error}");
+        assert!(!profile.path().join("entry-cas").exists());
+    }
+
+    /// PEM 分支同样要按 X.509 解析校验，不能只靠结构检查放行。
+    #[test]
+    fn import_rejects_structural_der_wrapped_in_pem() {
+        let profile = tempfile::tempdir().unwrap();
+        let source = profile.path().join("invalid.pem");
+        let body = STANDARD.encode(STRUCTURAL_DER_ONLY);
+        fs::write(
+            &source,
+            format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n"),
+        )
+        .unwrap();
 
         let error = match import_entry_ca(profile.path(), &source) {
             Ok(_) => panic!("invalid certificate should not be imported"),
