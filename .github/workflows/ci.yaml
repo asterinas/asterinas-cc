@@ -44,6 +44,15 @@ jobs:
         run: npm ci
         working-directory: frontend
 
+      # 静态检查放在构建之前：失败时不必再付出 vue-tsc 与打包的时间。
+      - name: Frontend lint
+        run: npm run lint
+        working-directory: frontend
+
+      - name: Frontend format check
+        run: npm run format:check
+        working-directory: frontend
+
       - name: Frontend build (vue-tsc + vite)
         run: npm run build
         working-directory: frontend

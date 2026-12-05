@@ -4,7 +4,7 @@ import {
   flushSettingsAndClose,
   parseSettingsCache,
 } from "./settingsCache";
-import { parse, serialize } from "./configmodel";
+import { serialize } from "./configmodel";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
 

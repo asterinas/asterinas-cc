@@ -8,7 +8,6 @@
 // control_interface.restful 子段由 客户端 启动时注入（auto-manage-control-port），这里丢弃/不输出。
 import {
   ALL_MODES,
-  DEFAULT_LISTEN_PORT,
   DEFAULT_RVS_URL,
   DEFAULT_OUTWARD,
   DEFAULT_VERIFY,

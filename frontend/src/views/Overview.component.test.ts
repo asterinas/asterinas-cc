@@ -3,7 +3,6 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { readFileSync } from "node:fs";
 import { Alert, Button, Card, Tooltip } from "ant-design-vue";
 import Overview from "./Overview.vue";
-import IngressStateCard from "../components/IngressStateCard.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 
 const tauriMocks = vi.hoisted(() => ({

@@ -30,9 +30,7 @@ import {
   runAgentMessage,
   sendInferenceStream,
   stopInferenceStream,
-  type InferenceEffort,
   type InferenceEvent,
-  type InferenceMessage,
   type ProxyDiagnostics,
   type ToolStatus,
 } from "../tauri";

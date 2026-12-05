@@ -66,12 +66,6 @@ const views = {
   settings: SettingsView,
 } as const;
 const activeView = computed(() => views[view.value]);
-const compactWorkspace = computed(
-  () =>
-    view.value === "call-log" ||
-    view.value === "certificates" ||
-    view.value === "remote-attestation",
-);
 
 async function pollRuntime() {
   try {
@@ -170,12 +164,11 @@ onBeforeUnmount(() => {
     <a-layout
       v-else
       class="h-screen"
-      :class="{ 'compact-workspace': compactWorkspace }"
       style="background: var(--bg-layout)"
       @dragover.prevent
       @drop.prevent
     >
-      <a-layout-sider :width="compactWorkspace ? 136 : 196" theme="light" class="sidebar">
+      <a-layout-sider :width="196" theme="light" class="sidebar">
         <div class="brand">
           <div class="brand-row">
             <div class="brand-mark"><SafetyCertificateOutlined /></div>
