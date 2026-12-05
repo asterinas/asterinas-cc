@@ -44,12 +44,50 @@ cargo tauri dev                   # 开发态开窗（开发期 tng 走 PATH 兜
 
 | crate | 职责 | 依赖 rpi |
 | --- | --- | --- |
-| `confidential-inference-core` | 与 tng 的三条契约：配置准备、子进程生命周期、只读状态轮询、本机 pre-TNG 反向代理、缓存盐（纯逻辑，可脱离 webview 编译与测试） | 否 |
+| `pre-tng-proxy` | 客户端 pre-TNG 反向代理库：模型 path 注入、缓存盐注入、上游转发与流式回传。可选 `call-log` feature 提供本机调用日志（GUI 启用，CLI 恒不启用） | 否 |
+| `confidential-inference-core` | 与 tng 的三条契约：配置准备、子进程生命周期、只读状态轮询、证书存储（纯逻辑，可脱离 webview 编译与测试） | 否 |
 | `confidential-inference-chat` | 对话模式的手写 OpenAI 兼容 SSE 客户端，以及两种运行模式共享的消息模型（含 `tool_calls` 与 `tool` 角色） | 否 |
 | `confidential-inference-agent` | Agent 模式：基于 rpi（`rpi-ai` / `rpi-agent` / `rpi-tools` / `rpi-harness`）的单次多轮工具调用运行器 | 是 |
-| `confidential-inference-client` | Tauri 外壳、命令层与事件桥，组合上面三个 crate（唯一组合根） | 间接 |
+| `confidential-inference-client` | Tauri 外壳、命令层与事件桥，组合 core / chat / agent（GUI 组合根） | 间接 |
+| `cinfer-proxy` | 不依赖 GUI 的独立反代二进制：只做「监听 → 改 URL → 加盐 → 转发」，不拉起 tng、不记录调用日志 | 否 |
 
-依赖方向只有 `confidential-inference-client → {confidential-inference-core, confidential-inference-chat, confidential-inference-agent}`：这三个 crate **互为平行兄弟、互不依赖**，`confidential-inference-core` 不链接 rpi，rpi 的整套依赖图只出现在 `confidential-inference-agent` 上。Agent 模式与对话模式的会话上下文互通由 `confidential-inference-client` 在命令层做机械转换完成。
+依赖方向：`confidential-inference-client → {confidential-inference-core, confidential-inference-chat, confidential-inference-agent}`，`confidential-inference-core → pre-tng-proxy`（启用 `call-log`），`cinfer-proxy → pre-tng-proxy`（`default-features = false`）。`confidential-inference-chat` 与 `confidential-inference-agent` **互为平行兄弟、互不依赖**，core 不链接 rpi，rpi 的整套依赖图只出现在 `confidential-inference-agent` 上。Agent 模式与对话模式的会话上下文互通由 `confidential-inference-client` 在命令层做机械转换完成。反代语义只有一份实现（`pre-tng-proxy`），GUI 与 CLI 共用，不各自维护。
+
+### 独立反代二进制 `cinfer-proxy`
+
+`cinfer-proxy` 在没有 GUI / webview 的环境（容器、无头 Linux、CI、纯终端）提供与 GUI 相同的 pre-TNG 反代能力：读 `body.model` 注入 `/models/{encoded-model}{original-path}`、按需注入 `cache_salt`、把请求转发到指定上游并流式回传。
+
+```bash
+# 最小命令：不介入请求体，纯转发
+cinfer-proxy \
+  --listen 127.0.0.1:8080 \
+  --upstream 127.0.0.1:34567 \
+  --remote-host 10.0.0.1:30090
+```
+
+三个必需参数：
+
+| 参数 | 含义 |
+| --- | --- |
+| `--listen <host:port>` | 对外监听地址；host 仅 `127.0.0.1` 或 `0.0.0.0`，端口给 `0` 表示由系统分配（实际端口打印到 stderr） |
+| `--upstream <host:port>` | 上游 tng 内部 ingress 地址；host 仅 `127.0.0.1` 或 `localhost` |
+| `--remote-host <host[:port]>` | 转发时的 `Host` 头。**须填网关 `IP[:端口]`，不能填本机地址**，否则 tng 会判定为 recursion 并返回 400 |
+
+盐参数（缺省完全不介入请求体）：
+
+```bash
+--cache-salt s1                        # 固定盐，添加模式（已有 cache_salt 时保留）
+--cache-salt s1 --cache-salt-mode overwrite   # 覆盖已有盐
+--cache-salt-random 30                 # 随机盐，每 30 分钟轮换（省略周期即 30 分钟）
+```
+
+边界：
+
+- **不接管 tng**：`cinfer-proxy` 不启动、不监控、不重启 tng，也不读写 tng 配置。请先自行启动 tng，把它的内部 ingress 端口作为 `--upstream`；上游不可达时请求返回失败，不会代为拉起。
+- **不代理模型发现**：模型清单请**绕过本进程**直接访问 envoy-capi（capi origin）。对 `GET /v1/models` 本进程返回明确的 502 失败，不伪装成空清单；推理请求仍照常经本进程转发。
+- **不记录调用日志**：调用日志代码不参与该二进制编译，不创建日志数据库，也不输出单次请求的模型名或凭据。
+- **独立分发**：不随 GUI 安装包分发。`v*` tag 的 GitHub Release 提供 4 个平台的 `cinfer-proxy-<version>-<target>` 归档（Windows x86_64 / Linux x86_64 / Linux aarch64 / macOS aarch64）与对应 sha256。
+- **退出**：收到 `SIGINT` / `SIGTERM` 后停止监听并以退出码 0 退出。
 
 ### 密态推理调试页：对话模式与 Agent 模式
 

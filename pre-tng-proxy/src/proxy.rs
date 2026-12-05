@@ -31,8 +31,52 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::cache_salt::{CacheSaltHandle, SaltDecision};
+#[cfg(feature = "call-log")]
 use crate::call_log::{AgentAttempt, CallLog, CallObservation, CallStart, CallUpdate};
+#[cfg(feature = "call-log")]
 use crate::call_observer::{ClientCallError, ObservedResponse, ResponseObserver};
+
+/// 调用日志接收端：启用 `call-log` 时包裹 `Option<CallLog>`；关闭时是不可构造的
+/// 占位类型。用包装类型而不是 `()`，让启动与连接函数在两种构建下保持同一签名，
+/// 同时避免把 unit 值在函数间传递。
+#[cfg(feature = "call-log")]
+#[derive(Clone)]
+struct CallLogSink(Option<CallLog>);
+
+#[cfg(not(feature = "call-log"))]
+#[derive(Clone, Copy)]
+struct CallLogSink;
+
+impl CallLogSink {
+    #[cfg(feature = "call-log")]
+    fn none() -> Self {
+        Self(None)
+    }
+    #[cfg(not(feature = "call-log"))]
+    fn none() -> Self {
+        Self
+    }
+    #[cfg(feature = "call-log")]
+    fn clone_sink(&self) -> Self {
+        Self(self.0.clone())
+    }
+    #[cfg(not(feature = "call-log"))]
+    fn clone_sink(&self) -> Self {
+        Self
+    }
+}
+
+/// 转发失败分类：调用日志观测与无日志构建共用同一组分类，
+/// 使 `handle_conn` 里的失败上报调用点无需按 feature 分支。
+/// 关闭 `call-log` 时 `Request` 只由有日志构建的 `Drop` 使用，故允许其未被构造。
+#[derive(Clone, Copy, Debug)]
+#[cfg_attr(not(feature = "call-log"), allow(dead_code))]
+enum ForwardError {
+    Request,
+    TngConnection,
+    ResponseWait,
+    ResponseDelivery,
+}
 
 /// 对外绑定 host 候选（D1：默认仅本机；0.0.0.0 为用户显式 opt-in）。
 pub const BIND_LOCALHOST: &str = "127.0.0.1";
@@ -181,22 +225,23 @@ pub async fn start_proxy(
     routes: Vec<ProxyRoute>,
     salt: Arc<CacheSaltHandle>,
 ) -> Result<ProxyHandle, String> {
-    start_proxy_with_log(routes, salt, None).await
+    start_proxy_with_timeouts(routes, salt, CallLogSink::none(), DEFAULT_TIMEOUTS).await
 }
 
 /// Start the proxy with optional non-blocking local call metadata collection.
+#[cfg(feature = "call-log")]
 pub async fn start_proxy_with_log(
     routes: Vec<ProxyRoute>,
     salt: Arc<CacheSaltHandle>,
     call_log: Option<CallLog>,
 ) -> Result<ProxyHandle, String> {
-    start_proxy_with_timeouts(routes, salt, call_log, DEFAULT_TIMEOUTS).await
+    start_proxy_with_timeouts(routes, salt, CallLogSink(call_log), DEFAULT_TIMEOUTS).await
 }
 
 async fn start_proxy_with_timeouts(
     routes: Vec<ProxyRoute>,
     salt: Arc<CacheSaltHandle>,
-    call_log: Option<CallLog>,
+    call_log: CallLogSink,
     timeouts: Timeouts,
 ) -> Result<ProxyHandle, String> {
     let diagnostics = Arc::new(ProxyDiagnostics::default());
@@ -206,7 +251,7 @@ async fn start_proxy_with_timeouts(
             route,
             diagnostics.clone(),
             salt.clone(),
-            call_log.clone(),
+            call_log.clone_sink(),
             timeouts,
         )
         .await
@@ -230,7 +275,7 @@ async fn start_one(
     mut route: ProxyRoute,
     diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
-    call_log: Option<CallLog>,
+    call_log: CallLogSink,
     timeouts: Timeouts,
 ) -> Result<ProxyListener, String> {
     let bind = format!("{}:{}", route.out_host, route.out_port);
@@ -263,7 +308,7 @@ async fn start_one(
                     let target = target.clone();
                     let dg = diagnostics.clone();
                     let salt = salt.clone();
-                    let call_log = call_log.clone();
+                    let call_log = call_log.clone_sink();
                     tokio::spawn(async move {
                         let _ =
                             handle_conn(stream, target, dg, salt, call_log, timeouts).await;
@@ -280,18 +325,36 @@ async fn start_one(
 }
 
 /// Completes each entry on every return path without blocking model forwarding.
+#[cfg(feature = "call-log")]
 struct CallGuard {
     log: CallLog,
     id: String,
     agent_attempt: Option<AgentAttempt>,
     observer: Option<ResponseObserver>,
 }
+
+/// No-op observation hook used when `call-log` is off, so that every
+/// `call.as_mut()` site in `handle_conn` stays free of `#[cfg]`.
+#[cfg(not(feature = "call-log"))]
+struct CallGuard;
+
+#[cfg(not(feature = "call-log"))]
+impl CallGuard {
+    fn observe_response(&mut self, _bytes: &[u8]) -> bool {
+        false
+    }
+    fn complete(&mut self) {}
+    fn fail(&mut self, _error: ForwardError) {}
+}
+
+#[cfg(feature = "call-log")]
 fn wall_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis().min(i64::MAX as u128) as i64)
         .unwrap_or(0)
 }
+#[cfg(feature = "call-log")]
 impl CallGuard {
     fn begin(
         log: CallLog,
@@ -350,13 +413,19 @@ impl CallGuard {
             self.record(observer.finish(true));
         }
     }
-    fn fail(&mut self, error: ClientCallError) {
+    fn fail(&mut self, error: ForwardError) {
         if let Some(observer) = self.observer.take() {
             let mut observed = observer.finish(false);
             if observed.status != "failure"
                 || (observed.error_code.is_none() && observed.error_message.is_none())
             {
-                let (code, message) = error.details();
+                let (code, message) = match error {
+                    ForwardError::Request => ClientCallError::Request,
+                    ForwardError::TngConnection => ClientCallError::TngConnection,
+                    ForwardError::ResponseWait => ClientCallError::ResponseWait,
+                    ForwardError::ResponseDelivery => ClientCallError::ResponseDelivery,
+                }
+                .details();
                 observed.status = "failure".into();
                 observed.error_code = Some(code.into());
                 observed.error_message = Some(message.into());
@@ -384,9 +453,10 @@ impl CallGuard {
         }
     }
 }
+#[cfg(feature = "call-log")]
 impl Drop for CallGuard {
     fn drop(&mut self) {
-        self.fail(ClientCallError::Request);
+        self.fail(ForwardError::Request);
     }
 }
 
@@ -423,12 +493,13 @@ struct ConnTarget {
 }
 
 /// 处理一条客户端连接：读请求 → 注入模型 path → 转发内部 ingress → 原样回传响应。
+#[cfg_attr(not(feature = "call-log"), allow(unused_variables))]
 async fn handle_conn(
     mut client: TcpStream,
     target: Arc<ConnTarget>,
     diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
-    call_log: Option<CallLog>,
+    call_log: CallLogSink,
     timeouts: Timeouts,
 ) -> std::io::Result<()> {
     // 1. 读请求头（到 \r\n\r\n）
@@ -439,26 +510,32 @@ async fn handle_conn(
     let head_str = String::from_utf8_lossy(&buf[..body_off]);
     let (method, path) = parse_request_line(&head_str).unwrap_or_default();
     let mut headers = parse_headers(&head_str);
-    // A send token is accepted only from the desktop process.
-    let source = header_get(&headers, "x-confidential-inference-log-source");
-    let from_ui = call_log
-        .as_ref()
-        .is_some_and(|log| source == Some(log.source_marker()));
-    let request_id = header_get(&headers, "x-confidential-inference-request-id")
-        .filter(|value| {
-            from_ui && value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
-        })
-        .map(str::to_owned);
-    // Only the two headers the proxy still reads are stripped; call grouping now travels
-    // through in-memory send tokens instead of reserved headers.
-    headers.retain(|(name, _)| {
-        ![
-            "x-confidential-inference-log-source",
-            "x-confidential-inference-request-id",
-        ]
-        .iter()
-        .any(|reserved| name.eq_ignore_ascii_case(reserved))
-    });
+    // A send token is accepted only from the desktop process. Both reserved headers are
+    // call-log semantics, so they only exist in builds that enable it.
+    #[cfg(feature = "call-log")]
+    let (from_ui, request_id) = {
+        let source = header_get(&headers, "x-confidential-inference-log-source");
+        let from_ui = call_log
+            .0
+            .as_ref()
+            .is_some_and(|log| source == Some(log.source_marker()));
+        let request_id = header_get(&headers, "x-confidential-inference-request-id")
+            .filter(|value| {
+                from_ui && value.len() == 32 && value.bytes().all(|c| c.is_ascii_hexdigit())
+            })
+            .map(str::to_owned);
+        // Only the two headers the proxy still reads are stripped; call grouping now
+        // travels through in-memory send tokens instead of reserved headers.
+        headers.retain(|(name, _)| {
+            ![
+                "x-confidential-inference-log-source",
+                "x-confidential-inference-request-id",
+            ]
+            .iter()
+            .any(|reserved| name.eq_ignore_ascii_case(reserved))
+        });
+        (from_ui, request_id)
+    };
     let content_length: Option<usize> =
         header_get(&headers, "content-length").and_then(|v| v.trim().parse().ok());
     if is_supported_model_method(&method) && is_supported_model_path(&path) {
@@ -497,7 +574,9 @@ async fn handle_conn(
         }
         body.truncate(n);
     }
+    #[cfg(feature = "call-log")]
     let received_at = std::time::Instant::now();
+    #[cfg(feature = "call-log")]
     let started_at_ms = wall_ms();
 
     // 3.1 direct capi model discovery exception：精确 GET /v1/models 不进入 tng。
@@ -533,6 +612,7 @@ async fn handle_conn(
 
     // 3. pre-TNG 模型 path：只从 supported endpoint 的原始 body 语义决定 path。
     //    `x-model` 与模型身份解耦，不做读取、覆盖或删除决策。
+    #[cfg(feature = "call-log")]
     let api_path = path.split('?').next().unwrap_or("").to_owned();
     let (model_override, parsed_object) = resolve_model_path_with_object(&method, &path, &body);
     let path = match model_override {
@@ -553,7 +633,8 @@ async fn handle_conn(
         inject_cache_salt(&mut body, object, &decision);
     }
 
-    let mut call = if let (Some(log), Some(object)) = (call_log, parsed_object.as_ref()) {
+    #[cfg(feature = "call-log")]
+    let mut call = if let (Some(log), Some(object)) = (call_log.0, parsed_object.as_ref()) {
         let model = object
             .get("model")
             .and_then(|v| v.as_str())
@@ -591,6 +672,8 @@ async fn handle_conn(
     } else {
         None
     };
+    #[cfg(not(feature = "call-log"))]
+    let mut call: Option<CallGuard> = None;
 
     // 4. 剥离 hop-by-hop 头；对 upstream 设 Connection: close。
     //    Host 须为远端目标（mapping 的 out.host / http_proxy 的 domain）：tng 内部 ingress
@@ -618,14 +701,14 @@ async fn handle_conn(
         Ok(Err(error)) => {
             diagnostics.increment_upstream_failure();
             if let Some(c) = call.as_mut() {
-                c.fail(ClientCallError::TngConnection);
+                c.fail(ForwardError::TngConnection);
             }
             return Err(error);
         }
         Err(_) => {
             diagnostics.increment_upstream_failure();
             if let Some(c) = call.as_mut() {
-                c.fail(ClientCallError::TngConnection);
+                c.fail(ForwardError::TngConnection);
             }
             return Err(std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
@@ -639,14 +722,14 @@ async fn handle_conn(
     if let Err(error) = up_wr.write_all(&fwd).await {
         diagnostics.increment_upstream_failure();
         if let Some(c) = call.as_mut() {
-            c.fail(ClientCallError::TngConnection);
+            c.fail(ForwardError::TngConnection);
         }
         return Err(error);
     }
     if let Err(error) = up_wr.flush().await {
         diagnostics.increment_upstream_failure();
         if let Some(c) = call.as_mut() {
-            c.fail(ClientCallError::TngConnection);
+            c.fail(ForwardError::TngConnection);
         }
         return Err(error);
     }
@@ -666,14 +749,14 @@ async fn handle_conn(
             Ok(Err(error)) => {
                 diagnostics.increment_upstream_failure();
                 if let Some(c) = call.as_mut() {
-                    c.fail(ClientCallError::ResponseDelivery);
+                    c.fail(ForwardError::ResponseDelivery);
                 }
                 return Err(error);
             }
             Err(_) => {
                 diagnostics.increment_upstream_failure();
                 if let Some(c) = call.as_mut() {
-                    c.fail(ClientCallError::ResponseWait);
+                    c.fail(ForwardError::ResponseWait);
                 }
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
@@ -690,7 +773,7 @@ async fn handle_conn(
             .is_some_and(|call| call.observe_response(&pipe[..n]));
         if let Err(error) = client.write_all(&pipe[..n]).await {
             if let Some(c) = call.as_mut() {
-                c.fail(ClientCallError::ResponseDelivery);
+                c.fail(ForwardError::ResponseDelivery);
             }
             return Err(error);
         }
@@ -700,7 +783,7 @@ async fn handle_conn(
     }
     if let Err(error) = client.flush().await {
         if let Some(c) = call.as_mut() {
-            c.fail(ClientCallError::ResponseDelivery);
+            c.fail(ForwardError::ResponseDelivery);
         }
         return Err(error);
     }
@@ -1204,6 +1287,7 @@ mod tests {
     use super::*;
     use crate::cache_salt::{CacheSaltMode, CacheSaltPolicy};
     use std::sync::Arc;
+    #[cfg(feature = "call-log")]
     use std::time::Instant;
     use tokio::sync::Mutex;
 
@@ -1215,6 +1299,7 @@ mod tests {
         body: Vec<u8>,
     }
 
+    #[cfg(feature = "call-log")]
     #[test]
     fn a_released_send_token_does_not_create_a_standalone_call() {
         let dir = tempfile::tempdir().unwrap();
@@ -1233,6 +1318,7 @@ mod tests {
         assert_eq!(log.list(&Default::default()).unwrap().total, 0);
     }
 
+    #[cfg(feature = "call-log")]
     #[test]
     fn retries_without_a_proxy_response_keep_the_round_end_time() {
         let dir = tempfile::tempdir().unwrap();
@@ -1410,8 +1496,12 @@ mod tests {
         String::from_utf8_lossy(&out).to_string()
     }
 
+    /// Local port probe: this crate must not depend on the configuration pipeline.
     fn unique_port() -> u16 {
-        crate::config::pick_free_port().unwrap()
+        std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|listener| listener.local_addr())
+            .map(|addr| addr.port())
+            .expect("bind 127.0.0.1:0 to obtain a free port")
     }
 
     #[test]
@@ -1887,7 +1977,7 @@ Connection: close
                 models_ca_files: Vec::new(),
             }],
             no_salt(),
-            None,
+            CallLogSink::none(),
             Timeouts {
                 connect: Duration::from_secs(1),
                 first_byte: Duration::from_secs(2),
@@ -1939,7 +2029,7 @@ Connection: close
                 models_ca_files: Vec::new(),
             }],
             no_salt(),
-            None,
+            CallLogSink::none(),
             Timeouts {
                 connect: Duration::from_secs(1),
                 first_byte: Duration::from_secs(2),
@@ -1976,7 +2066,7 @@ Connection: close
                 models_ca_files: Vec::new(),
             }],
             no_salt(),
-            None,
+            CallLogSink::none(),
             Timeouts {
                 connect: Duration::from_millis(100),
                 first_byte: Duration::from_secs(5),
