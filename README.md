@@ -28,6 +28,8 @@ Confidential-Inference-Client（密态推理客户端）是 TNG（可信网络�
 
 ## 开发
 
+前端需要 Node.js ≥ 22.12（`vitest` 5 的引擎下限，与 CI 一致）；低于该版本 `npm test` 无法运行。
+
 ```bash
 # 前端
 cd frontend && npm install        # Vue 3 + Vite + Ant Design Vue
