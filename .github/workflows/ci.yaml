@@ -36,12 +36,19 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --all --check
 
+      # Node 22：vitest 5 的 engines 下限是 22.12，20 无法运行测试。
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Frontend install
         run: npm ci
+        working-directory: frontend
+
+      # 只审计随包发布的依赖：devDependencies 的传递告警会在零改动时出现，
+      # 让历史 PR 重跑变红，不适合做常驻阻断。
+      - name: Frontend audit (production deps)
+        run: npm audit --omit=dev --audit-level=moderate
         working-directory: frontend
 
       # 静态检查放在构建之前：失败时不必再付出 vue-tsc 与打包的时间。
@@ -148,7 +155,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Install frontend deps
         run: npm ci
