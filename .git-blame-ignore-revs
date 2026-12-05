@@ -1,0 +1,5 @@
+# 纯格式化提交，追溯时跳过。
+# 使用方式：git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# style(frontend): 引入 Prettier 并全量格式化
+58e2ae90ed2202acc1e2da00a0336383188b404c

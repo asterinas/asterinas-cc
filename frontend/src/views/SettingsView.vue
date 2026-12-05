@@ -42,7 +42,7 @@ import {
   type CacheSaltSettings,
 } from "../cacheSaltConfig";
 
-const { model, isDirty, markSaved, serializeCurrent } = useTngConfig();
+const { model, serializeCurrent } = useTngConfig();
 const { apiKey } = useInferenceConfig();
 const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = useCacheSaltConfig();
 

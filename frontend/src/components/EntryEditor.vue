@@ -59,11 +59,6 @@ function ensureMappingRule() {
     ];
   }
 }
-function ensureProxyListen() {
-  const pl = props.entry.fields.proxy_listen;
-  if (typeof pl !== "object" || pl === null)
-    props.entry.fields.proxy_listen = { host: LOCALHOST, port: DEFAULT_LISTEN_PORT };
-}
 function ensureDstFilters() {
   const df = props.entry.fields.dst_filters;
   if (Array.isArray(df)) {

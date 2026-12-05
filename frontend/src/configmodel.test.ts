@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parse, serialize, CLIENT_RVS_URL_FIELD } from "./configmodel";
 import {
-  DEFAULT_HTTP_PROXY_DOMAIN,
   DEFAULT_RVS_URL,
   DEFAULT_VERIFY,
   HEADER_PASSTHROUGH,
