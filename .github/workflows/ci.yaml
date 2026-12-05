@@ -71,6 +71,11 @@ jobs:
       - name: cargo test（全 workspace；webkit 已装）
         run: cargo test --workspace
 
+      # 覆盖「关闭 call-log feature」的编译路径：workspace 测试会做 feature union，
+      # 那条路径在那里不会被编译，不单独检查就会把编译错误推迟到首次构建 CLI。
+      - name: cargo check -p cinfer-proxy（关闭 call-log）
+        run: cargo check -p cinfer-proxy --no-default-features
+
       - name: Install clippy sarif tools
         run: cargo install clippy-sarif sarif-fmt
 
@@ -253,3 +258,86 @@ jobs:
           codesign --verify --deep --strict --verbose=2 "$bundle"
           test -x "$bundle/Contents/Resources/resources/${{ matrix.nora_out }}"
           test -x "$bundle/Contents/Resources/resources/${{ matrix.ra_keep }}"
+
+  # —— 独立反代二进制：仅 v* tag，与 GUI 产物并行构建 ——
+  # 刻意比 GUI 的 release 更轻：不装 Tauri 系统依赖、不装 node、不下载 tng，
+  # 只编译 cinfer-proxy 并归档，避免 CLI 产物被 GUI 构建链拖累。
+  release-cli:
+    name: Build cinfer-proxy ${{ matrix.target }}
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [ci, check_version]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest,   target: x86_64-pc-windows-msvc,    ext: zip }
+          - { os: ubuntu-22.04,     target: x86_64-unknown-linux-gnu,  ext: tar.gz }
+          - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, ext: tar.gz }
+          - { os: macos-latest,     target: aarch64-apple-darwin,      ext: tar.gz }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain + target
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: cli-${{ matrix.target }}
+
+      - name: Build cinfer-proxy
+        run: cargo build --release -p cinfer-proxy --no-default-features --target ${{ matrix.target }}
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object { $_.name -eq 'confidential-inference-client' } |
+            Select-Object -ExpandProperty version
+          $name = "cinfer-proxy-$version-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "target/${{ matrix.target }}/release/cinfer-proxy.exe" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content "dist/$name.zip.sha256"
+
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name=="confidential-inference-client") | .version')"
+          name="cinfer-proxy-${version}-${{ matrix.target }}"
+          mkdir -p dist
+          tar -C "target/${{ matrix.target }}/release" -czf "dist/$name.tar.gz" cinfer-proxy
+          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cinfer-proxy-${{ matrix.target }}
+          path: dist/*
+
+  # —— 发布：等 GUI 的 release job 建好 draft 后再统一上传，避免与其创建 release 的竞态 ——
+  release-cli-publish:
+    name: Publish cinfer-proxy artifacts
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [release, release-cli]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Upload archives and checksums to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ls -la dist
+          gh release upload "${{ github.ref_name }}" dist/* --clobber

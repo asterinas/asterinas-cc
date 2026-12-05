@@ -503,6 +503,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cinfer-proxy"
+version = "0.6.1"
+dependencies = [
+ "libc",
+ "pre-tng-proxy",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -584,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-agent"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "futures",
  "rpi-agent",
@@ -598,7 +609,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-chat"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -607,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-client"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
  "confidential-inference-agent",
@@ -623,12 +634,11 @@ dependencies = [
 
 [[package]]
 name = "confidential-inference-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "base64 0.22.1",
- "getrandom 0.4.3",
- "jiff 0.2.46",
  "libc",
+ "pre-tng-proxy",
  "reqwest 0.13.5",
  "rusqlite",
  "serde",
@@ -2543,10 +2553,11 @@ dependencies = [
 
 [[package]]
 name = "muda"
-version = "0.22.1"
+version = "0.22.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe2b1ef95ccb2983c8459d869337c0d5a9e2a2c52b32a994f185111cb59f9b52"
+checksum = "3e7609cfd65ff44fcff6158e8213370778297a978c1bc0633be63a79b8900a73"
 dependencies = [
+ "block2",
  "crossbeam-channel",
  "dpi",
  "gtk",
@@ -2556,6 +2567,7 @@ dependencies = [
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-foundation",
+ "objc2-ui-kit",
  "png",
  "serde",
  "thiserror 2.0.21",
@@ -3167,6 +3179,22 @@ name = "powerfmt"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4a6394b9e965e73d0a289ee54f589087e2c676aedf60885baf52c76b771e4958"
+
+[[package]]
+name = "pre-tng-proxy"
+version = "0.6.1"
+dependencies = [
+ "getrandom 0.4.3",
+ "jiff 0.2.46",
+ "libc",
+ "reqwest 0.13.5",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows-sys 0.60.2",
+]
 
 [[package]]
 name = "precomputed-hash"

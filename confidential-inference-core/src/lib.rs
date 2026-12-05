@@ -6,16 +6,19 @@
 //! - 契约 C：捕获子进程 stdout/stderr
 //!
 //! 本 crate 不链接任何 TNG 代码，纯逻辑可脱离 webview 单独编译与测试。
+//!
+//! pre-TNG 反向代理与缓存盐已迁至 `pre-tng-proxy`；这里重新导出其模块与常用类型，
+//! 保持既有引用路径（`confidential_inference_core::proxy::…` 等）不变。
 
-pub mod cache_salt;
 pub mod certificates;
 pub mod config;
 pub mod entry_ca;
 pub mod log;
 pub mod models;
 pub mod process;
-pub mod proxy;
 pub mod status;
+
+pub use pre_tng_proxy::{cache_salt, call_log, call_observer, proxy};
 
 pub use cache_salt::{
     CacheSaltHandle, CacheSaltMode, CacheSaltPolicy, DEFAULT_COUNT_THRESHOLD,
@@ -29,8 +32,8 @@ pub use config::{
 pub use log::BoundedLog;
 pub use models::{list_models, parse_model_list};
 pub use process::{ManagedChild, TngSupervisor, kill_group, spawn_managed};
-pub use proxy::{ProxyDiagnostics, ProxyDiagnosticsSnapshot, ProxyHandle, ProxyRoute, start_proxy};
+pub use proxy::{
+    ProxyDiagnostics, ProxyDiagnosticsSnapshot, ProxyHandle, ProxyRoute, start_proxy,
+    start_proxy_with_log,
+};
 pub use status::{StatusReport, fetch_status};
-
-pub mod call_log;
-pub mod call_observer;

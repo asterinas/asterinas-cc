@@ -1,9 +1,15 @@
 [workspace]
 resolver = "2"
-members = ["confidential-inference-core", "confidential-inference-chat", "confidential-inference-agent"]
+members = [
+  "pre-tng-proxy",
+  "cinfer-proxy",
+  "confidential-inference-core",
+  "confidential-inference-chat",
+  "confidential-inference-agent",
+]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 # Lowest toolchain the workspace builds on: tauri-plugin-dialog 2.9 and tauri-plugin-fs
 # declare 1.94, and the code uses edition 2024 let-chains plus `slice::as_chunks`.

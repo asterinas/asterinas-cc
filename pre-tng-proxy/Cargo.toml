@@ -1,0 +1,48 @@
+[package]
+name = "pre-tng-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Client-side pre-TNG reverse proxy: model path injection and cache_salt injection"
+
+[features]
+default = []
+# 本机调用日志（sqlite）。GUI 入口启用；`cinfer-proxy` 恒不启用——调用日志代码
+# 因此不参与 CLI 的编译，不存在运行时开关。
+call-log = ["dep:jiff", "dep:libc", "dep:rusqlite", "dep:windows-sys"]
+
+[dependencies]
+# 生成自动模式的 cache_salt（跨平台系统随机源）。
+getrandom = "0.4"
+# tz-system：本地时区；tzdb-zoneinfo：Unix 的 IANA 数据库；tzdb-bundle-platform：Windows 打包库。
+# 不启用 tzdb-concatenated——它只服务 Android 的 tzdata 读取路径。
+jiff = { version = "0.2", optional = true, default-features = false, features = [
+    "tz-system",
+    "tzdb-zoneinfo",
+    "tzdb-bundle-platform",
+] }
+# 模型发现直连 capi origin（`GET /v1/models` 例外分支）。
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rusqlite = { version = "0.31", optional = true, features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "time",
+    "io-util",
+    "net",
+    "sync",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+] }

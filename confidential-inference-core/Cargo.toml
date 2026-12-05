@@ -11,16 +11,8 @@ sha2 = "0.10"
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.31", features = ["bundled"] }
-# 生成自动模式的 cache_salt（跨平台系统随机源）。
-getrandom = "0.4"
-# tz-system：本地时区；tzdb-zoneinfo：Unix 的 IANA 数据库；tzdb-bundle-platform：Windows 打包库。
-# 不启用 tzdb-concatenated——它只服务 Android 的 tzdata 读取路径。
-jiff = { version = "0.2", default-features = false, features = [
-    "tz-system",
-    "tzdb-zoneinfo",
-    "tzdb-bundle-platform",
-] }
+# pre-TNG 反向代理与缓存盐（含本机调用日志）。GUI 入口需要调用日志，故启用 call-log。
+pre-tng-proxy = { path = "../pre-tng-proxy", features = ["call-log"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio = { version = "1", features = [
     "rt-multi-thread",
@@ -31,6 +23,10 @@ tokio = { version = "1", features = [
     "net",
     "sync",
 ] }
+
+[dev-dependencies]
+# 集成测试直接打开调用日志的 sqlite 文件做断言；运行时依赖里不再需要 rusqlite。
+rusqlite = { version = "0.31", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

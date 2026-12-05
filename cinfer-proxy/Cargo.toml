@@ -1,0 +1,43 @@
+[package]
+name = "cinfer-proxy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Standalone client-side pre-TNG reverse proxy without GUI"
+
+[lib]
+name = "cinfer_proxy"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cinfer-proxy"
+path = "src/main.rs"
+
+[dependencies]
+# 恒以 default-features = false 依赖：调用日志代码不参与本二进制的编译。
+pre-tng-proxy = { path = "../pre-tng-proxy", default-features = false }
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "io-util",
+    "time",
+    "sync",
+    "signal",
+] }
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = [
+    "rt-multi-thread",
+    "macros",
+    "net",
+    "io-util",
+    "time",
+    "sync",
+    "process",
+] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
