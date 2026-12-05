@@ -641,6 +641,8 @@ dependencies = [
  "pre-tng-proxy",
  "reqwest 0.13.5",
  "rusqlite",
+ "rustls-pki-types",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "sha2 0.10.9",
