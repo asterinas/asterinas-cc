@@ -26,8 +26,8 @@ pub use cache_salt::{
 };
 pub use config::{
     CLIENT_RVS_URL_FIELD, PrepareError, control_port, pick_free_port, pick_free_ports,
-    pick_launch_ports, prepare_config, prepare_launch, sanitize_user_config_for_tng,
-    validate_user_config, write_runtime_config,
+    pick_launch_ports, prepare_config, prepare_launch, render_runtime_config,
+    sanitize_user_config_for_tng, validate_user_config,
 };
 pub use log::BoundedLog;
 pub use models::{list_models, parse_model_list};

@@ -42,7 +42,7 @@ import {
   type CacheSaltSettings,
 } from "../cacheSaltConfig";
 
-const { model, serializeCurrent } = useTngConfig();
+const { model, rvsApiKey, serializeCurrent } = useTngConfig();
 const { apiKey } = useInferenceConfig();
 const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = useCacheSaltConfig();
 
@@ -531,6 +531,7 @@ watch(
 
     <RemoteAttestationServiceConfig
       v-model:value="model.rvsUrl"
+      v-model:api-key="rvsApiKey"
       :visible="showRemoteAttestationServiceConfig"
       :disabled="configLocked"
     />

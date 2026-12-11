@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::fmt;
 use std::io;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// 回环地址。控制面强制绑定于此，避免无鉴权接口暴露到外部网卡。
 const LOCALHOST: &str = "127.0.0.1";
@@ -683,12 +683,14 @@ pub fn control_port(config: &Value) -> Option<u16> {
     Some(n as u16)
 }
 
-/// 把收口后的配置以 pretty JSON 写入 `<dir>/tng-runtime.json`，返回写出路径。
-pub fn write_runtime_config(dir: &Path, config: &Value) -> io::Result<PathBuf> {
-    let path = dir.join("tng-runtime.json");
-    let pretty = serde_json::to_string_pretty(config).map_err(io::Error::other)?;
-    std::fs::write(&path, pretty)?;
-    Ok(path)
+/// Render the finalized config into the string passed to `tng launch --config-content`.
+///
+/// The client never persists the tng config: this content is only an input to
+/// `tng launch`, and writing it to disk would add an artifact whose lifecycle,
+/// permissions and cleanup all need maintenance, so it is passed to the child
+/// process as an argument instead.
+pub fn render_runtime_config(config: &Value) -> io::Result<String> {
+    serde_json::to_string(config).map_err(io::Error::other)
 }
 
 #[cfg(test)]
@@ -852,22 +854,19 @@ mod tests {
     }
 
     #[test]
-    fn write_runtime_config_creates_file_with_localhost() {
-        let dir = std::env::temp_dir().join(format!(
-            "confidential-inference-cfg-test-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+    fn render_runtime_config_returns_localhost_json_without_touching_disk() {
         let v = prepare_config(
             r#"{"control_interface":{"restful":{"host":"0.0.0.0","port":7}}}"#,
             7,
         )
         .unwrap();
-        let path = write_runtime_config(&dir, &v).unwrap();
-        let body = std::fs::read_to_string(&path).unwrap();
-        assert!(body.contains("\"127.0.0.1\""), "写盘内容: {body}");
-        assert!(body.contains("\"port\": 7"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let body = render_runtime_config(&v).unwrap();
+        assert!(body.contains("\"127.0.0.1\""), "渲染内容: {body}");
+        assert!(body.contains("\"port\":7"), "紧凑单行 JSON: {body}");
+        assert!(
+            !body.contains('\n'),
+            "不得包含换行，便于作为单个 argv: {body}"
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // 与 Tauri 后端的 invoke 封装 + 原生对话框（导入/导出取路径）。
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { CacheSaltSettings } from "./cacheSaltConfig";
+import { resumeSettingsCommit, suspendSettingsCommit } from "./dialogGuard";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 export interface StatusReport {
@@ -187,18 +188,40 @@ export async function listModels(port: number): Promise<string[]> {
   return invoke<string[]>("list_models", { port });
 }
 
+/**
+ * A native file dialog blurs the window on macOS, and that blur does not mean the user
+ * left settings. Suspend settings commits while it is open, so clicking import cannot
+ * blur and restart tng once with the old config.
+ */
+async function withDialogGuard<T>(run: () => Promise<T>): Promise<T> {
+  suspendSettingsCommit();
+  try {
+    return await run();
+  } finally {
+    resumeSettingsCommit();
+  }
+}
+
 /** 选择并保存 HTTPS 入口使用的公开 CA 文件。 */
 export async function pickAndImportEntryCa(): Promise<{ id: string; name: string } | null> {
-  const path = await openDialog({
-    multiple: false,
-    filters: [{ name: "CA 证书", extensions: ["pem", "crt", "cer", "der"] }],
-  });
+  const path = await withDialogGuard(() =>
+    openDialog({
+      multiple: false,
+      filters: [{ name: "CA 证书", extensions: ["pem", "crt", "cer", "der"] }],
+    }),
+  );
   if (typeof path !== "string") return null;
   return invoke("import_entry_ca", { path });
 }
 
-export async function launchTng(configJson: string, rvsUrl: string): Promise<number> {
-  return invoke<number>("launch_tng", { configJson, rvsUrl });
+/** Launch tng with the config plus the RVS URL and Key; the config is never persisted
+ * and the backend passes it through --config-content. */
+export async function launchTng(
+  configJson: string,
+  rvsUrl: string,
+  rvsApiKey: string,
+): Promise<number> {
+  return invoke<number>("launch_tng", { configJson, rvsUrl, rvsApiKey });
 }
 
 /** 客户端信息：版本（编译期 CARGO_PKG_VERSION）与操作系统（编译期平台常量）。 */
@@ -216,10 +239,12 @@ export function openDataDirectory(): Promise<void> {
 
 /** 原生"另存为"对话框，返回 TNG 日志目标路径或 null（取消）。 */
 export async function pickLogPath(): Promise<string | null> {
-  const p = await saveDialog({
-    filters: [{ name: "Log", extensions: ["log", "txt"] }],
-    defaultPath: "tng-gateway.log",
-  });
+  const p = await withDialogGuard(() =>
+    saveDialog({
+      filters: [{ name: "Log", extensions: ["log", "txt"] }],
+      defaultPath: "tng-gateway.log",
+    }),
+  );
   return p ?? null;
 }
 
@@ -230,18 +255,22 @@ export async function exportTngLog(path: string): Promise<void> {
 
 /** 原生"打开文件"对话框，返回所选路径或 null（取消）。 */
 export async function pickImportPath(): Promise<string | null> {
-  const p = await openDialog({
-    multiple: false,
-    filters: [{ name: "JSON", extensions: ["json"] }],
-  });
+  const p = await withDialogGuard(() =>
+    openDialog({
+      multiple: false,
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    }),
+  );
   return p ? (p as string) : null;
 }
 
 /** 原生"另存为"对话框，返回所选路径或 null（取消）。 */
 export async function pickExportPath(): Promise<string | null> {
-  const p = await saveDialog({
-    filters: [{ name: "JSON", extensions: ["json"] }],
-  });
+  const p = await withDialogGuard(() =>
+    saveDialog({
+      filters: [{ name: "JSON", extensions: ["json"] }],
+    }),
+  );
   return p ?? null;
 }
 
@@ -257,10 +286,12 @@ export async function exportConfig(path: string, json: string): Promise<void> {
 
 /** 原生“另存为”对话框，返回远程证明报告 JSON 目标路径或 null（取消）。 */
 export async function pickRemoteAttestationReportPath(): Promise<string | null> {
-  const p = await saveDialog({
-    filters: [{ name: "JSON", extensions: ["json"] }],
-    defaultPath: "remote-attestation-report.json",
-  });
+  const p = await withDialogGuard(() =>
+    saveDialog({
+      filters: [{ name: "JSON", extensions: ["json"] }],
+      defaultPath: "remote-attestation-report.json",
+    }),
+  );
   return p ?? null;
 }
 
@@ -308,6 +339,8 @@ export interface SettingsCachePayload {
     configJson: string;
     apiKey: string;
     rvsUrl: string;
+    /** RVS API Key; an empty string means `RVS_API_KEY` is not injected. */
+    rvsApiKey: string;
     cacheSalt: CacheSaltSettings;
   };
 }

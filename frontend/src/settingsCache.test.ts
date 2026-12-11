@@ -4,7 +4,7 @@ import {
   flushSettingsAndClose,
   parseSettingsCache,
 } from "./settingsCache";
-import { serialize } from "./configmodel";
+import { parse, serialize } from "./configmodel";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
 
@@ -34,6 +34,28 @@ describe("settings cache parsing", () => {
     expect(state.config).toEqual(defaultModel());
     expect(state.apiKey).toBe("");
     expect(state.rvsUrl).toBe(DEFAULT_RVS_URL);
+    expect(state.rvsApiKey).toBe("");
+  });
+
+  it("restores the cached RVS API Key", () => {
+    const state = parseSettingsCache({
+      schemaVersion: 1,
+      tng: { configJson: validConfig, rvsApiKey: "adm-cached" },
+    });
+    expect(state.rvsApiKey).toBe("adm-cached");
+  });
+
+  it("falls back to empty RVS API Key when it is missing or not a string", () => {
+    for (const rvsApiKey of [undefined, null, 42, { key: "x" }]) {
+      const state = parseSettingsCache({
+        schemaVersion: 1,
+        tng: { configJson: validConfig, rvsApiKey },
+      });
+      expect(state.rvsApiKey).toBe("");
+      // An invalid key does not affect restoring the other valid settings (the config is
+      // filled from the cache instead of falling back to the default template).
+      expect(state.config).toEqual(parse(validConfig).model);
+    }
   });
 
   it("restores the default RVS address when the cached value is missing or invalid", () => {
@@ -107,6 +129,7 @@ describe("settings cache parsing", () => {
       '{"add_ingress":[]}',
       "key",
       "https://private-rvs.example.com:8443",
+      "adm-rvs-key",
     );
     expect(snapshot).toEqual({
       schemaVersion: 1,
@@ -114,10 +137,17 @@ describe("settings cache parsing", () => {
         configJson: '{"add_ingress":[]}',
         apiKey: "key",
         rvsUrl: "https://private-rvs.example.com:8443",
+        rvsApiKey: "adm-rvs-key",
         cacheSalt: DEFAULT_CACHE_SALT,
       },
     });
-    expect(Object.keys(snapshot.tng)).toEqual(["configJson", "apiKey", "rvsUrl", "cacheSalt"]);
+    expect(Object.keys(snapshot.tng)).toEqual([
+      "configJson",
+      "apiKey",
+      "rvsUrl",
+      "rvsApiKey",
+      "cacheSalt",
+    ]);
     expect(JSON.stringify(snapshot)).not.toContain("prompt");
     expect(JSON.stringify(snapshot)).not.toContain('"model"');
     expect(JSON.stringify(snapshot)).not.toContain("control_interface");
@@ -134,7 +164,7 @@ describe("close flush", () => {
   it("continues closing after a successful flush", async () => {
     const flush = vi.fn().mockResolvedValue(undefined);
     const close = vi.fn().mockResolvedValue(undefined);
-    const snapshot = buildSettingsCacheSnapshot("{}", "key", DEFAULT_RVS_URL);
+    const snapshot = buildSettingsCacheSnapshot("{}", "key", DEFAULT_RVS_URL, "");
     await flushSettingsAndClose(snapshot, flush, close);
     expect(flush).toHaveBeenCalledWith(snapshot);
     expect(close).toHaveBeenCalledTimes(1);
@@ -145,7 +175,7 @@ describe("close flush", () => {
     const flush = vi.fn().mockRejectedValue(new Error("disk full"));
     const close = vi.fn().mockResolvedValue(undefined);
     await flushSettingsAndClose(
-      buildSettingsCacheSnapshot("secret-config", "secret-key", "secret-rvs"),
+      buildSettingsCacheSnapshot("secret-config", "secret-key", "secret-rvs", "secret-rvs-key"),
       flush,
       close,
     );
@@ -181,7 +211,7 @@ describe("cached domain normalization", () => {
 
 describe("实时盐不落盘", () => {
   it("快照只带盐配置字段，不携带任何实时盐值", () => {
-    const snapshot = buildSettingsCacheSnapshot("{}", "key", DEFAULT_RVS_URL, {
+    const snapshot = buildSettingsCacheSnapshot("{}", "key", DEFAULT_RVS_URL, "", {
       mode: "add",
       timerEnabled: true,
       refreshMinutes: 30,

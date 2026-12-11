@@ -4,15 +4,11 @@ use std::sync::Mutex as StdMutex;
 
 use serde_json::Value;
 use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides, Config};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager};
 
 use confidential_inference_core::call_log::{
     DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS, validate_retention_days,
 };
-use confidential_inference_core::config::apply_entry_cas;
-use confidential_inference_core::{sanitize_user_config_for_tng, write_runtime_config};
-
-use crate::state::AppState;
 
 /// 客户端信息：版本取自编译期 `CARGO_PKG_VERSION`、操作系统取自编译期平台常量
 /// （`std::env::consts::OS` 经友好名映射）。供设置页"客户端信息"展示，不写死。
@@ -287,26 +283,6 @@ pub(crate) fn flush_settings_cache(app: AppHandle, payload: Value) -> Result<(),
         .app_data_dir()
         .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
     write_settings_cache_snapshot(&dir, payload)
-}
-
-/// 仅保存 TNG 配置到磁盘（不 spawn）。
-#[tauri::command]
-pub(crate) async fn save_config(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    config_json: String,
-) -> Result<(), String> {
-    // 仅校验用户侧配置（不注入 control_interface.restful）——保存的配置对用户可见、不含管控端口
-    let mut validated = sanitize_user_config_for_tng(&config_json).map_err(|e| e.to_string())?;
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
-    std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-    apply_entry_cas(&mut validated, &dir).map_err(|e| e.to_string())?;
-    let _supervisor = state.supervisor.lock().await;
-    write_runtime_config(&dir, &validated).map_err(|e| format!("写 runtime 配置失败: {e}"))?;
-    Ok(())
 }
 
 #[cfg(test)]

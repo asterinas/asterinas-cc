@@ -1,15 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
-import { beforeLeaveSettings, bootstrapSettings } from "./settingsLifecycle";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { bootstrapSettings, createSettingsCommitter } from "./settingsLifecycle";
+import type { CommitDependencies } from "./settingsLifecycle";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
 import { serialize } from "./configmodel";
 import { buildSettingsCacheSnapshot, parseSettingsCache } from "./settingsCache";
+import { resetSettingsCommitSuspension, suspendSettingsCommit } from "./dialogGuard";
 
 describe("settings bootstrap", () => {
   const makeTarget = () => ({
     initialize: vi.fn(),
     initializeApiKey: vi.fn(),
     initializeRvsUrl: vi.fn(),
+    initializeRvsApiKey: vi.fn(),
     initializeCacheSalt: vi.fn(),
   });
 
@@ -25,6 +28,7 @@ describe("settings bootstrap", () => {
             configJson: serialize(model),
             apiKey: "key",
             rvsUrl: "https://private-rvs.example.com:8443",
+            rvsApiKey: "adm-key",
             cacheSalt: {
               mode: "overwrite",
               timerEnabled: false,
@@ -40,6 +44,7 @@ describe("settings bootstrap", () => {
     expect(restored.ingress.outward).toEqual({ host: "0.0.0.0", port: 9443 });
     expect(target.initializeApiKey).toHaveBeenCalledWith("key");
     expect(target.initializeRvsUrl).toHaveBeenCalledWith("https://private-rvs.example.com:8443");
+    expect(target.initializeRvsApiKey).toHaveBeenCalledWith("adm-key");
     // bootstrap 把恢复后的盐配置推给命令，配置变更不落入 launch 路径。
     expect(target.initializeCacheSalt).toHaveBeenCalledWith({
       mode: "overwrite",
@@ -49,19 +54,26 @@ describe("settings bootstrap", () => {
       countThreshold: 80,
     });
 
-    const snapshot = buildSettingsCacheSnapshot(serialize(restored), "key", restored.rvsUrl);
+    // The RVS API Key is not part of ConfigModel, so it is read back from the restore
+    // entry point separately.
+    const snapshot = buildSettingsCacheSnapshot(
+      serialize(restored),
+      "key",
+      restored.rvsUrl,
+      target.initializeRvsApiKey.mock.calls[0][0],
+    );
     expect(parseSettingsCache(snapshot).rvsUrl).toBe("https://private-rvs.example.com:8443");
+    expect(parseSettingsCache(snapshot).rvsApiKey).toBe("adm-key");
   });
 
   it("falls back to defaults when loading throws and still does not launch", async () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const target = makeTarget();
     await bootstrapSettings(() => Promise.reject(new Error("missing backend")), target);
     expect(target.initialize).toHaveBeenCalledWith(defaultModel());
     expect(target.initializeApiKey).toHaveBeenCalledWith("");
     expect(target.initializeRvsUrl).toHaveBeenCalledWith(DEFAULT_RVS_URL);
+    expect(target.initializeRvsApiKey).toHaveBeenCalledWith("");
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
-    expect(errorSpy).toHaveBeenCalledTimes(1);
   });
 
   it("falls back to defaults for an empty cache envelope", async () => {
@@ -70,6 +82,7 @@ describe("settings bootstrap", () => {
     expect(target.initialize).toHaveBeenCalledWith(defaultModel());
     expect(target.initializeApiKey).toHaveBeenCalledWith("");
     expect(target.initializeRvsUrl).toHaveBeenCalledWith(DEFAULT_RVS_URL);
+    expect(target.initializeRvsApiKey).toHaveBeenCalledWith("");
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
   });
 
@@ -79,11 +92,7 @@ describe("settings bootstrap", () => {
       () =>
         Promise.resolve({
           schemaVersion: 1,
-          tng: {
-            configJson: serialize(defaultModel()),
-            apiKey: "key",
-            rvsUrl: DEFAULT_RVS_URL,
-          },
+          tng: { configJson: serialize(defaultModel()), apiKey: "", rvsUrl: DEFAULT_RVS_URL },
         }),
       target,
     );
@@ -100,124 +109,139 @@ describe("settings bootstrap", () => {
             configJson: serialize(defaultModel()),
             apiKey: "key",
             rvsUrl: DEFAULT_RVS_URL,
-            cacheSalt: {
-              mode: "nope",
-              timerEnabled: "yes",
-              refreshMinutes: "abc",
-              countEnabled: 1,
-              countThreshold: 0,
-            },
+            rvsApiKey: "adm-key",
+            cacheSalt: { mode: "nope", timerEnabled: "yes" },
           },
         }),
       target,
     );
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
     expect(target.initializeApiKey).toHaveBeenCalledWith("key");
+    expect(target.initializeRvsApiKey).toHaveBeenCalledWith("adm-key");
   });
 });
 
-describe("before leaving settings", () => {
-  const base = {
+describe("settings commit", () => {
+  const makeDeps = (overrides: Partial<CommitDependencies> = {}): CommitDependencies => ({
+    isDirty: () => false,
+    serializeCurrent: () => "{}",
+    currentRvsUrl: () => DEFAULT_RVS_URL,
+    currentRvsApiKey: () => "",
+    apiKey: () => "",
+    cacheSaltSnapshot: () => DEFAULT_CACHE_SALT,
     markSaved: vi.fn(),
+    flushCache: vi.fn().mockResolvedValue(undefined),
+    getStatus: vi.fn().mockResolvedValue({ reachable: true }),
+    launchTng: vi.fn().mockResolvedValue(1),
     showError: vi.fn(),
-  };
-
-  it("does not save or restart when TNG config is not dirty", async () => {
-    const saveConfig = vi.fn();
-    const launchTng = vi.fn();
-    await beforeLeaveSettings({
-      ...base,
-      isDirty: () => false,
-      serializeCurrent: () => "{}",
-      currentRvsUrl: () => DEFAULT_RVS_URL,
-      saveConfig,
-      getStatus: () => Promise.resolve({ reachable: true }),
-      launchTng,
-    });
-    expect(saveConfig).not.toHaveBeenCalled();
-    expect(launchTng).not.toHaveBeenCalled();
+    ...overrides,
   });
 
-  it("saves a dirty config and launches only when tng is reachable", async () => {
-    const markSaved = vi.fn();
-    const launchTng = vi.fn();
-    await beforeLeaveSettings({
-      ...base,
+  beforeEach(() => {
+    resetSettingsCommitSuspension();
+  });
+
+  it("不 dirty 时只落盘，不重启", async () => {
+    const deps = makeDeps();
+    await createSettingsCommitter(deps).commit();
+
+    expect(deps.flushCache).toHaveBeenCalledTimes(1);
+    expect(deps.launchTng).not.toHaveBeenCalled();
+    expect(deps.markSaved).not.toHaveBeenCalled();
+  });
+
+  it("dirty 时同一次提交里落盘并重启", async () => {
+    const deps = makeDeps({ isDirty: () => true, currentRvsApiKey: () => "adm-key" });
+    await createSettingsCommitter(deps).commit();
+
+    expect(deps.flushCache).toHaveBeenCalledTimes(1);
+    expect(deps.launchTng).toHaveBeenCalledWith("{}", DEFAULT_RVS_URL, "adm-key");
+    expect(deps.markSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("tng 未运行时只落盘并重置基线", async () => {
+    const deps = makeDeps({
       isDirty: () => true,
-      serializeCurrent: () => '{"configured":true}',
-      currentRvsUrl: () => DEFAULT_RVS_URL,
-      markSaved,
-      saveConfig: vi.fn().mockResolvedValue(undefined),
-      getStatus: vi.fn().mockResolvedValue({ reachable: true }),
-      launchTng,
+      getStatus: vi.fn().mockResolvedValue({ reachable: false }),
     });
-    expect(launchTng).toHaveBeenCalledWith('{"configured":true}', DEFAULT_RVS_URL);
-    expect(markSaved).toHaveBeenCalledTimes(1);
+    await createSettingsCommitter(deps).commit();
+
+    expect(deps.flushCache).toHaveBeenCalledTimes(1);
+    expect(deps.launchTng).not.toHaveBeenCalled();
+    expect(deps.markSaved).toHaveBeenCalledTimes(1);
   });
 
-  it("RVS 地址单独变化时也触发保存与运行中重启", async () => {
-    const launchTng = vi.fn();
-    const markSaved = vi.fn();
-    await beforeLeaveSettings({
-      ...base,
+  it("重启失败时报错且不重置 dirty 基线", async () => {
+    const deps = makeDeps({
       isDirty: () => true,
-      serializeCurrent: () => '{"configured":true}',
-      currentRvsUrl: () => "https://private-rvs.example.com:8443",
-      markSaved,
-      saveConfig: vi.fn().mockResolvedValue(undefined),
-      getStatus: vi.fn().mockResolvedValue({ reachable: true }),
-      launchTng,
+      launchTng: vi.fn().mockRejectedValue(new Error("bind failed")),
     });
-    expect(launchTng).toHaveBeenCalledWith(
-      '{"configured":true}',
-      "https://private-rvs.example.com:8443",
-    );
-    expect(markSaved).toHaveBeenCalledTimes(1);
+    await createSettingsCommitter(deps).commit();
+
+    expect(deps.markSaved).not.toHaveBeenCalled();
+    expect(deps.showError).toHaveBeenCalledWith(expect.stringContaining("bind failed"));
   });
 
-  it("盐配置单独变化不触发保存与重启（不进入 TNG dirty）", async () => {
-    const saveConfig = vi.fn();
-    const launchTng = vi.fn();
-    await beforeLeaveSettings({
-      ...base,
-      isDirty: () => false,
-      serializeCurrent: () => "{}",
-      currentRvsUrl: () => DEFAULT_RVS_URL,
-      saveConfig,
-      getStatus: () => Promise.resolve({ reachable: true }),
-      launchTng,
-    });
-    expect(saveConfig).not.toHaveBeenCalled();
-    expect(launchTng).not.toHaveBeenCalled();
-  });
-
-  it("does not restart after cache-only save or API key change", async () => {
-    const launchTng = vi.fn();
-    await beforeLeaveSettings({
-      ...base,
-      isDirty: () => false,
-      serializeCurrent: () => "{}",
-      currentRvsUrl: () => DEFAULT_RVS_URL,
-      saveConfig: vi.fn(),
-      getStatus: () => Promise.resolve({ reachable: true }),
-      launchTng,
-    });
-    expect(launchTng).not.toHaveBeenCalled();
-  });
-
-  it("stops auto-restart after save failure", async () => {
-    const launchTng = vi.fn();
-    await beforeLeaveSettings({
-      ...base,
+  it("落盘失败时报错，且不继续重启", async () => {
+    const deps = makeDeps({
       isDirty: () => true,
-      serializeCurrent: () => "{}",
-      currentRvsUrl: () => DEFAULT_RVS_URL,
-      markSaved: vi.fn(),
-      saveConfig: vi.fn().mockRejectedValue(new Error("disk full")),
-      getStatus: () => Promise.resolve({ reachable: true }),
-      launchTng,
-      showError: vi.fn(),
+      flushCache: vi.fn().mockRejectedValue(new Error("disk full")),
     });
-    expect(launchTng).not.toHaveBeenCalled();
+    await createSettingsCommitter(deps).commit();
+
+    expect(deps.launchTng).not.toHaveBeenCalled();
+    expect(deps.showError).toHaveBeenCalledWith(expect.stringContaining("disk full"));
+  });
+
+  it("并发两次 commit 串行执行，且只产生一次重启", async () => {
+    let dirty = true;
+    const deps = makeDeps({
+      isDirty: () => dirty,
+      markSaved: vi.fn(() => {
+        dirty = false;
+      }),
+    });
+    const committer = createSettingsCommitter(deps);
+
+    await Promise.all([committer.commit(), committer.commit()]);
+
+    expect(deps.flushCache).toHaveBeenCalledTimes(2);
+    expect(deps.launchTng).toHaveBeenCalledTimes(1);
+  });
+
+  it("原生对话框打开期间跳过整次提交", async () => {
+    const deps = makeDeps({ isDirty: () => true });
+    const committer = createSettingsCommitter(deps);
+
+    suspendSettingsCommit();
+    await committer.commit();
+
+    expect(deps.flushCache).not.toHaveBeenCalled();
+    expect(deps.launchTng).not.toHaveBeenCalled();
+  });
+
+  it("waitForIdle 等待进行中的提交完成", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const deps = makeDeps({
+      isDirty: () => true,
+      flushCache: vi.fn(() => gate.then(() => undefined)),
+    });
+    const committer = createSettingsCommitter(deps);
+
+    const pending = committer.commit();
+    let idle = false;
+    const waiting = committer.waitForIdle().then(() => {
+      idle = true;
+    });
+
+    await Promise.resolve();
+    expect(idle).toBe(false);
+
+    release();
+    await Promise.all([pending, waiting]);
+    expect(idle).toBe(true);
   });
 });

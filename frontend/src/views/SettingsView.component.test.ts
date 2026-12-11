@@ -288,6 +288,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     const remotePort = wrapper.find('input[placeholder="远端端口（可留空）"]');
     const outwardPort = wrapper.find('input[placeholder="端口（必填）"]');
     const rvsUrl = wrapper.find('input[placeholder="https://rvs.cloud.misuan.com"]');
+    const rvsApiKey = wrapper.find('input[placeholder="请输入 RVS API Key"]');
     const rawJson = wrapper.find("textarea.json-editor");
     const applyRaw = buttonByText(wrapper, "应用回填表单");
 
@@ -299,6 +300,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     expect((remotePort.element as HTMLInputElement).disabled).toBe(true);
     expect((outwardPort.element as HTMLInputElement).disabled).toBe(true);
     expect((rvsUrl.element as HTMLInputElement).disabled).toBe(true);
+    expect((rvsApiKey.element as HTMLInputElement).disabled).toBe(true);
     expect((rawJson.element as HTMLTextAreaElement).disabled).toBe(true);
     expect(applyRaw!.attributes("disabled")).toBeDefined();
     wrapper.unmount();
@@ -317,6 +319,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     const remotePort = wrapper.find('input[placeholder="远端端口（可留空）"]');
     const outwardPort = wrapper.find('input[placeholder="端口（必填）"]');
     const rvsUrl = wrapper.find('input[placeholder="https://rvs.cloud.misuan.com"]');
+    const rvsApiKey = wrapper.find('input[placeholder="请输入 RVS API Key"]');
     const rawJson = wrapper.find("textarea.json-editor");
     const applyRaw = buttonByText(wrapper, "应用回填表单");
 
@@ -327,8 +330,29 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     expect((remotePort.element as HTMLInputElement).disabled).toBe(false);
     expect((outwardPort.element as HTMLInputElement).disabled).toBe(false);
     expect((rvsUrl.element as HTMLInputElement).disabled).toBe(false);
+    expect((rvsApiKey.element as HTMLInputElement).disabled).toBe(false);
     expect((rawJson.element as HTMLTextAreaElement).disabled).toBe(false);
     expect(applyRaw!.attributes("disabled")).toBeUndefined();
+    wrapper.unmount();
+  });
+
+  it("关闭远程证明后不再渲染 RVS API Key 输入，但已填值仍留在模型中", async () => {
+    const wrapper = await mountView();
+    await wrapper.get('[aria-label="锁定 TNG 配置"]').trigger("click");
+    await nextTick();
+
+    const { rvsApiKey } = useTngConfig();
+    rvsApiKey.value = "adm-kept";
+    expect(wrapper.find('input[placeholder="请输入 RVS API Key"]').exists()).toBe(true);
+
+    await wrapper.get('[aria-label="远程证明"]').trigger("click");
+    await nextTick();
+
+    expect(wrapper.text()).not.toContain("远程证明服务配置");
+    expect(wrapper.find('input[placeholder="请输入 RVS API Key"]').exists()).toBe(false);
+    // Turning RA off only affects rendering: committed values are kept so they can be
+    // restored when RA is turned on again.
+    expect(rvsApiKey.value).toBe("adm-kept");
     wrapper.unmount();
   });
 

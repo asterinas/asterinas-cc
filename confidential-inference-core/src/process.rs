@@ -260,32 +260,55 @@ impl TngSupervisor {
     #[cfg(not(unix))]
     fn ensure_executable(&self, _bin: &str) {}
 
-    /// 构造 `tng launch -c <config_file>` 命令（不传 --log-file，使 tng 日志走 stdout →
-    /// 被 get_output 捕获 → UI 可见；可单测）。RA 启动必须携带 RVS 地址；
-    /// 非 RA 启动不得注入 `RATS_TEE_VERIFIER_URL`。
+    /// Build the `tng launch --config-content <json>` command (no `--log-file`, so tng
+    /// logs go to stdout, are captured by `get_output` and stay visible in the UI; kept
+    /// unit-testable). The config is never persisted and is handed to the child process
+    /// directly. An RA launch must carry the RVS URL; a non-RA launch must not inject
+    /// `RATS_TEE_VERIFIER_URL`.
+    ///
+    /// The child environment is cleared as a whole first and then filled with whitelisted
+    /// entries only: parent variables (`RVS_API_KEY`, `HTTPS_PROXY`, `RV_CACHE_RA_KEY`, ...)
+    /// are never forwarded, which rules out input paths the GUI cannot see.
     fn build_command(
         &self,
         bin: &str,
-        config_file: &Path,
+        config_content: &str,
         ra_required: bool,
         rvs_url: Option<&str>,
+        rvs_api_key: Option<&str>,
         evidence_ca: Option<&Path>,
     ) -> std::process::Command {
         let mut c = std::process::Command::new(bin);
-        c.arg("launch")
-            .arg("-c")
-            .arg(config_file)
-            .env("RUST_LOG", &self.rust_log)
-            .env_remove("TEE_USER_SDK_EVIDENCE_CA_FILE")
-            .env_remove("TEE_USER_SDK_EVIDENCE_CA_PEM");
+        c.arg("launch").arg("--config-content").arg(config_content);
+        self.apply_child_env(&mut c, ra_required, rvs_url, rvs_api_key, evidence_ca);
+        c
+    }
+
+    /// Child process environment: clear everything first, then inject the whitelist.
+    ///
+    /// `env_clear()` must run before every `env()` call, because it also wipes the
+    /// variables added so far. Parent variables outside the whitelist (`RV_CACHE_RA_KEY`,
+    /// `HTTPS_PROXY`, `ITA_API_KEY`, ...) therefore never reach the child; a blank
+    /// `RVS_API_KEY` is not injected at all.
+    fn apply_child_env(
+        &self,
+        c: &mut std::process::Command,
+        ra_required: bool,
+        rvs_url: Option<&str>,
+        rvs_api_key: Option<&str>,
+        evidence_ca: Option<&Path>,
+    ) {
+        c.env_clear().env("RUST_LOG", &self.rust_log);
         if ra_required {
             let rvs_url = rvs_url.expect("launch 已保证 RA 启动携带 RVS 地址");
             c.env("RATS_TEE_VERIFIER_URL", rvs_url);
+            if let Some(key) = rvs_api_key.map(str::trim).filter(|key| !key.is_empty()) {
+                c.env("RVS_API_KEY", key);
+            }
             if let Some(path) = evidence_ca {
                 c.env("TEE_USER_SDK_EVIDENCE_CA_FILE", path);
             }
         }
-        c
     }
 
     /// 先杀旧进程（若有），再拉起新进程。`ra_required` 决定用哪套 bin（远程证明
@@ -293,9 +316,10 @@ impl TngSupervisor {
     /// 且不注入 RVS 环境变量。返回新子进程 pid。
     pub async fn launch(
         &mut self,
-        config_file: &Path,
+        config_content: &str,
         ra_required: bool,
         rvs_url: Option<&str>,
+        rvs_api_key: Option<&str>,
         evidence_ca: Option<&Path>,
     ) -> io::Result<u32> {
         // 选定 bin 必须先于 kill：RA 开而 RA 版缺失时报错返回、不误杀现有会话。
@@ -318,12 +342,22 @@ impl TngSupervisor {
         self.kill_current().await?;
         // Readers can still drain logs from the previous child after it exits.
         self.log = Arc::new(Mutex::new(BoundedLog::new(self.log_cap)));
+        // The config is no longer persisted, so record what this launch actually passed
+        // to tng in the process log to keep it diagnosable.
+        // The content carries no credentials (the RVS API Key travels only through the
+        // environment), so logging it is safe.
+        if let Ok(mut g) = self.log.lock() {
+            g.push(format!(
+                "tng 启动配置（--config-content）：{config_content}"
+            ));
+        }
         self.ensure_executable(&bin);
         let cmd = TokioCommand::from(self.build_command(
             &bin,
-            config_file,
+            config_content,
             ra_required,
             rvs_url,
+            rvs_api_key,
             evidence_ca,
         ));
         let m = spawn_managed(cmd, self.log.clone()).await?;
@@ -473,20 +507,16 @@ mod tests {
     #[test]
     fn build_command_args_are_correct() {
         let sup = TngSupervisor::new("tng-nora", None, 64);
-        let cmd = sup.build_command(
-            "tng-nora",
-            Path::new("/tmp/tng-runtime.json"),
-            false,
-            None,
-            None,
-        );
+        let cmd = sup.build_command("tng-nora", r#"{"a":1}"#, false, None, None, None);
         assert_eq!(cmd.get_program(), OsStr::new("tng-nora"));
+        // Exact equality also proves there is no `-c` and no `--config-file`: the config
+        // only travels through --config-content.
         assert_eq!(
             cmd.get_args().collect::<Vec<_>>(),
             vec![
                 OsStr::new("launch"),
-                OsStr::new("-c"),
-                Path::new("/tmp/tng-runtime.json").as_os_str(),
+                OsStr::new("--config-content"),
+                OsStr::new(r#"{"a":1}"#),
             ]
         );
     }
@@ -497,26 +527,14 @@ mod tests {
         const RVS_URL: &str = "https://private-rvs.example.com:8443";
         const RVS_ENV: &str = "RATS_TEE_VERIFIER_URL";
 
-        let ra_cmd = sup.build_command(
-            "tng-ra",
-            Path::new("/tmp/tng-runtime.json"),
-            true,
-            Some(RVS_URL),
-            None,
-        );
+        let ra_cmd = sup.build_command("tng-ra", "{}", true, Some(RVS_URL), None, None);
         let ra_value = ra_cmd
             .get_envs()
             .find(|(key, _)| *key == OsStr::new(RVS_ENV))
             .and_then(|(_, value)| value);
         assert_eq!(ra_value, Some(OsStr::new(RVS_URL)));
 
-        let nora_cmd = sup.build_command(
-            "tng-nora",
-            Path::new("/tmp/tng-runtime.json"),
-            false,
-            Some(RVS_URL),
-            None,
-        );
+        let nora_cmd = sup.build_command("tng-nora", "{}", false, Some(RVS_URL), None, None);
         assert!(
             nora_cmd
                 .get_envs()
@@ -528,7 +546,7 @@ mod tests {
     #[test]
     fn build_command_passes_managed_evidence_ca_only_to_ra_child() {
         let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
-        let config = Path::new("runtime.json");
+        let config = "{}";
         let path = Path::new("/Application Support/certificates/cfca/original");
         let rvs = Some("https://rvs.example.com");
         for (ra_required, managed, expected) in [
@@ -536,16 +554,89 @@ mod tests {
             (false, Some(path), None),
             (true, None, None),
         ] {
-            let cmd = sup.build_command("tng", config, ra_required, rvs, managed);
+            let cmd = sup.build_command("tng", config, ra_required, rvs, None, managed);
             let actual = cmd
                 .get_envs()
                 .find(|(key, _)| *key == OsStr::new("TEE_USER_SDK_EVIDENCE_CA_FILE"))
                 .map(|(_, value)| value);
-            assert_eq!(actual, Some(expected));
-            assert!(cmd.get_envs().any(|(key, value)| {
-                key == OsStr::new("TEE_USER_SDK_EVIDENCE_CA_PEM") && value.is_none()
-            }));
+            // After env_clear an uninjected key is absent rather than removed, so flatten
+            // normalizes both cases.
+            assert_eq!(actual.flatten(), expected);
+            // The environment is cleared as a whole: the parent PEM variable cannot reach the
+            // child in any form.
+            assert!(
+                cmd.get_envs()
+                    .all(|(key, _)| key != OsStr::new("TEE_USER_SDK_EVIDENCE_CA_PEM"))
+            );
         }
+    }
+
+    /// Prove the environment is cleared using the real output of the `env` command: the
+    /// test process itself carries PATH/HOME, and if `env_clear()` stopped working those
+    /// variables would show up in the output.
+    #[cfg(unix)]
+    #[test]
+    fn child_env_is_cleared_to_whitelist_only() {
+        let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
+        // Invoke the env executable directly so the shell cannot inject PWD/SHLVL/_ and
+        // disturb the assertions.
+        let mut cmd = std::process::Command::new("env");
+        sup.apply_child_env(
+            &mut cmd,
+            true,
+            Some("https://rvs.example.com"),
+            Some("  adm-key  "),
+            None,
+        );
+        let output = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut names: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.split('=').next())
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            vec!["RATS_TEE_VERIFIER_URL", "RUST_LOG", "RVS_API_KEY"],
+            "子进程环境应恰为白名单项: {text}"
+        );
+        assert!(text.contains("RVS_API_KEY=adm-key"), "值应被 trim: {text}");
+        assert!(!text.contains("PATH="), "父进程 PATH 不得透传: {text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn child_env_omits_empty_rvs_api_key_and_ra_vars_when_not_required() {
+        let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
+
+        let mut ra = std::process::Command::new("env");
+        sup.apply_child_env(
+            &mut ra,
+            true,
+            Some("https://rvs.example.com"),
+            Some("   "),
+            None,
+        );
+        let ra_text = String::from_utf8_lossy(&ra.output().unwrap().stdout).into_owned();
+        assert!(
+            !ra_text.contains("RVS_API_KEY"),
+            "空白 Key 不得注入: {ra_text}"
+        );
+
+        let mut nora = std::process::Command::new("env");
+        sup.apply_child_env(
+            &mut nora,
+            false,
+            Some("https://rvs.example.com"),
+            Some("adm-key"),
+            None,
+        );
+        let nora_text = String::from_utf8_lossy(&nora.output().unwrap().stdout).into_owned();
+        assert_eq!(
+            nora_text.trim(),
+            "RUST_LOG=info",
+            "RA 关时只应有 RUST_LOG: {nora_text}"
+        );
     }
 
     #[cfg(unix)]
@@ -560,9 +651,10 @@ mod tests {
         .unwrap();
         let mut sup = TngSupervisor::new("tng-nora", Some(binary.to_str().unwrap().into()), 64);
         sup.launch(
-            Path::new("runtime.json"),
+            "{}",
             true,
             Some("https://rvs.example.com"),
+            None,
             Some(&dir.path().join("external CA")),
         )
         .await
@@ -576,14 +668,11 @@ mod tests {
     #[tokio::test]
     async fn launch_rejects_missing_or_empty_rvs_url_for_ra() {
         let mut sup = TngSupervisor::new("tng-nora", Some("true".into()), 64);
-        let missing = sup
-            .launch(Path::new("/tmp/tng-runtime.json"), true, None, None)
-            .await
-            .unwrap_err();
+        let missing = sup.launch("{}", true, None, None, None).await.unwrap_err();
         assert!(missing.to_string().contains("RVS 地址"));
 
         let empty = sup
-            .launch(Path::new("/tmp/tng-runtime.json"), true, Some("  "), None)
+            .launch("{}", true, Some("  "), None, None)
             .await
             .unwrap_err();
         assert!(empty.to_string().contains("不能为空"));
@@ -600,12 +689,7 @@ mod tests {
     async fn launch_fails_fast_when_ra_required_without_ra_bin() {
         let mut sup = TngSupervisor::new("tng-nora", None, 64);
         let err = sup
-            .launch(
-                Path::new("/tmp/tng-runtime.json"),
-                true,
-                Some("https://rvs.cloud.misuan.com:9443"),
-                None,
-            )
+            .launch("{}", true, Some("https://rvs.cloud.misuan.com:9443"), None, None)
             .await
             .unwrap_err();
         let msg = err.to_string();
@@ -620,9 +704,10 @@ mod tests {
         let mut sup =
             TngSupervisor::new("definitely-missing-tng-nora", Some("true".to_string()), 64);
         sup.launch(
-            Path::new("/tmp/tng-runtime.json"),
+            "{}",
             true,
             Some("https://private-rvs.example.com:8443"),
+            None,
             None,
         )
         .await
@@ -631,10 +716,26 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn launch_records_passed_config_in_process_log() {
+        // The config is no longer persisted, so the log is the only place that confirms
+        // afterwards what the last launch passed.
+        let mut sup = TngSupervisor::new("true", None, 64);
+        sup.launch(r#"{"add_ingress":[]}"#, false, None, None, None)
+            .await
+            .unwrap();
+        let snapshot = sup.log_snapshot().join("\n");
+        assert!(
+            snapshot.contains(r#"{"add_ingress":[]}"#),
+            "进程日志应包含本次传入的配置: {snapshot}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn launch_selects_nora_bin_when_ra_not_required() {
         // RA bin 缺失也不影响 RA 关时的启动：普通版仍可 launch。
         let mut sup = TngSupervisor::new("true", None, 64);
-        sup.launch(Path::new("/tmp/tng-runtime.json"), false, None, None)
+        sup.launch("{}", false, None, None, None)
             .await
             .expect("RA 关时应使用普通版二进制启动");
         assert!(sup.is_running() || !sup.is_running()); // true 立即退出，仅确认无 panic

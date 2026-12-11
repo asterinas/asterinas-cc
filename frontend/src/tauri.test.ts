@@ -17,11 +17,32 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 const {
   exportRemoteAttestationReport,
+  launchTng,
   pickRemoteAttestationReportPath,
   runAgentMessage,
   sendInferenceStream,
   stopInferenceStream,
 } = await import("./tauri");
+
+describe("launch tng wrapper", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("passes config, RVS address and RVS API Key in that order", async () => {
+    invokeMock.mockResolvedValue(1234);
+
+    await expect(
+      launchTng('{"add_ingress":[]}', "https://rvs.example.com", "adm-key"),
+    ).resolves.toBe(1234);
+
+    expect(invokeMock).toHaveBeenCalledWith("launch_tng", {
+      configJson: '{"add_ingress":[]}',
+      rvsUrl: "https://rvs.example.com",
+      rvsApiKey: "adm-key",
+    });
+  });
+});
 
 describe("remote attestation report Tauri wrappers", () => {
   beforeEach(() => {

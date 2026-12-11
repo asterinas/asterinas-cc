@@ -284,9 +284,9 @@ model:
 
 ### 5.3 TNG 配置
 
-结构化编辑与原始 JSON 双向同步，供高级编辑和未结构化字段兜底。区域不提供手动保存按钮；用户切出设置视图时自动保存变更，运行中则自动重启，成功时静默。API Key 不计入配置变更，只作为会话内凭据。
+结构化编辑与原始 JSON 双向同步，供高级编辑和未结构化字段兜底。区域不提供手动保存按钮；设置变更在三个时机统一提交一次——离开设置视图、主窗口失焦、关闭窗口：先把设置写入 `settings-cache.json`，若 TNG 配置或 RVS API Key 有变化且 tng 正在运行，则在同一次提交里重启 tng，成功时静默。原生文件对话框打开期间的那次失焦不触发提交。tng 配置本身不落盘为文件，只在启动时以 `--config-content` 传给子进程。推理 API Key 与缓存盐配置不计入重启判定，但仍随同一次提交持久化。
 
-- 配置锁定：导入 JSON、导出 JSON 按钮左侧提供锁定 toggle，默认开启。锁定时，远程证明开关、参考值服务地址、远端类型、远端字段、本机绑定、端口输入、原始 JSON 文本框和“应用回填表单”按钮均不可交互；关闭锁定后恢复可编辑。锁定 toggle、导入 JSON、导出 JSON、状态卡与远端证明报告导出不受锁定影响；锁定状态不写入 TNG 配置 JSON 或设置缓存。
+- 配置锁定：导入 JSON、导出 JSON 按钮左侧提供锁定 toggle，默认开启。锁定时，远程证明开关、参考值服务地址、RVS API Key、远端类型、远端字段、本机绑定、端口输入、原始 JSON 文本框和“应用回填表单”按钮均不可交互；关闭锁定后恢复可编辑。锁定 toggle、导入 JSON、导出 JSON、状态卡与远端证明报告导出不受锁定影响；锁定状态不写入 TNG 配置 JSON 或设置缓存。
 - 结构化（客户端 ingress 锁定 OHTTP 形态，不承载 egress）：
   - 只支持一个入口配置：设置页不展示 `add_ingress` 管理层级、不提供新增或删除 ingress 操作；导出与应用配置时仍序列化为 TNG 兼容的单元素 `add_ingress` 数组。导入、原始 JSON 回填或设置缓存恢复时仅保留第一条可识别的端点映射 / 域名代理配置，多余条目被丢弃并提示；没有可识别 ingress 时回退默认配置。
   - control_interface 的管控端口（restful 子段）由客户端在拉起 tng 时自动选取空闲回环端口并注入、对用户不暴露；配置页不提供其控件。
@@ -307,10 +307,13 @@ model:
   - 远程证明开关表示是否启用远程证明（ra）：开启（ra=on/`no_ra=false`）时固定序列化 `verify.model=passport`、`verify.as_provider=tpm`；关闭（`no_ra=true`）时仅序列化 `"no_ra": true`。结构化界面不提供远程证明参数编辑控件，也不渲染独立远程证明内容行。
   - 不提供 `add_egress` 结构化控件——客户端不承载 egress。
   - 未结构化字段（RA `attest` 等）由全局原始 JSON 视图兜底。
-- 远程证明服务配置：当前 ingress 开启远程证明时，TNG 配置内容下方展示标题为“远程证明服务配置”的配置块，提供全局可编辑的“参考值服务地址”；入口关闭远程证明时不展示该配置块，已有地址仍保留在设置缓存中供下次开启时恢复。界面不展示环境变量、设置缓存或 TNG 配置 JSON 的实现说明。
+- 远程证明服务配置：当前 ingress 开启远程证明时，TNG 配置内容下方展示标题为“远程证明服务配置”的配置块，自上而下提供全局可编辑的“参考值服务地址”与“RVS API Key”；入口关闭远程证明时不展示该配置块，已有地址与 Key 仍保留在设置缓存中供下次开启时恢复。界面不展示环境变量、设置缓存或 TNG 配置 JSON 的实现说明。
   - 参考值服务地址首次启动或设置缓存缺失/无效时预填 `https://rvs.cloud.misuan.com`；导入、回填或有效设置缓存中的显式值优先，不会被默认值覆盖。即使配置 JSON 缓存损坏，独立缓存中的有效地址也会保留。
-  - 参考值服务地址属于 TNG 配置状态，受配置锁定 toggle 控制；修改后与设置页其他 TNG 配置一起在离开设置时自动保存，若 tng 正在运行则自动重启。
-  - 启动或重启远程证明版 tng 时，GUI 把当前地址写入子进程环境变量 `RATS_TEE_VERIFIER_URL`，保证进程使用的地址与界面提交值一致。该地址不写入 `tng-runtime.json` 的 TNG 配置 schema。
+  - RVS API Key 与推理 API Key 的控件效果一致：默认遮盖、带前置凭据图标、禁用自动大写与自动更正；首次启动或缓存缺失时为空。它只保存在 `settings-cache.json` 的 `tng.rvsApiKey`，不写入 TNG 配置 JSON、不随导入导出 JSON 分发。
+  - 两者都属于需要重启 tng 才生效的设置，受配置锁定 toggle 控制；修改后在提交时机（离开设置、窗口失焦、关闭窗口）随同一次提交重启 tng。
+  - 启动或重启远程证明版 tng 时，GUI 把当前地址写入子进程环境变量 `RATS_TEE_VERIFIER_URL`，并在 Key 非空时写入 `RVS_API_KEY`，保证进程使用的值与界面提交值一致；Key 为空时不注入该变量。两者都不进入 TNG 配置 schema。
+  - tng 子进程以清空继承环境的方式启动，只注入 `RUST_LOG`、`RATS_TEE_VERIFIER_URL`、`RVS_API_KEY`、`TEE_USER_SDK_EVIDENCE_CA_FILE`；父进程环境不会透传。租户 ID 使用 tng 内置默认值。
+  - 因此 GUI 不提供也不支持以下环境变量：`RV_CACHE_RA_KEY`（rv-cache 模式）、`ITA_API_KEY`（Intel Trust Authority 证明）、`TEE_USER_SDK_LIB`（外部 SDK 库）、`RATS_TEE_VERIFIER_CA`（CoRIM 信任锚）、以及 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`/`NO_PROXY` 等代理变量。把这些能力当作必需项的部署需直接使用 tng CLI，而不是本客户端。
 - 原始 JSON：直接编辑整份配置，点击“应用回填表单”后同步到结构化控件；非法 JSON 或非法端口不会破坏表单状态，且该文本框与回填按钮都受配置锁定控制。RA 开启条目的自定义 `verify.model` / `verify.as_provider` 不作为可编辑状态保留，回填和下一次序列化都会统一为默认值。回填仅保留第一条可识别 ingress，`http_proxy.dst_filters.domain` 会扣除首尾空白，避免隐藏空白留在结构化状态或下一次序列化结果中。
 - 导入/导出 JSON：通过原生文件对话框导入或导出配置，两个按钮不受配置锁定影响；导出的 `add_ingress` 始终是仅含一个元素的二进制兼容数组。导入会丢弃文件中的 `add_egress`、ingress 的自定义 `ohttp`（由锁定值替代），仅接受端点映射 / 域名代理两种底层形态，且只保留第一条 ingress，其余条目提示后丢弃。RA 开启条目导入后固定序列化为默认 `verify`；RA 关闭条目仍序列化 `"no_ra": true`。导入时域名代理的 `dst_filters.domain` 同样扣除首尾空白，`https://` / `http://` 前缀语义保持不变；设置缓存恢复沿用同一规范化。显式 `port: 0` 或越界端口会被拒绝；域名代理删除 `port` 字段则表示不限定目标端口。
 
