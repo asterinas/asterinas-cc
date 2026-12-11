@@ -99,7 +99,6 @@ pub fn run() {
             commands::settings::flush_settings_cache,
             commands::call_log::get_call_log_cleanup_settings,
             commands::call_log::save_call_log_cleanup_settings,
-            commands::settings::save_config,
             commands::inference::send_inference_stream,
             commands::inference::run_agent_message,
             commands::inference::stop_inference_stream,

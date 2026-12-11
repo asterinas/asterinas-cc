@@ -12,7 +12,7 @@ import IngressStateCard from "../components/IngressStateCard.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import IngressInfoCard from "../components/IngressInfoCard.vue";
 
-const { serializeCurrent, model } = useTngConfig();
+const { serializeCurrent, model, rvsApiKey } = useTngConfig();
 const { statusReport, outputLines, states, tngRunning, pollError, ingressKeys } = useIngressState();
 const gatewayViews = computed(() => deriveGatewayStateViews(states.value));
 const launching = ref(false);
@@ -49,7 +49,7 @@ async function onToggle() {
     }
   } else {
     try {
-      await launchTng(serializeCurrent(), model.value.rvsUrl);
+      await launchTng(serializeCurrent(), model.value.rvsUrl, rvsApiKey.value);
       message.success("已启动 tng");
     } catch (e) {
       message.error("启动失败: " + String(e));

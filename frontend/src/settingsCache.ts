@@ -1,4 +1,5 @@
-// 设置页跨会话缓存：只快照“已提交”的结构化模型、API Key、RVS 地址与缓存盐配置。
+// Cross-session settings cache: snapshot only the committed structured model, API Key,
+// RVS URL and Key, and cache salt settings.
 // 未应用原始 JSON 文本、推理 model/prompt 绝不在这里出现。
 import { parse } from "./configmodel";
 import { DEFAULT_RVS_URL, defaultModel, type ConfigModel } from "./formspec";
@@ -9,6 +10,7 @@ export interface SettingsState {
   config: ConfigModel;
   apiKey: string;
   rvsUrl: string;
+  rvsApiKey: string;
   cacheSalt: CacheSaltSettings;
 }
 
@@ -16,10 +18,17 @@ function restoredRvsUrl(value: unknown): string {
   return typeof value === "string" && value.trim() !== "" ? value : DEFAULT_RVS_URL;
 }
 
+/** The RVS API Key has no default: missing or invalid falls back to an empty string
+ * (the variable is not injected). */
+function restoredRvsApiKey(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 export function buildSettingsCacheSnapshot(
   configJson: string,
   apiKey: string,
   rvsUrl: string,
+  rvsApiKey: string,
   cacheSalt: CacheSaltSettings = DEFAULT_CACHE_SALT,
 ): SettingsCachePayload {
   return {
@@ -28,6 +37,7 @@ export function buildSettingsCacheSnapshot(
       configJson,
       apiKey,
       rvsUrl,
+      rvsApiKey,
       cacheSalt: { ...cacheSalt },
     },
   };
@@ -41,6 +51,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       configJson?: unknown;
       apiKey?: unknown;
       rvsUrl?: unknown;
+      rvsApiKey?: unknown;
       cacheSalt?: unknown;
     };
   } | null;
@@ -49,6 +60,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       config: defaultModel(),
       apiKey: "",
       rvsUrl: DEFAULT_RVS_URL,
+      rvsApiKey: "",
       cacheSalt: { ...DEFAULT_CACHE_SALT },
     };
   }
@@ -58,6 +70,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
   const parsedConfig = configJson ? parse(configJson) : { error: "missing" };
   const apiKey = typeof cachedTng?.apiKey === "string" ? cachedTng.apiKey : "";
   const rvsUrl = restoredRvsUrl(cachedTng?.rvsUrl);
+  const rvsApiKey = restoredRvsApiKey(cachedTng?.rvsApiKey);
   // 盐配置独立回落：非法字段不影响 apiKey 与 TNG 配置的恢复。
   const cacheSalt = restoredCacheSalt(cachedTng?.cacheSalt);
   if (parsedConfig.error) {
@@ -65,11 +78,11 @@ export function parseSettingsCache(payload: unknown): SettingsState {
     // 不得被默认值覆盖。
     const config = defaultModel();
     config.rvsUrl = rvsUrl;
-    return { config, apiKey, rvsUrl, cacheSalt };
+    return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt };
   }
   const config = parsedConfig.model!;
   config.rvsUrl = rvsUrl;
-  return { config, apiKey, rvsUrl, cacheSalt };
+  return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt };
 }
 
 /** 把已校验的缓存应用到 GUI 共享状态；dirty 基线以恢复后的模型为准。 */

@@ -22,10 +22,7 @@ import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
 import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
 import { buildSettingsCacheSnapshot, flushSettingsAndClose } from "./settingsCache";
-import {
-  beforeLeaveSettings as runBeforeLeaveSettings,
-  bootstrapSettings,
-} from "./settingsLifecycle";
+import { bootstrapSettings, createSettingsCommitter } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
 
 type View =
@@ -33,6 +30,7 @@ type View =
 const view = ref<View>("overview");
 const settingsReady = ref(false);
 let unlistenClose: (() => void) | undefined;
+let unlistenFocus: (() => void) | undefined;
 const themeConfig = {
   token: {
     colorPrimary: "#1677ff",
@@ -84,22 +82,25 @@ async function pollRuntime() {
   }
 }
 
-async function beforeLeaveSettings() {
-  const { isDirty, markSaved, serializeCurrent, currentRvsUrl } = useTngConfig();
-  await runBeforeLeaveSettings({
-    isDirty,
-    serializeCurrent,
-    currentRvsUrl,
-    markSaved,
-    saveConfig: (configJson: string) => invoke("save_config", { configJson }),
-    getStatus: () => invoke<{ reachable: boolean }>("get_status"),
-    launchTng: (configJson: string, rvsUrl: string) => invoke("launch_tng", { configJson, rvsUrl }),
-    showError: (text: string) => message.error(text),
-  });
-}
+// The single commit entry point: flush the settings cache and, when needed, restart
+// tng inside the same commit.
+const committer = createSettingsCommitter({
+  isDirty: () => useTngConfig().isDirty(),
+  serializeCurrent: () => useTngConfig().serializeCurrent(),
+  currentRvsUrl: () => useTngConfig().currentRvsUrl(),
+  currentRvsApiKey: () => useTngConfig().currentRvsApiKey(),
+  apiKey: () => useInferenceConfig().apiKey.value,
+  cacheSaltSnapshot: () => useCacheSaltConfig().cacheSaltSnapshot(),
+  markSaved: () => useTngConfig().markSaved(),
+  flushCache: (payload) => flushSettingsCache(payload),
+  getStatus: () => invoke<{ reachable: boolean }>("get_status"),
+  launchTng: (configJson: string, rvsUrl: string, rvsApiKey: string) =>
+    invoke("launch_tng", { configJson, rvsUrl, rvsApiKey }),
+  showError: (text: string) => message.error(text),
+});
 
 async function goTo(target: View) {
-  if (view.value === "settings") await beforeLeaveSettings();
+  if (view.value === "settings") await committer.commit();
   view.value = target;
 }
 
@@ -110,7 +111,10 @@ onMounted(async () => {
   unlistenClose = await getCurrentWindow().onCloseRequested(async (event) => {
     // 阻止默认关闭，等后端原子写入完成；失败也继续关闭。
     event.preventDefault();
-    const { serializeCurrent, currentRvsUrl } = useTngConfig();
+    // A blur-triggered commit may still be running: wait for it so two writes cannot
+    // interleave.
+    await committer.waitForIdle();
+    const { serializeCurrent, currentRvsUrl, currentRvsApiKey } = useTngConfig();
     const { apiKey } = useInferenceConfig();
     const { cacheSaltSnapshot } = useCacheSaltConfig();
     await flushSettingsAndClose(
@@ -118,6 +122,7 @@ onMounted(async () => {
         serializeCurrent(),
         apiKey.value,
         currentRvsUrl(),
+        currentRvsApiKey(),
         cacheSaltSnapshot(),
       ),
       flushSettingsCache,
@@ -132,10 +137,19 @@ onMounted(async () => {
     );
   });
 
+  // Commit on window blur as well: switching to another app must not leave the settings
+  // unflushed.
+  // Skip it before settings restore completes: memory still holds defaults and flushing
+  // would overwrite the user's settings.
+  unlistenFocus = await getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+    if (!focused && settingsReady.value) void committer.commit();
+  });
+
   // 所有视图都必须等待设置初始化完成，避免用户先进入设置看到默认值。
   await bootstrapSettings(loadSettingsCache, {
     initialize: useTngConfig().initialize,
     initializeRvsUrl: useTngConfig().initializeRvsUrl,
+    initializeRvsApiKey: useTngConfig().initializeRvsApiKey,
     initializeApiKey: useInferenceConfig().initializeApiKey,
     initializeCacheSalt: useCacheSaltConfig().initializeCacheSalt,
   });
@@ -146,6 +160,7 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => {
   unlistenClose?.();
+  unlistenFocus?.();
   if (runtimeTimer) window.clearInterval(runtimeTimer);
 });
 </script>

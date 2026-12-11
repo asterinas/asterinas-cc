@@ -8,20 +8,24 @@ use confidential_inference_core::config::apply_entry_cas;
 use confidential_inference_core::proxy::start_proxy_with_log;
 use confidential_inference_core::{
     ProxyDiagnostics, ProxyDiagnosticsSnapshot, StatusReport, fetch_status, pick_launch_ports,
-    prepare_launch, sanitize_user_config_for_tng, write_runtime_config,
+    prepare_launch, render_runtime_config, sanitize_user_config_for_tng,
 };
 
 use crate::state::{AppState, ProxyEndpoint, ProxyEndpoints, ra_launch_precheck};
 
-/// 启动/重启 tng：收口配置 → 注入（control_interface.restful + 各 ingress 内部端口、
-/// 剥离对外绑定）→ 写 tng-runtime.json → spawn `tng launch` → 按各 ingress 对外绑定起
-/// 反代。反代起失败则停 tng（不留 tng 在跑却无对外入口的状态）。返回新子进程 pid。
+/// Start/restart tng: finalize the config, inject `control_interface.restful` and the
+/// internal ports of every ingress, strip the outward bindings, render it into a
+/// `--config-content` string, spawn `tng launch`, then start the reverse proxies on
+/// each ingress outward binding. The config is never persisted. If starting a proxy
+/// fails, tng is stopped, so tng never keeps running without an outward entry point.
+/// Returns the new child pid.
 #[tauri::command]
 pub(crate) async fn launch_tng(
     app: AppHandle,
     state: State<'_, AppState>,
     config_json: String,
     rvs_url: String,
+    rvs_api_key: String,
 ) -> Result<u32, String> {
     // 1. 批探测一次取齐「管控端口 + 各 ingress 内部端口」并先验避让对外端口（不对用户暴露）
     let (ctrl, internal_ports) = pick_launch_ports(&config_json).map_err(|e| e.to_string())?;
@@ -47,12 +51,13 @@ pub(crate) async fn launch_tng(
         None
     };
 
-    // 3. 写盘和启动使用同一份配置。锁序：supervisor 先、proxy 后。
+    // 3. The config is only used as a child process argument, never persisted.
+    // Lock order: supervisor first, proxy second.
     let mut sup = state.supervisor.lock().await;
     ra_launch_precheck(ra_required, sup.ra_bin())?;
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
     let runtime =
-        write_runtime_config(&dir, &prepared).map_err(|e| format!("写 runtime 配置失败: {e}"))?;
+        render_runtime_config(&prepared).map_err(|e| format!("生成 tng 配置失败: {e}"))?;
 
     // 4. 先停上一会话残留的反代（若有）
 
@@ -71,6 +76,7 @@ pub(crate) async fn launch_tng(
             &runtime,
             ra_required,
             Some(&rvs_url),
+            Some(&rvs_api_key),
             evidence_ca.as_deref(),
         )
         .await
