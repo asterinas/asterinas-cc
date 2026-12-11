@@ -237,6 +237,35 @@ export function openDataDirectory(): Promise<void> {
   return invoke<void>("open_data_directory");
 }
 
+/** TNG 构建身份：期望记录取自仓库 `TNG_BUILD.json`，实际值取自 `tng --version`。 */
+export interface TngBuildInfo {
+  version: string;
+  branch: string | null;
+  commit: string | null;
+}
+
+export type TngBinaryState = "notInstalled" | "ready" | "invalid";
+
+/** TNG 二进制三态 + 期望与实际构建；`reason` 仅在校验失败时非空。 */
+export interface TngBinaryStatus {
+  state: TngBinaryState;
+  path: string;
+  expected: TngBuildInfo;
+  actual: TngBuildInfo | null;
+  reason: string | null;
+}
+
+export async function tngBinaryStatus(): Promise<TngBinaryStatus> {
+  return invoke<TngBinaryStatus>("tng_binary_status");
+}
+
+/** 原生"打开文件"对话框选择 TNG 二进制；校验通过后由后端安装并返回新状态。 */
+export async function selectTngBinary(): Promise<TngBinaryStatus | null> {
+  const path = await withDialogGuard(() => openDialog({ multiple: false }));
+  if (typeof path !== "string") return null;
+  return invoke<TngBinaryStatus>("select_tng_binary", { path });
+}
+
 /** 原生"另存为"对话框，返回 TNG 日志目标路径或 null（取消）。 */
 export async function pickLogPath(): Promise<string | null> {
   const p = await withDialogGuard(() =>

@@ -9,6 +9,7 @@ const tauriMocks = vi.hoisted(() => ({
   launchTng: vi.fn(),
   getStatus: vi.fn(),
   getOutput: vi.fn(async () => []),
+  tngBinaryStatus: vi.fn(),
   pickRemoteAttestationReportPath: vi.fn(),
   exportRemoteAttestationReport: vi.fn(),
 }));
@@ -40,11 +41,32 @@ const globalComponents = {
   },
 };
 
+const binaryReady = {
+  state: "ready",
+  path: "/data/app/tng/tng",
+  expected: { version: "2.9.0", branch: null, commit: null },
+  actual: { version: "2.9.0", branch: null, commit: null },
+  reason: null,
+};
+const binaryNotInstalled = {
+  ...binaryReady,
+  state: "notInstalled",
+  actual: null,
+};
+const binaryInvalid = {
+  ...binaryReady,
+  state: "invalid",
+  actual: { version: "2.8.0", branch: null, commit: null },
+  reason: "版本: 期望 2.9.0，实际 2.8.0",
+};
+const notRunningReport = { ...statusReport, livez_ok: false, ready: false, status_json: null };
+
 describe("Overview remote proof export", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     tauriMocks.getOutput.mockResolvedValue([]);
     tauriMocks.getStatus.mockResolvedValue(statusReport);
+    tauriMocks.tngBinaryStatus.mockResolvedValue(binaryReady);
   });
 
   it("mounts one icon-only action on the remote proof card using the polled snapshot", async () => {
@@ -92,6 +114,64 @@ describe("Overview remote proof export", () => {
       servers: [{ server_public_key: "key" }],
     });
     expect(action.find("button").attributes("disabled")).toBeDefined();
+    wrapper.unmount();
+  });
+});
+
+describe("Overview TNG binary gating", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    tauriMocks.getOutput.mockResolvedValue([]);
+    tauriMocks.getStatus.mockResolvedValue(notRunningReport);
+    tauriMocks.tngBinaryStatus.mockResolvedValue(binaryReady);
+  });
+
+  function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
+    // ant-design-vue 会在两个汉字的按钮文字间插入空格（"启 动"），比较前统一去空白。
+    return wrapper.findAll("button").find((button) => button.text().replace(/\s+/g, "") === text);
+  }
+
+  it("未安装时禁用启动并引导到设置", async () => {
+    tauriMocks.tngBinaryStatus.mockResolvedValue(binaryNotInstalled);
+    const wrapper = mount(Overview, { global: globalComponents });
+    await flushPromises();
+
+    expect(buttonByText(wrapper, "启动")!.attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("尚未提供 TNG 二进制");
+    expect(wrapper.text()).toContain("前往设置");
+    wrapper.unmount();
+  });
+
+  it("校验失败时禁用启动并说明原因", async () => {
+    tauriMocks.tngBinaryStatus.mockResolvedValue(binaryInvalid);
+    const wrapper = mount(Overview, { global: globalComponents });
+    await flushPromises();
+
+    expect(buttonByText(wrapper, "启动")!.attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("TNG 二进制校验失败");
+    expect(wrapper.text()).toContain("期望 2.9.0，实际 2.8.0");
+    wrapper.unmount();
+  });
+
+  it("可用时启动控件可交互且无二进制引导", async () => {
+    const wrapper = mount(Overview, { global: globalComponents });
+    await flushPromises();
+
+    expect(buttonByText(wrapper, "启动")!.attributes("disabled")).toBeUndefined();
+    expect(wrapper.text()).not.toContain("尚未提供 TNG 二进制");
+    expect(wrapper.text()).not.toContain("TNG 二进制校验失败");
+    wrapper.unmount();
+  });
+
+  it("运行中二进制不可用时停止控件仍可用", async () => {
+    tauriMocks.getStatus.mockResolvedValue(statusReport);
+    tauriMocks.tngBinaryStatus.mockResolvedValue(binaryInvalid);
+    const wrapper = mount(Overview, { global: globalComponents });
+    await flushPromises();
+
+    const stop = buttonByText(wrapper, "停止");
+    expect(stop).toBeDefined();
+    expect(stop!.attributes("disabled")).toBeUndefined();
     wrapper.unmount();
   });
 });

@@ -29,7 +29,7 @@ use confidential_inference_core::call_log::CallLog;
 use confidential_inference_core::{CacheSaltHandle, CacheSaltPolicy, TngSupervisor};
 
 use commands::settings::{configure_app_data_directory, read_call_log_cleanup_settings};
-use resources::{resolve_resource_bin, tng_nora_resource_name, tng_ra_resource_name};
+use resources::{BuildExpectation, compute_status, tng_binary_file_name, tng_binary_path};
 use state::AppState;
 
 pub use commands::inference::run_logged_agent_turn;
@@ -44,12 +44,16 @@ pub fn run() {
     Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            // 普通版：resource_dir 命中即用；缺失回退 PATH 上的 `tng`（开发态兜底）。
-            let nora = resolve_resource_bin(app, tng_nora_resource_name())
-                .unwrap_or_else(|| "tng".to_string());
-            // RA 版：按平台映射名从 resource_dir 解析；平台不支持或文件缺失为 None——
-            // RA 启用时由 launch_tng 预检拒绝，绝不静默回退普通版。
-            let ra = tng_ra_resource_name().and_then(|name| resolve_resource_bin(app, name));
+            // 单槽位：二进制由用户在设置页提供，落在应用数据目录；不再随包分发、
+            // 也不回退 `PATH`。启动时用 `--version` 复验一次，落定为三态之一。
+            let expectation = BuildExpectation::embedded();
+            let bin_path = app
+                .path()
+                .app_data_dir()
+                .map(|dir| tng_binary_path(&dir))
+                .unwrap_or_else(|_| std::path::PathBuf::from(tng_binary_file_name()));
+            let binary_status = compute_status(&bin_path, &expectation);
+            let bin = bin_path.to_string_lossy().into_owned();
             let call_log = app
                 .path()
                 .app_data_dir()
@@ -61,12 +65,14 @@ pub fn run() {
                     )
                 });
             app.manage(AppState {
-                supervisor: Arc::new(Mutex::new(TngSupervisor::new(nora, ra, 4000))),
+                // 单槽位：远程证明开/关共用同一份二进制。
+                supervisor: Arc::new(Mutex::new(TngSupervisor::new(bin, 4000))),
                 port: Arc::new(StdMutex::new(None)),
                 proxy: Arc::new(Mutex::new(None)),
                 inference_cancellations: Arc::new(StdMutex::new(HashMap::new())),
                 salt: Arc::new(CacheSaltHandle::new(CacheSaltPolicy::default())),
                 call_log,
+                tng_binary: Arc::new(StdMutex::new(binary_status)),
             });
             Ok(())
         })
@@ -104,7 +110,9 @@ pub fn run() {
             commands::inference::stop_inference_stream,
             commands::inference::list_models,
             commands::settings::app_info,
-            commands::settings::open_data_directory
+            commands::settings::open_data_directory,
+            commands::tng_binary::tng_binary_status,
+            commands::tng_binary::select_tng_binary
         ])
         .run(context)
         .expect("启动 Tauri 失败");
