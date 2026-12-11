@@ -2,7 +2,7 @@
 import { ref, computed, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { message } from "ant-design-vue";
-import { launchTng } from "../tauri";
+import { launchTng, tngBinaryStatus, type TngBinaryStatus } from "../tauri";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useIngressState } from "../composables/useIngressState";
 import { isRemoteConfigured } from "../formspec";
@@ -36,7 +36,51 @@ const navigate = inject<(target: "overview" | "inference" | "settings") => void>
   message.info("请点击左侧导航「设置」"),
 );
 const remoteConfigured = computed(() => isRemoteConfigured(model.value));
-const startDisabled = computed(() => !tngRunning.value && !remoteConfigured.value);
+
+// TNG 二进制状态：不可用时禁用启动。与后端拒绝启动的判定同源（同一命令结果）。
+const binaryStatus = ref<TngBinaryStatus | null>(null);
+const binaryBlocked = computed(
+  () => binaryStatus.value !== null && binaryStatus.value.state !== "ready",
+);
+const binaryMessage = computed(() => {
+  switch (binaryStatus.value?.state) {
+    case "notInstalled":
+      return "尚未提供 TNG 二进制，启动已禁用";
+    case "invalid":
+      return "TNG 二进制校验失败，启动已禁用";
+    default:
+      return "";
+  }
+});
+const binaryDescription = computed(() => {
+  switch (binaryStatus.value?.state) {
+    case "notInstalled":
+      return "客户端不再随包提供 TNG。请在「设置 → TNG Gateway」的「运行状态」卡中选择本平台的 TNG 二进制。";
+    case "invalid":
+      return `当前二进制与期望构建不一致：${binaryStatus.value.reason ?? "构建信息不可用"}。请重新选择匹配的二进制。`;
+    default:
+      return "";
+  }
+});
+
+async function fetchBinaryStatus() {
+  try {
+    binaryStatus.value = await tngBinaryStatus();
+  } catch {
+    // 读取失败不额外拦截启动：后端在拉起前仍会复验并给出明确错误。
+    binaryStatus.value = null;
+  }
+}
+fetchBinaryStatus();
+
+const startDisabled = computed(
+  () => !tngRunning.value && (!remoteConfigured.value || binaryBlocked.value),
+);
+const startDisabledHint = computed(() => {
+  if (binaryBlocked.value) return binaryMessage.value;
+  if (!remoteConfigured.value) return "远端网关地址（out.host）未配置，请先在「设置」填写网关 IPv4";
+  return undefined;
+});
 
 async function onToggle() {
   launching.value = true;
@@ -76,11 +120,7 @@ async function onToggle() {
           >查看本机可信网关的运行状态、入口配置和远端链路状态。</span
         >
       </div>
-      <a-tooltip
-        :title="
-          startDisabled ? '远端网关地址（out.host）未配置，请先在「设置」填写网关 IPv4' : undefined
-        "
-      >
+      <a-tooltip :title="startDisabled ? startDisabledHint : undefined">
         <a-button
           :type="tngRunning ? 'primary' : 'default'"
           :danger="tngRunning"
@@ -93,7 +133,20 @@ async function onToggle() {
     </div>
 
     <a-alert
-      v-if="startDisabled"
+      v-if="binaryBlocked && !tngRunning"
+      :type="binaryStatus?.state === 'invalid' ? 'error' : 'warning'"
+      showIcon
+      :message="binaryMessage"
+      style="margin-bottom: 16px"
+    >
+      <template #description>
+        {{ binaryDescription }}
+        <a-button type="link" size="small" @click="navigate('settings')">前往设置 →</a-button>
+      </template>
+    </a-alert>
+
+    <a-alert
+      v-else-if="startDisabled"
       type="warning"
       showIcon
       message="尚未配置远端网关地址，启动已禁用"

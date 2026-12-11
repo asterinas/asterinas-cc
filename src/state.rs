@@ -9,6 +9,8 @@ use confidential_inference_core::call_log::CallLog;
 use confidential_inference_core::proxy::ProxyHandle;
 use confidential_inference_core::{CacheSaltHandle, TngSupervisor};
 
+use crate::resources::{TngBinaryState, TngBinaryStatus};
+
 /// 控制端口（启动时注入）；状态轮询读取。
 pub(crate) type PortCell = Arc<StdMutex<Option<u16>>>;
 
@@ -34,6 +36,8 @@ pub struct AppState {
     pub(crate) salt: Arc<CacheSaltHandle>,
     /// Local call log; failure must not block the inference proxy.
     pub(crate) call_log: Result<CallLog, String>,
+    /// TNG 二进制状态：GUI 启动时复验一次，用户选择新二进制后刷新。仅存在于进程内存。
+    pub(crate) tng_binary: Arc<StdMutex<TngBinaryStatus>>,
 }
 
 /// 推理请求 ID -> 取消信号。`oneshot::Sender` 与 send 命令同生命周期；send 命令
@@ -78,25 +82,28 @@ pub(crate) fn cancel_inference_request(cell: &InferenceCancellationCell, request
     sender.send(()).is_ok()
 }
 
-/// RA 版缺失时拒绝启动的文案（与 `TngSupervisor::select_bin` 的防御性报错一致：
-/// `confidential-inference-core` 不感知 Tauri 资源解析，两处各自兜底、语义同源）。
-pub(crate) const RA_BIN_MISSING: &str =
-    "当前平台未随包提供远程证明版 tng 二进制；开启远程证明需要该版本";
-
-/// 启动前 RA 预检：需要 RA 版而其二进制不可用时拒绝本次启动。必须在停反代/杀旧
-/// 进程之前调用（见 `launch_tng`），保证正在运行的会话不被终止。
-pub(crate) fn ra_launch_precheck(ra_required: bool, ra_bin: Option<&str>) -> Result<(), String> {
-    if ra_required && ra_bin.is_none() {
-        Err(RA_BIN_MISSING.to_string())
-    } else {
-        Ok(())
+/// 启动前二进制预检：状态不是"可用"时拒绝本次启动，并区分"未安装"与"校验失败"。
+/// 必须在停反代/杀旧进程之前调用（见 `launch_tng`），保证正在运行的会话不被终止。
+pub(crate) fn binary_launch_precheck(status: &TngBinaryStatus) -> Result<(), String> {
+    if status.is_ready() {
+        return Ok(());
+    }
+    match status.state {
+        TngBinaryState::Ready => Ok(()),
+        TngBinaryState::NotInstalled => {
+            Err("尚未提供 TNG 二进制；请在设置页选择本平台的 TNG 二进制".to_string())
+        }
+        TngBinaryState::Invalid => Err(format!(
+            "TNG 二进制校验失败，本次未启动：{}",
+            status.reason.as_deref().unwrap_or("构建信息不可用")
+        )),
     }
 }
 
 #[cfg(test)]
 pub(crate) fn test_state() -> AppState {
     AppState {
-        supervisor: Arc::new(Mutex::new(TngSupervisor::new("tng-nora", None, 100))),
+        supervisor: Arc::new(Mutex::new(TngSupervisor::new("tng", 100))),
         port: Arc::new(StdMutex::new(None)),
         proxy: Arc::new(Mutex::new(None)),
         inference_cancellations: Arc::new(StdMutex::new(HashMap::new())),
@@ -104,6 +111,10 @@ pub(crate) fn test_state() -> AppState {
             confidential_inference_core::CacheSaltPolicy::ignore(),
         )),
         call_log: Err("测试未启用调用日志".into()),
+        tng_binary: Arc::new(StdMutex::new(TngBinaryStatus::not_installed(
+            std::path::Path::new("tng"),
+            crate::resources::BuildExpectation::embedded(),
+        ))),
     }
 }
 
@@ -113,24 +124,42 @@ mod tests {
     use std::sync::{Arc, Mutex as StdMutex};
 
     use super::{
-        RA_BIN_MISSING, cancel_inference_request, ra_launch_precheck,
-        register_inference_cancellation,
+        binary_launch_precheck, cancel_inference_request, register_inference_cancellation,
     };
+    use crate::resources::{BuildExpectation, BuildReport, TngBinaryState, TngBinaryStatus};
+
+    fn status(state: TngBinaryState, reason: Option<&str>) -> TngBinaryStatus {
+        TngBinaryStatus {
+            state,
+            path: "/data/tng/tng".to_string(),
+            expected: BuildExpectation::embedded(),
+            actual: Some(BuildReport {
+                version: "2.9.0".to_string(),
+                branch: None,
+                commit: None,
+            }),
+            reason: reason.map(str::to_string),
+        }
+    }
 
     #[test]
-    fn ra_launch_precheck_rejects_only_when_ra_required_and_bin_missing() {
-        let err = ra_launch_precheck(true, None).unwrap_err();
-        assert_eq!(err, RA_BIN_MISSING);
-        assert!(err.contains("远程证明"), "错误应说明 RA 版缺失: {err}");
+    fn binary_launch_precheck_blocks_unusable_binary_states() {
         assert_eq!(
-            ra_launch_precheck(true, Some("/rd/tng-linux-x86_64")),
+            binary_launch_precheck(&status(TngBinaryState::Ready, None)),
             Ok(())
         );
-        assert_eq!(ra_launch_precheck(false, None), Ok(()));
-        assert_eq!(
-            ra_launch_precheck(false, Some("/rd/tng-linux-x86_64")),
-            Ok(())
-        );
+
+        let missing =
+            binary_launch_precheck(&status(TngBinaryState::NotInstalled, None)).unwrap_err();
+        assert!(missing.contains("尚未提供"), "应说明未安装: {missing}");
+
+        let invalid = binary_launch_precheck(&status(
+            TngBinaryState::Invalid,
+            Some("版本: 期望 2.9.0，实际 2.8.0"),
+        ))
+        .unwrap_err();
+        assert!(invalid.contains("校验失败"), "应说明校验失败: {invalid}");
+        assert!(invalid.contains("2.8.0"), "应带出失败原因: {invalid}");
     }
 
     #[test]

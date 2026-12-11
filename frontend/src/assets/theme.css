@@ -1174,11 +1174,6 @@ textarea {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
-.gateway-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
 .settings-section-heading {
   margin: 4px 0 14px;
   display: flex;

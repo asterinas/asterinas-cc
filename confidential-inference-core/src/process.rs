@@ -190,12 +190,12 @@ where
     }
 }
 
-/// 封装 `tng launch …` 的启停，持有共享日志。持有双套 tng 二进制：
-/// - `bin_nora`：普通版（当前唯一 ingress 关闭远程证明时使用，找不到由 PATH 兜底）
-/// - `bin_ra`：远程证明版（当前唯一 ingress 开启远程证明时使用，`None` = 未随包提供，绝不回退）
+/// 封装 `tng launch …` 的启停，持有共享日志与唯一的 tng 二进制路径。
+///
+/// 单槽位：远程证明开/关共用同一份二进制——`ra_required` 只影响配置与子进程
+/// 环境变量，不改变所使用的程序。
 pub struct TngSupervisor {
-    bin_nora: String,
-    bin_ra: Option<String>,
+    bin: String,
     rust_log: String,
     log: Arc<Mutex<BoundedLog>>,
     log_cap: usize,
@@ -203,10 +203,9 @@ pub struct TngSupervisor {
 }
 
 impl TngSupervisor {
-    pub fn new(bin_nora: impl Into<String>, bin_ra: Option<String>, log_cap: usize) -> Self {
+    pub fn new(bin: impl Into<String>, log_cap: usize) -> Self {
         Self {
-            bin_nora: bin_nora.into(),
-            bin_ra,
+            bin: bin.into(),
             rust_log: "info".to_string(),
             log: Arc::new(Mutex::new(BoundedLog::new(log_cap))),
             log_cap,
@@ -214,22 +213,9 @@ impl TngSupervisor {
         }
     }
 
-    /// RA 版二进制路径；未随包提供（如 macOS x86_64）或资源缺失时为 `None`。
-    /// 调用方（`launch_tng`）据此在停掉当前会话**之前**拒绝启动——绝不静默回退普通版。
-    pub fn ra_bin(&self) -> Option<&str> {
-        self.bin_ra.as_deref()
-    }
-
-    /// 本次应启动的 bin：RA 开须 RA 版（缺失报错不回退）；RA 关用普通版。
-    /// 在 kill 旧进程前调用，保证缺 RA 版时不误杀现有会话。
-    fn select_bin(&self, ra_required: bool) -> io::Result<&str> {
-        if ra_required {
-            self.bin_ra.as_deref().ok_or_else(|| {
-                io::Error::other("当前平台未随包提供远程证明版 tng 二进制；开启远程证明需要该版本")
-            })
-        } else {
-            Ok(&self.bin_nora)
-        }
+    /// 当前使用的 tng 二进制路径（由调用方在启动复验后提供）。
+    pub fn bin(&self) -> &str {
+        &self.bin
     }
 
     /// 共享日志的快照（前端只读输出区）。
@@ -271,14 +257,13 @@ impl TngSupervisor {
     /// are never forwarded, which rules out input paths the GUI cannot see.
     fn build_command(
         &self,
-        bin: &str,
         config_content: &str,
         ra_required: bool,
         rvs_url: Option<&str>,
         rvs_api_key: Option<&str>,
         evidence_ca: Option<&Path>,
     ) -> std::process::Command {
-        let mut c = std::process::Command::new(bin);
+        let mut c = std::process::Command::new(&self.bin);
         c.arg("launch").arg("--config-content").arg(config_content);
         self.apply_child_env(&mut c, ra_required, rvs_url, rvs_api_key, evidence_ca);
         c
@@ -311,9 +296,9 @@ impl TngSupervisor {
         }
     }
 
-    /// 先杀旧进程（若有），再拉起新进程。`ra_required` 决定用哪套 bin（远程证明
-    /// 开 → RA 版；关 → 普通版）。RA 启动必须携带非空 RVS 地址；非 RA 启动忽略该值
-    /// 且不注入 RVS 环境变量。返回新子进程 pid。
+    /// 先杀旧进程（若有），再拉起新进程。`ra_required` 只决定是否注入远程证明相关
+    /// 环境变量（以及是否要求 RVS 地址），不改变所使用的二进制。RA 启动必须携带非空
+    /// RVS 地址；非 RA 启动忽略该值且不注入 RVS 环境变量。返回新子进程 pid。
     pub async fn launch(
         &mut self,
         config_content: &str,
@@ -322,9 +307,8 @@ impl TngSupervisor {
         rvs_api_key: Option<&str>,
         evidence_ca: Option<&Path>,
     ) -> io::Result<u32> {
-        // 选定 bin 必须先于 kill：RA 开而 RA 版缺失时报错返回、不误杀现有会话。
         // `to_owned` 解除 self 借用，随后 `kill_current` 可取 &mut self。
-        let bin = self.select_bin(ra_required)?.to_owned();
+        let bin = self.bin.clone();
         if ra_required {
             let Some(rvs_url) = rvs_url else {
                 return Err(io::Error::new(
@@ -353,7 +337,6 @@ impl TngSupervisor {
         }
         self.ensure_executable(&bin);
         let cmd = TokioCommand::from(self.build_command(
-            &bin,
             config_content,
             ra_required,
             rvs_url,
@@ -506,9 +489,9 @@ mod tests {
 
     #[test]
     fn build_command_args_are_correct() {
-        let sup = TngSupervisor::new("tng-nora", None, 64);
-        let cmd = sup.build_command("tng-nora", r#"{"a":1}"#, false, None, None, None);
-        assert_eq!(cmd.get_program(), OsStr::new("tng-nora"));
+        let sup = TngSupervisor::new("tng", 64);
+        let cmd = sup.build_command(r#"{"a":1}"#, false, None, None, None);
+        assert_eq!(cmd.get_program(), OsStr::new("tng"));
         // Exact equality also proves there is no `-c` and no `--config-file`: the config
         // only travels through --config-content.
         assert_eq!(
@@ -523,18 +506,18 @@ mod tests {
 
     #[test]
     fn build_command_injects_exact_rvs_url_only_for_ra_launch() {
-        let sup = TngSupervisor::new("tng-nora", Some("/rd/tng.exe".into()), 64);
+        let sup = TngSupervisor::new("tng", 64);
         const RVS_URL: &str = "https://private-rvs.example.com:8443";
         const RVS_ENV: &str = "RATS_TEE_VERIFIER_URL";
 
-        let ra_cmd = sup.build_command("tng-ra", "{}", true, Some(RVS_URL), None, None);
+        let ra_cmd = sup.build_command("{}", true, Some(RVS_URL), None, None);
         let ra_value = ra_cmd
             .get_envs()
             .find(|(key, _)| *key == OsStr::new(RVS_ENV))
             .and_then(|(_, value)| value);
         assert_eq!(ra_value, Some(OsStr::new(RVS_URL)));
 
-        let nora_cmd = sup.build_command("tng-nora", "{}", false, Some(RVS_URL), None, None);
+        let nora_cmd = sup.build_command("{}", false, Some(RVS_URL), None, None);
         assert!(
             nora_cmd
                 .get_envs()
@@ -545,7 +528,7 @@ mod tests {
 
     #[test]
     fn build_command_passes_managed_evidence_ca_only_to_ra_child() {
-        let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
+        let sup = TngSupervisor::new("tng", 64);
         let config = "{}";
         let path = Path::new("/Application Support/certificates/cfca/original");
         let rvs = Some("https://rvs.example.com");
@@ -554,7 +537,7 @@ mod tests {
             (false, Some(path), None),
             (true, None, None),
         ] {
-            let cmd = sup.build_command("tng", config, ra_required, rvs, None, managed);
+            let cmd = sup.build_command(config, ra_required, rvs, None, managed);
             let actual = cmd
                 .get_envs()
                 .find(|(key, _)| *key == OsStr::new("TEE_USER_SDK_EVIDENCE_CA_FILE"))
@@ -577,7 +560,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn child_env_is_cleared_to_whitelist_only() {
-        let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
+        let sup = TngSupervisor::new("tng", 64);
         // Invoke the env executable directly so the shell cannot inject PWD/SHLVL/_ and
         // disturb the assertions.
         let mut cmd = std::process::Command::new("env");
@@ -607,7 +590,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn child_env_omits_empty_rvs_api_key_and_ra_vars_when_not_required() {
-        let sup = TngSupervisor::new("tng-nora", Some("tng-ra".into()), 64);
+        let sup = TngSupervisor::new("tng", 64);
 
         let mut ra = std::process::Command::new("env");
         sup.apply_child_env(
@@ -649,7 +632,7 @@ mod tests {
             "#!/bin/sh\necho 'invalid evidence CA' >&2\nexit 1\n",
         )
         .unwrap();
-        let mut sup = TngSupervisor::new("tng-nora", Some(binary.to_str().unwrap().into()), 64);
+        let mut sup = TngSupervisor::new(binary.to_str().unwrap(), 64);
         sup.launch(
             "{}",
             true,
@@ -667,7 +650,7 @@ mod tests {
 
     #[tokio::test]
     async fn launch_rejects_missing_or_empty_rvs_url_for_ra() {
-        let mut sup = TngSupervisor::new("tng-nora", Some("true".into()), 64);
+        let mut sup = TngSupervisor::new("true", 64);
         let missing = sup.launch("{}", true, None, None, None).await.unwrap_err();
         assert!(missing.to_string().contains("RVS 地址"));
 
@@ -679,30 +662,19 @@ mod tests {
     }
 
     #[test]
-    fn ra_bin_reflects_construction() {
-        assert!(TngSupervisor::new("tng-nora", None, 64).ra_bin().is_none());
-        let sup = TngSupervisor::new("tng-nora", Some("/rd/tng-linux-x86_64".into()), 64);
-        assert_eq!(sup.ra_bin(), Some("/rd/tng-linux-x86_64"));
-    }
-
-    #[tokio::test]
-    async fn launch_fails_fast_when_ra_required_without_ra_bin() {
-        let mut sup = TngSupervisor::new("tng-nora", None, 64);
-        let err = sup
-            .launch("{}", true, Some("https://rvs.tsk.com:9443"), None, None)
-            .await
-            .unwrap_err();
-        let msg = err.to_string();
-        assert!(msg.contains("远程证明"), "错误应说明 RA 版缺失: {msg}");
-        assert!(msg.contains("需要该版本"), "错误应给出明确动作指引: {msg}");
+    fn bin_reflects_construction() {
+        let sup = TngSupervisor::new("/data/tng/tng", 64);
+        assert_eq!(sup.bin(), "/data/tng/tng");
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn launch_selects_ra_bin_when_ra_required() {
-        // nora bin 故意不存在：若 launch 误用普通版会 spawn 失败；成功即证明用的是 RA bin。
-        let mut sup =
-            TngSupervisor::new("definitely-missing-tng-nora", Some("true".to_string()), 64);
+    async fn launch_uses_the_same_bin_regardless_of_ra_switch() {
+        // 单槽位：远程证明开/关共用同一份二进制，RA 只改变环境变量注入。
+        let mut sup = TngSupervisor::new("true", 64);
+        sup.launch("{}", false, None, None, None)
+            .await
+            .expect("RA 关应能用该二进制启动");
         sup.launch(
             "{}",
             true,
@@ -711,7 +683,8 @@ mod tests {
             None,
         )
         .await
-        .expect("ra_required 时应使用 RA 版二进制启动");
+        .expect("RA 开应能用同一二进制启动");
+        assert_eq!(sup.bin(), "true", "RA 开关不得改变所使用的二进制");
     }
 
     #[cfg(unix)]
@@ -719,7 +692,7 @@ mod tests {
     async fn launch_records_passed_config_in_process_log() {
         // The config is no longer persisted, so the log is the only place that confirms
         // afterwards what the last launch passed.
-        let mut sup = TngSupervisor::new("true", None, 64);
+        let mut sup = TngSupervisor::new("true", 64);
         sup.launch(r#"{"add_ingress":[]}"#, false, None, None, None)
             .await
             .unwrap();
@@ -728,16 +701,5 @@ mod tests {
             snapshot.contains(r#"{"add_ingress":[]}"#),
             "进程日志应包含本次传入的配置: {snapshot}"
         );
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn launch_selects_nora_bin_when_ra_not_required() {
-        // RA bin 缺失也不影响 RA 关时的启动：普通版仍可 launch。
-        let mut sup = TngSupervisor::new("true", None, 64);
-        sup.launch("{}", false, None, None, None)
-            .await
-            .expect("RA 关时应使用普通版二进制启动");
-        assert!(sup.is_running() || !sup.is_running()); // true 立即退出，仅确认无 panic
     }
 }

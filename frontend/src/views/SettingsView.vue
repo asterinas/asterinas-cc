@@ -20,7 +20,10 @@ import {
   openDataDirectory,
   getCallLogCleanupSettings,
   saveCallLogCleanupSettings,
+  tngBinaryStatus,
+  selectTngBinary,
   type CallLogCleanupSettings,
+  type TngBinaryStatus,
 } from "../tauri";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
@@ -207,7 +210,7 @@ onBeforeUnmount(() => {
   if (saltPollTimer !== undefined) window.clearInterval(saltPollTimer);
 });
 watch(saltMode, () => void syncSaltDraft());
-const { ingressKeys, states } = useIngressState();
+const { ingressKeys, states, tngRunning } = useIngressState();
 const gatewayViews = computed(() => deriveGatewayStateViews(states.value));
 const showRemoteAttestationServiceConfig = computed(() => isRemoteAttestationEnabled(model.value));
 const activeTab = ref<"form" | "raw">("form");
@@ -241,6 +244,54 @@ async function fetchAppInfo() {
   }
 }
 fetchAppInfo();
+
+// TNG 二进制：状态由后端启动复验得出；选择新二进制并校验通过后由后端覆盖安装
+const binaryStatus = ref<TngBinaryStatus | null>(null);
+const selectingBinary = ref(false);
+async function fetchBinaryStatus() {
+  try {
+    binaryStatus.value = await tngBinaryStatus();
+  } catch (error) {
+    message.error(`读取 TNG 二进制状态失败（${String(error)}）`);
+  }
+}
+async function onSelectBinary() {
+  selectingBinary.value = true;
+  try {
+    const status = await selectTngBinary();
+    if (!status) return;
+    binaryStatus.value = status;
+    message.success("已更新 TNG 二进制");
+  } catch (error) {
+    message.error(`选择 TNG 二进制失败（${String(error)}）`);
+  } finally {
+    selectingBinary.value = false;
+  }
+}
+fetchBinaryStatus();
+
+// 二进制状态与运行状态互斥：没准备好二进制时不可能在运行，因此并入同一张卡。
+// TNG 运行中或二进制可用时保持与概览完全同源。
+const runtimeView = computed(() => {
+  const base = gatewayViews.value.runtime;
+  if (tngRunning.value) return base;
+  const status = binaryStatus.value;
+  if (!status || status.state === "ready") return base;
+  if (status.state === "notInstalled") {
+    return {
+      ...base,
+      state: "neutral" as const,
+      stateText: "未安装 TNG 二进制",
+      subtitle: "选择本平台的 TNG 二进制后才能启动",
+    };
+  }
+  return {
+    ...base,
+    state: "err" as const,
+    stateText: "二进制校验失败",
+    subtitle: status.reason ?? "构建信息不可用",
+  };
+});
 
 function syncRaw() {
   rawEditing.value = serializeCurrent();
@@ -323,14 +374,27 @@ watch(
 
     <!-- TNG Gateway Card -->
     <a-card class="gateway-settings-card" title="TNG Gateway">
+      <template #extra>
+        <a-button :loading="exportingLog" @click="onExportLog">导出日志</a-button>
+      </template>
       <div class="gateway-status-strip">
         <IngressStateCard
-          :key="gatewayViews.runtime.key"
-          :title="gatewayViews.runtime.title"
-          :state="gatewayViews.runtime.state"
-          :state-text="gatewayViews.runtime.stateText"
-          :subtitle="gatewayViews.runtime.subtitle"
-        />
+          :key="runtimeView.key"
+          :title="runtimeView.title"
+          :state="runtimeView.state"
+          :state-text="runtimeView.stateText"
+          :subtitle="runtimeView.subtitle"
+        >
+          <template #actions>
+            <a-button
+              size="small"
+              :loading="selectingBinary"
+              data-test="select-tng-binary"
+              @click="onSelectBinary"
+              >选择二进制</a-button
+            >
+          </template>
+        </IngressStateCard>
         <IngressStateCard
           :key="gatewayViews.remoteLink.key"
           :title="gatewayViews.remoteLink.title"
@@ -349,9 +413,6 @@ watch(
             <RemoteReportExportAction :report="ingressKeys" />
           </template>
         </IngressStateCard>
-      </div>
-      <div class="gateway-actions">
-        <a-button :loading="exportingLog" @click="onExportLog">导出日志</a-button>
       </div>
     </a-card>
 

@@ -109,28 +109,28 @@ Agent 模式的行为边界：
 
 > Ant Codespace 中直接运行 Rust 测试会遇到宿主 glibc 兼容性问题，请按 [docs/ant-codespace-testing.md](docs/ant-codespace-testing.md) 使用 Ubuntu chroot 并单线程运行 workspace 测试。
 
-开发期普通版 `tng` 需自行编译并放到 `PATH`（运行时 `resource_dir` 无 `tng-nora` 时回退 PATH）；远程证明（RA）版已随仓库 `resources/` 直接可用。
+TNG 二进制既不入库也不随安装包分发：首次启动后在「设置 → TNG 运行时」选择本平台的 TNG 二进制，客户端用 `--version` 校验版本号与构建指纹，通过后拷入应用数据目录并用于启动。开发态同样经设置页选择，没有 `PATH` 兜底。
 
-## 分发（双套 tng：普通版 + 远程证明版 + CI）
+## 分发（单槽位 TNG：用户自备 + 启动校验）
 
-启动/重启 tng 时按远程证明开关选择二进制：当前唯一 ingress 开启远程证明（`no_ra` 非 `true`）→ 用 RA 版；关闭远程证明 → 用普通版。RA 版缺失时拒绝启动并明确报错，绝不静默回退普通版。
+TNG 二进制是**运行时输入**，不是构建产物：仓库不含二进制、安装包不含二进制，也不从 `PATH` 隐式取用。一份二进制同时承载远程证明开/关两种模式——远程证明开关只改变 TNG 配置内容与子进程环境变量，不换程序。
 
-- **普通版**（当前唯一 ingress 关闭 RA 时使用）：CI release 时从 [inclavare-containers/TNG](https://github.com/inclavare-containers/TNG) 官方 release 下载产物，放置为 `resources/tng-nora`（Unix）/`resources/tng-nora.exe`（Windows）——与 RA 版的 `tng.exe` 撞名规避；运行时从 `resource_dir` 解析，缺失回退 `PATH` 上的 `tng`（开发态）。
-- **远程证明版（RA 版）**（当前唯一 ingress 开 RA 时使用）：直接储存在仓库 `resources/` 内（不入 CI 下载），按平台命名——Windows x64 为 `tng.exe`、Linux x86_64 为 `tng-linux-x86_64`、Linux aarch64 为 `tng-linux-aarch64`、macOS aarch64 为 `tng-aarch64-apple-darwin`；运行时从 `resource_dir` 按平台解析，不回退。
-- 随包打包（Tauri `bundle.resources = ["resources/tng*"]`）同时收入两套；CI 每目标构建前移除其他平台的 RA 文件（防安装包跨平台死重），并断言本平台 RA 文件存在。
-- CI（`.github/workflows/ci.yaml`）在 tag `v*.*.*` 触发：下载 TNG 官方普通版产物 → 放 `resources/tng-nora*` → `tauri-action` 打包上传草稿 release。
-- 普通版 tng 版本由仓库根 `TNG_VERSION` 钉定（当前 2.9.2），与客户端版本解耦，升 tng 改这一处；RA 版版本由 git 提交钉定。
+- **期望构建记录**：仓库根 `TNG_BUILD.json`，形如 `{"version": "2.9.0"}`。`branch` / `commit` 可选，声明后须与 `tng --version` 输出一致，未声明则不参与比对。该文件在编译期嵌入客户端。
+- **选择与校验**：设置页「TNG 运行时」→「选择二进制」经原生文件对话框选取；客户端先执行 `--version` 校验，通过后才以临时文件 + rename 原子拷贝到 `<应用数据目录>/tng/tng`（Windows 为 `tng.exe`）并补齐执行位。校验不通过时不改动现有文件，并报出期望与实际。
+- **启动复验**：GUI 每次启动、以及每次拉起 tng 之前都会复验。不一致时状态为「校验失败」——**文件保留不删除**、不用于启动，设置页常驻显示原因，概览页禁用启动并引导到设置页；用户选择新二进制并通过校验后覆盖旧文件。
+- **首次启动**：安装包不含 TNG，因此首次启动即为「未安装」，属预期状态而非错误。
+- CI（`.github/workflows/ci.yaml`）在 tag `v*.*.*` 触发：仅打包 GUI，不再下载或内置 TNG。
 
 ### 发布目标（4）
 
-| 平台 | 目标 | 普通版 tng 来源 | 远程证明版 tng（仓库内置） |
-|---|---|---|---|
-| Windows x86_64 | `x86_64-pc-windows-msvc` | TNG `x86_64-pc-windows-gnu`（gnu 版自包含可运行） | `tng.exe` |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | TNG 同名 | `tng-linux-x86_64` |
-| Linux aarch64 | `aarch64-unknown-linux-gnu` | TNG 同名 | `tng-linux-aarch64` |
-| macOS aarch64 | `aarch64-apple-darwin` | TNG 同名 | `tng-aarch64-apple-darwin` |
+| 平台 | 目标 |
+|---|---|
+| Windows x86_64 | `x86_64-pc-windows-msvc` |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` |
+| Linux aarch64 | `aarch64-unknown-linux-gnu` |
+| macOS aarch64 | `aarch64-apple-darwin` |
 
-> macOS x86_64 已移除：该架构不再受支持，亦无远程证明版产物；旧文档/脚本若仍提及该目标，请勿沿用。
+> macOS x86_64 已移除：该架构不再受支持；旧文档/脚本若仍提及该目标，请勿沿用。
 
 ### 已知限制 / 后续
 

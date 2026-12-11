@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import {
+  Alert,
   Button,
   Card,
   Descriptions,
@@ -44,6 +45,8 @@ vi.mock("ant-design-vue", async () => {
 
 const tauriMocks = vi.hoisted(() => ({
   appInfo: vi.fn(),
+  tngBinaryStatus: vi.fn(),
+  selectTngBinary: vi.fn(),
   getCallLogCleanupSettings: vi.fn(),
   saveCallLogCleanupSettings: vi.fn(),
   openDataDirectory: vi.fn(),
@@ -78,8 +81,34 @@ const statusReport = {
   error: null,
 };
 
+const notRunningReport = { ...statusReport, livez_ok: false, ready: false, status_json: null };
+
+const binaryPath = "/data/app/tng/tng";
+const notInstalledStatus = {
+  state: "notInstalled",
+  path: binaryPath,
+  expected: { version: "2.9.0", branch: null, commit: null },
+  actual: null,
+  reason: null,
+};
+const readyStatus = {
+  state: "ready",
+  path: binaryPath,
+  expected: { version: "2.9.0", branch: null, commit: null },
+  actual: { version: "2.9.0", branch: "fix-x", commit: "2ae1768" },
+  reason: null,
+};
+const invalidStatus = {
+  state: "invalid",
+  path: binaryPath,
+  expected: { version: "2.9.0", branch: null, commit: null },
+  actual: { version: "2.8.0", branch: null, commit: null },
+  reason: "版本: 期望 2.9.0，实际 2.8.0",
+};
+
 const globalComponents = {
   components: {
+    "a-alert": Alert,
     "a-button": Button,
     "a-card": Card,
     "a-descriptions": Descriptions,
@@ -117,6 +146,11 @@ function buttonByText(wrapper: ReturnType<typeof mount>, text: string) {
   return wrapper.findAll("button").find((button) => button.text().includes(text));
 }
 
+/** 设置页 TNG Gateway 区域的第一张状态卡（运行状态）。 */
+function runtimeCard(wrapper: ReturnType<typeof mount>) {
+  return wrapper.get(".gateway-status-strip").findAll(".ingress-card")[0];
+}
+
 function expectButtonEnabled(button: ReturnType<typeof buttonByText>) {
   expect(button).toBeDefined();
   expect(button!.attributes("disabled")).toBeUndefined();
@@ -128,6 +162,7 @@ beforeEach(() => {
   markSaved();
   cacheSalt.value = { ...DEFAULT_CACHE_SALT };
   tauriMocks.appInfo.mockResolvedValue({ version: "0.0.0-test", os: "Linux" });
+  tauriMocks.tngBinaryStatus.mockResolvedValue(notInstalledStatus);
   tauriMocks.getCallLogCleanupSettings.mockResolvedValue({ enabled: true, retentionDays: 30 });
   tauriMocks.saveCallLogCleanupSettings.mockResolvedValue(undefined);
   tauriMocks.getStatus.mockResolvedValue(statusReport);
@@ -237,6 +272,84 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     await flushPromises();
 
     expect(tauriMocks.openDataDirectory).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("二进制未安装时运行状态卡改显未安装并给出选择入口", async () => {
+    tauriMocks.getStatus.mockResolvedValue(notRunningReport);
+    tauriMocks.tngBinaryStatus.mockResolvedValue(notInstalledStatus);
+    const wrapper = await mountView();
+    const card = runtimeCard(wrapper);
+
+    expect(card.text()).toContain("未安装 TNG 二进制");
+    const selectButton = card.findAll("button").find((b) => b.text().includes("选择二进制"));
+    expect(selectButton).toBeDefined();
+    expect(selectButton!.attributes("disabled")).toBeUndefined();
+    // 不再存在独立的 TNG 运行时卡片。
+    expect(wrapper.find(".tng-runtime-card").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("二进制校验失败时运行状态卡展示期望与实际", async () => {
+    tauriMocks.getStatus.mockResolvedValue(notRunningReport);
+    tauriMocks.tngBinaryStatus.mockResolvedValue(invalidStatus);
+    const wrapper = await mountView();
+    const card = runtimeCard(wrapper);
+
+    expect(card.text()).toContain("二进制校验失败");
+    expect(card.text()).toContain("期望 2.9.0，实际 2.8.0");
+    wrapper.unmount();
+  });
+
+  it("二进制可用时运行状态卡呈现运行状态且仍可选择二进制", async () => {
+    tauriMocks.tngBinaryStatus.mockResolvedValue(readyStatus);
+    const wrapper = await mountView();
+    const card = runtimeCard(wrapper);
+
+    expect(card.text()).not.toContain("未安装 TNG 二进制");
+    expect(card.text()).not.toContain("二进制校验失败");
+    expect(card.findAll("button").some((b) => b.text().includes("选择二进制"))).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("选择二进制后运行状态卡不再显示未安装", async () => {
+    tauriMocks.getStatus.mockResolvedValue(notRunningReport);
+    tauriMocks.tngBinaryStatus.mockResolvedValue(notInstalledStatus);
+    tauriMocks.selectTngBinary.mockResolvedValueOnce(readyStatus);
+    const wrapper = await mountView();
+    expect(runtimeCard(wrapper).text()).toContain("未安装 TNG 二进制");
+
+    const selectButton = runtimeCard(wrapper)
+      .findAll("button")
+      .find((b) => b.text().includes("选择二进制"));
+    await selectButton!.trigger("click");
+    await flushPromises();
+
+    expect(tauriMocks.selectTngBinary).toHaveBeenCalledTimes(1);
+    expect(runtimeCard(wrapper).text()).not.toContain("未安装 TNG 二进制");
+    wrapper.unmount();
+  });
+
+  it("导出日志按钮位于 TNG Gateway 标题栏右侧", async () => {
+    const wrapper = await mountView();
+    const gateway = wrapper.get(".gateway-settings-card");
+
+    const exportButton = gateway.findAll("button").find((b) => b.text().includes("导出日志"));
+    expect(exportButton).toBeDefined();
+    // 标题栏 extra 区域内的按钮，不再位于卡片内容区的动作行。
+    expect(exportButton!.element.closest(".ant-card-head")).not.toBeNull();
+    expect(wrapper.find(".gateway-actions").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("客户端信息卡仍恰好包含客户端版本与操作系统", async () => {
+    const wrapper = await mountView();
+    const labels = wrapper
+      .get(".client-info-card")
+      .findAll(".ant-descriptions-item-label")
+      .map((item) => item.text());
+
+    expect(labels).toEqual(["客户端版本", "操作系统"]);
     wrapper.unmount();
   });
 

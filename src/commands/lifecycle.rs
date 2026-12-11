@@ -11,7 +11,8 @@ use confidential_inference_core::{
     prepare_launch, render_runtime_config, sanitize_user_config_for_tng,
 };
 
-use crate::state::{AppState, ProxyEndpoint, ProxyEndpoints, ra_launch_precheck};
+use crate::resources::{BuildExpectation, compute_status};
+use crate::state::{AppState, ProxyEndpoint, ProxyEndpoints, binary_launch_precheck};
 
 /// Start/restart tng: finalize the config, inject `control_interface.restful` and the
 /// internal ports of every ingress, strip the outward bindings, render it into a
@@ -54,7 +55,21 @@ pub(crate) async fn launch_tng(
     // 3. The config is only used as a child process argument, never persisted.
     // Lock order: supervisor first, proxy second.
     let mut sup = state.supervisor.lock().await;
-    ra_launch_precheck(ra_required, sup.ra_bin())?;
+    {
+        // 拉起前复验：GUI 启动后二进制可能被替换，这里以最新校验结果为准，同时刷新
+        // 进程内状态。不通过时在停反代/杀旧进程之前拒绝，原会话保持运行。
+        let bin = sup.bin().to_string();
+        let expectation = BuildExpectation::embedded();
+        let refreshed = tokio::task::spawn_blocking(move || {
+            compute_status(std::path::Path::new(&bin), &expectation)
+        })
+        .await
+        .map_err(|e| format!("复验 TNG 二进制任务已中断: {e}"))?;
+        binary_launch_precheck(&refreshed)?;
+        if let Ok(mut guard) = state.tng_binary.lock() {
+            *guard = refreshed;
+        }
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
     let runtime =
         render_runtime_config(&prepared).map_err(|e| format!("生成 tng 配置失败: {e}"))?;

@@ -6,3 +6,4 @@ pub(crate) mod certificates;
 pub(crate) mod inference;
 pub(crate) mod lifecycle;
 pub(crate) mod settings;
+pub(crate) mod tng_binary;
