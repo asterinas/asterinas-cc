@@ -1174,10 +1174,20 @@ async fn direct_model_request(
             .map_err(|e| format!("解析模型发现 CA 失败: {path}: {e}"))?;
         certificates.append(&mut bundle);
     }
-    let client = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .tls_certs_merge(certificates)
+        .redirect(reqwest::redirect::Policy::none());
+    // 绑定了入口 CA 时只信任这些 CA（与 `models_ca_files` 的「仅该 origin 的 CA」语义一致）。
+    // 不能用 `tls_certs_merge`：它在 macOS 上走 Apple 平台验证器，集群自签入口证书常因
+    // 有效期超过 Apple 的 825 天上限被判 `not standards compliant (-67901)`，导致模型发现
+    // 必然失败；`tls_certs_only` 走 webpki 验证器，按给定 CA 正常建链。未绑定 CA 时保持
+    // 平台默认根，行为不变。
+    let builder = if certificates.is_empty() {
+        builder
+    } else {
+        builder.tls_certs_only(certificates)
+    };
+    let client = builder
         .build()
         .map_err(|e| format!("构建模型发现客户端失败: {e}"))?;
     let response = client

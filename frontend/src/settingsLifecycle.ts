@@ -2,6 +2,7 @@
 // unified commit (flush + optional tng restart).
 import type { ConfigModel } from "./formspec";
 import type { CacheSaltSettings } from "./cacheSaltConfig";
+import type { TraceRecheckSettings } from "./traceRecheckConfig";
 import { buildSettingsCacheSnapshot, parseSettingsCache } from "./settingsCache";
 import { isSettingsCommitSuspended } from "./dialogGuard";
 import type { SettingsCachePayload } from "./tauri";
@@ -14,6 +15,8 @@ export interface SettingsRestoreTarget {
   initializeRvsApiKey(rvsApiKey: string): void;
   /** 恢复盐配置并即时下发反代；与 TNG 配置的 dirty 基线无关。 */
   initializeCacheSalt(cacheSalt: CacheSaltSettings): void | Promise<void>;
+  /** 恢复全链路远程证明对比配置；同样与 TNG 配置的 dirty 基线无关。 */
+  initializeTraceRecheck(traceRecheck: TraceRecheckSettings): void | Promise<void>;
 }
 
 export async function bootstrapSettings(
@@ -28,6 +31,7 @@ export async function bootstrapSettings(
     target.initializeRvsUrl(restored.rvsUrl);
     target.initializeRvsApiKey(restored.rvsApiKey);
     await target.initializeCacheSalt(restored.cacheSalt);
+    await target.initializeTraceRecheck(restored.traceRecheck);
   } catch (error) {
     console.error("读取设置缓存失败", error);
     const fallback = parseSettingsCache({});
@@ -36,6 +40,7 @@ export async function bootstrapSettings(
     target.initializeRvsUrl(fallback.rvsUrl);
     target.initializeRvsApiKey(fallback.rvsApiKey);
     await target.initializeCacheSalt(fallback.cacheSalt);
+    await target.initializeTraceRecheck(fallback.traceRecheck);
   }
 }
 
@@ -51,6 +56,8 @@ export interface CommitDependencies {
    * part of the restart decision. */
   apiKey(): string;
   cacheSaltSnapshot(): CacheSaltSettings;
+  /** 全链路远程证明配置：只随快照持久化，不影响重启决策。 */
+  traceRecheckSnapshot(): TraceRecheckSettings;
   markSaved(): void;
   flushCache(payload: SettingsCachePayload): Promise<void>;
   getStatus(): Promise<{ reachable: boolean }>;
@@ -86,6 +93,7 @@ export function createSettingsCommitter(deps: CommitDependencies): SettingsCommi
       deps.currentRvsUrl(),
       deps.currentRvsApiKey(),
       deps.cacheSaltSnapshot(),
+      deps.traceRecheckSnapshot(),
     );
     try {
       await deps.flushCache(snapshot);

@@ -3,23 +3,36 @@ import { computed, onMounted, ref } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import {
   ArrowRightOutlined,
+  CheckCircleOutlined,
   ClockCircleOutlined,
   ExclamationCircleOutlined,
   ReloadOutlined,
 } from "@ant-design/icons-vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import { hasServerAttestation } from "../ingressState";
-import { getStatus } from "../tauri";
+import { useInferenceConfig } from "../composables/useInferenceConfig";
+import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
+import { isTraceRecheckReady } from "../traceRecheckConfig";
+import {
+  getStatus,
+  pickImportPath,
+  pickRemoteAttestationReportPath,
+  exportRemoteAttestationReport,
+  proxyEndpoint,
+  traceBegin,
+  traceInspectBundle,
+  traceProbe,
+  traceReport,
+  type TraceBundleInfo,
+  type TraceCheckRow,
+  type TraceLayer,
+  type TraceLayerReport,
+  type TraceProbe,
+  type TraceReport,
+} from "../tauri";
 
-const baselineFields = [
-  "BIOS 版本",
-  "OS 版本",
-  "GPU 驱动版本",
-  "CUDA 版本",
-  "推理引擎版本",
-  "模型版本",
-  "GPU 型号",
-];
+const { apiKey, model } = useInferenceConfig();
+const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
 
 type Panel = "schedule" | "baseline" | "import" | "snapshot";
 const activeTab = ref<"latest" | "history">("latest");
@@ -28,9 +41,31 @@ const snapshot = ref<unknown>();
 const openedSnapshot = ref<unknown>();
 const scheduleMode = ref<"interval" | "daily">("interval");
 const scheduleInterval = ref("30");
-const importMode = ref<"file" | "url">("file");
 const loading = ref(false);
 const snapshotError = ref(false);
+
+const running = ref(false);
+const runError = ref<string>();
+const report = ref<TraceReport>();
+const probe = ref<TraceProbe>();
+const bundleInfo = ref<TraceBundleInfo>();
+const bundleError = ref<string>();
+const importing = ref(false);
+
+const layerLabels: Record<TraceLayer, string> = {
+  platform: "平台层",
+  host: "宿主层",
+  application: "应用层",
+};
+
+const verdictLabels: Record<string, string> = {
+  pass: "一致",
+  claim_mismatch: "观测值不一致",
+  reference_mismatch: "参考值不一致",
+  self_inconsistent: "自检不一致",
+  missing_claim: "缺失核验项",
+  unsupported: "不支持离线复核",
+};
 
 const snapshotText = computed(() => JSON.stringify(openedSnapshot.value, null, 2));
 const panelTitle = computed(() => {
@@ -45,6 +80,161 @@ const snapshotStatus = computed(() => {
   if (snapshot.value !== undefined) return "已获取 TNG 证明快照";
   return "尚未获取 TNG 证明快照";
 });
+
+const traceReady = computed(() => isTraceRecheckReady(traceRecheck.value));
+/** 探针由业务层发出，必须已有可用模型与业务凭据，否则请求会被反代判为无效身份。 */
+const probeReady = computed(() => model.value.trim() !== "" && apiKey.value.trim() !== "");
+const canCompare = computed(() => traceReady.value && probeReady.value);
+const compareBlockedReason = computed(() => {
+  if (!traceReady.value) return "请先在「设置」中启用全链路远程证明并填写服务地址";
+  if (!probeReady.value) return "请先在「密态推理调试」页选择模型并填写 API Key";
+  return "";
+});
+const corims = computed(() => report.value?.references.corims ?? bundleInfo.value?.corims ?? []);
+
+/** 结论标题：链路不完整时不给出「通过」，避免把覆盖不足读成通过。 */
+const headline = computed(() => {
+  const value = report.value;
+  if (!value) return { text: "尚未发起对比", tone: "neutral" as const };
+  if (value.overall.verdict === "fail") return { text: "对比未通过", tone: "fail" as const };
+  if (value.coverage.complete === false) {
+    return { text: "链路不完整，无法判定通过", tone: "warn" as const };
+  }
+  if (value.overall.verdict === "pass") return { text: "对比通过", tone: "pass" as const };
+  if (value.overall.verdict === "incomplete") return { text: "对比不完整", tone: "warn" as const };
+  return { text: "对比结论不确定", tone: "warn" as const };
+});
+
+/** 覆盖度文案：不完整与未声明必须使用不同措辞。 */
+const coverageText = computed(() => {
+  const coverage = report.value?.coverage;
+  if (!coverage) return "";
+  if (coverage.complete === false) {
+    return `链路不完整：期望 ${coverage.expected ?? "—"} 跳，实际采集 ${coverage.observed} 跳`;
+  }
+  if (coverage.complete === true) {
+    return `链路完整：实际采集 ${coverage.observed} 跳`;
+  }
+  return `未声明期望跳数：实际采集 ${coverage.observed} 跳`;
+});
+
+const referenceSourceText = computed(() => {
+  const references = report.value?.references;
+  if (!references) return "尚未加载参考值";
+  return `${references.mode} · ${references.source}`;
+});
+
+interface ClassGroup {
+  classId: string;
+  rows: TraceCheckRow[];
+}
+interface LayerGroup {
+  layer: TraceLayer;
+  label: string;
+  corimIds: string[];
+  classes: ClassGroup[];
+}
+
+/** 层 → 类别（class_id）→ 度量项三层结构。 */
+const hopGroups = computed<LayerGroup[]>(() => {
+  const hop = report.value?.hops[0];
+  if (!hop) return [];
+  return hop.layers.map((layer: TraceLayerReport) => {
+    const byClass = new Map<string, TraceCheckRow[]>();
+    for (const row of layer.checks) {
+      const classId = row.source?.class_id || "未标注类别";
+      const rows = byClass.get(classId) ?? [];
+      rows.push(row);
+      byClass.set(classId, rows);
+    }
+    return {
+      layer: layer.layer,
+      label: layerLabels[layer.layer] ?? layer.layer,
+      corimIds: layer.corim_ids,
+      classes: [...byClass].map(([classId, rows]) => ({ classId, rows })),
+    };
+  });
+});
+
+function formatValue(value: unknown): string {
+  if (value === undefined || value === null) return "—";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value);
+}
+
+function buildRequest(nonce: string) {
+  const settings = traceRecheck.value;
+  return {
+    nonce,
+    infravsUrl: settings.infravsUrl,
+    infravsApiKey: settings.infravsApiKey,
+    referenceMode: settings.referenceMode,
+    bundlePath: settings.bundlePath,
+    rvsUrl: settings.rvsUrl,
+    rvsApiKey: settings.rvsApiKey,
+    tenantId: settings.tenantId,
+    expectedHops: settings.expectedHops,
+    pollTimeoutSeconds: settings.pollTimeoutSeconds,
+    pollIntervalMs: settings.pollIntervalMs,
+    acceptAnyCert: settings.acceptAnyCert,
+  };
+}
+
+/** 探针必须由业务层发出：带真实推理请求与业务凭据，链路才会被完整遍历。 */
+async function runComparison() {
+  if (running.value) return;
+  if (!canCompare.value) {
+    runError.value = compareBlockedReason.value;
+    return;
+  }
+  running.value = true;
+  runError.value = undefined;
+  try {
+    const started = await traceBegin();
+    probe.value = started;
+    const port = (await proxyEndpoint())?.[0]?.port;
+    if (port === undefined) throw new Error("网关对外端口未就绪，无法发送探测请求");
+    await traceProbe({
+      port,
+      model: model.value,
+      apiKey: apiKey.value,
+      headerName: started.header_name,
+      headerValue: started.header_value,
+    });
+    report.value = await traceReport(buildRequest(started.nonce));
+  } catch (error) {
+    runError.value =
+      typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+  } finally {
+    running.value = false;
+  }
+}
+
+async function importBundle() {
+  if (importing.value) return;
+  importing.value = true;
+  bundleError.value = undefined;
+  try {
+    const path = await pickImportPath();
+    if (!path) return;
+    const info = await traceInspectBundle(path);
+    bundleInfo.value = info;
+    patchTraceRecheck({ bundlePath: path });
+  } catch (error) {
+    bundleInfo.value = undefined;
+    bundleError.value =
+      typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+  } finally {
+    importing.value = false;
+  }
+}
+
+async function exportReport() {
+  if (!report.value) return;
+  const path = await pickRemoteAttestationReportPath();
+  if (!path) return;
+  await exportRemoteAttestationReport(path, report.value);
+}
 
 async function refreshSnapshot() {
   if (loading.value) return;
@@ -72,7 +262,6 @@ function closePanel() {
   openedSnapshot.value = undefined;
   scheduleMode.value = "interval";
   scheduleInterval.value = "30";
-  importMode.value = "file";
 }
 
 onMounted(refreshSnapshot);
@@ -85,11 +274,23 @@ onMounted(refreshSnapshot);
         <h1>远程证明报告</h1>
         <p>查看远程证明结果、基线与历史记录。</p>
       </div>
-      <a-button type="primary" disabled data-test="compare-now">
-        <template #icon><ReloadOutlined aria-hidden="true" /></template>
-        立即对比
-      </a-button>
+      <a-tooltip :title="compareBlockedReason">
+        <a-button
+          type="primary"
+          :disabled="!canCompare || running"
+          :loading="running"
+          data-test="compare-now"
+          @click="runComparison"
+        >
+          <template #icon><ReloadOutlined aria-hidden="true" /></template>
+          立即对比
+        </a-button>
+      </a-tooltip>
     </header>
+
+    <p v-if="compareBlockedReason" class="compare-hint" data-test="compare-hint">
+      {{ compareBlockedReason }}
+    </p>
 
     <section class="report-workspace" aria-label="远程证明报告工作区">
       <section class="settings-row" aria-label="执行设置">
@@ -109,14 +310,26 @@ onMounted(refreshSnapshot);
       <section class="baseline-card" aria-labelledby="active-baseline-title">
         <div class="baseline-heading">
           <h2 id="active-baseline-title">当前启用基线</h2>
-          <span>尚未启用基线</span>
+          <span data-test="baseline-source">{{ referenceSourceText }}</span>
         </div>
-        <dl class="baseline-fields">
-          <div v-for="field in baselineFields" :key="field" data-test="baseline-field">
-            <dt>{{ field }}</dt>
-            <dd>—</dd>
-          </div>
-        </dl>
+        <table v-if="corims.length > 0" class="report-table" aria-label="参考值文档">
+          <thead>
+            <tr>
+              <th scope="col">参考值文档</th>
+              <th scope="col">层</th>
+              <th scope="col">条目数</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="corim in corims" :key="corim.corim_id" data-test="baseline-corim">
+              <td>{{ corim.corim_id }}</td>
+              <td>{{ layerLabels[corim.layer as TraceLayer] ?? corim.layer }}</td>
+              <td>{{ corim.entries }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p v-else class="result-note" data-test="baseline-empty">尚未加载参考值文档。</p>
+        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
       </section>
 
       <div class="report-tabs" role="group" aria-label="对比记录">
@@ -134,47 +347,67 @@ onMounted(refreshSnapshot);
       </div>
 
       <section v-if="activeTab === 'latest'" aria-label="最新对比">
-        <div class="result-summary">
-          <span class="result-symbol"><ExclamationCircleOutlined aria-hidden="true" /></span>
+        <div class="result-summary" :data-tone="headline.tone">
+          <span class="result-symbol">
+            <ExclamationCircleOutlined v-if="headline.tone !== 'pass'" aria-hidden="true" />
+            <CheckCircleOutlined v-else aria-hidden="true" />
+          </span>
           <div>
-            <h2>本次对比未完成</h2>
-            <p>展示版本和 GPU 型号的基线值与报告值，共七项。</p>
+            <h2 data-test="headline">{{ headline.text }}</h2>
+            <p data-test="coverage">{{ coverageText || "尚未采集链路报告" }}</p>
           </div>
           <dl class="result-meta">
             <div>
-              <dt>核验模式</dt>
-              <dd>—</dd>
-            </div>
-            <div>
-              <dt>对比时间</dt>
-              <dd>—</dd>
+              <dt>参考值来源</dt>
+              <dd>{{ report ? report.references.mode : "—" }}</dd>
             </div>
             <div>
               <dt>触发方式</dt>
-              <dd>—</dd>
+              <dd>按需探测</dd>
             </div>
             <div>
-              <dt>记录标识</dt>
-              <dd>—</dd>
+              <dt>探测标识</dt>
+              <dd>{{ probe ? `${probe.nonce.slice(0, 12)}…` : "—" }}</dd>
+            </div>
+            <div>
+              <dt>采集记录</dt>
+              <dd>{{ report ? report.hops.length : 0 }}</dd>
             </div>
           </dl>
         </div>
-        <p class="result-note">基线导入和 EAR 核验待接入。</p>
+
+        <p v-if="!traceReady" class="result-note" data-test="trace-disabled">
+          尚未启用全链路远程证明对比。请在「设置」中启用后再发起对比。
+        </p>
+        <div v-if="runError" class="run-error" data-test="run-error">
+          <span>{{ runError }}</span>
+          <a-button size="small" data-test="retry-run" @click="runComparison">重试</a-button>
+        </div>
 
         <div class="report-sources">
           <div class="report-source">
             <h3>本次使用基线</h3>
-            <p>尚无对比结果</p>
-            <small>当次基线版本 —</small>
+            <p data-test="reference-source">{{ referenceSourceText }}</p>
+            <small>{{
+              report ? `${report.references.corims.length} 个参考值文档` : "当次基线 —"
+            }}</small>
           </div>
           <ArrowRightOutlined class="source-arrow" aria-hidden="true" />
           <div class="report-source report-source-ear">
             <div class="report-source-heading">
               <h3>远程证明报告</h3>
-              <button type="button" class="report-link" disabled>查看 EAR 报告</button>
+              <button
+                type="button"
+                class="report-link"
+                :disabled="!report"
+                data-test="export-report"
+                @click="exportReport"
+              >
+                导出对比报告
+              </button>
             </div>
-            <p>尚无 EAR 报告</p>
-            <small>报告对象 — · 报告签发时间 — · 报告引用 —</small>
+            <p>{{ report ? `共 ${report.hops.length} 条证明记录` : "尚无对比报告" }}</p>
+            <small>报告标识 — · 签发时间 —</small>
           </div>
           <div class="snapshot-row">
             <div>
@@ -193,24 +426,57 @@ onMounted(refreshSnapshot);
           </div>
         </div>
 
-        <table class="report-table comparison-table" aria-label="基线比较明细">
-          <thead>
-            <tr>
-              <th scope="col">对比项</th>
-              <th scope="col">基线值</th>
-              <th scope="col">指标值</th>
-              <th scope="col">结果</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="field in baselineFields" :key="field">
-              <th scope="row">{{ field }}</th>
-              <td>—</td>
-              <td>未获取</td>
-              <td><span class="neutral-status">待对比</span></td>
-            </tr>
-          </tbody>
-        </table>
+        <div v-for="hop in report?.hops ?? []" :key="hop.attestation_id" class="hop-block">
+          <h3 class="hop-heading">
+            证明记录 {{ hop.attestation_id }}
+            <small>{{ hop.app_name }} · {{ hop.created_at }}</small>
+          </h3>
+          <div v-for="group in hopGroups" :key="group.layer" class="layer-block">
+            <h4 class="layer-heading" data-test="layer-heading">
+              {{ group.label }}
+              <small>{{ group.corimIds.join("、") || "无参考值文档" }}</small>
+            </h4>
+            <div v-for="cls in group.classes" :key="cls.classId" class="class-block">
+              <p class="class-heading" data-test="class-heading">{{ cls.classId }}</p>
+              <table class="report-table comparison-table" aria-label="度量项比较明细">
+                <thead>
+                  <tr>
+                    <th scope="col">度量项</th>
+                    <th scope="col">观测值</th>
+                    <th scope="col">集群期望值</th>
+                    <th scope="col">本地期望值</th>
+                    <th scope="col">结果</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in cls.rows" :key="row.id" data-test="check-row">
+                    <th scope="row">{{ row.name }}</th>
+                    <td class="value-cell">{{ formatValue(row.claim_value) }}</td>
+                    <td class="value-cell">{{ formatValue(row.cluster_expected) }}</td>
+                    <td class="value-cell">{{ formatValue(row.local_expected) }}</td>
+                    <td>
+                      <span class="verdict" :data-verdict="row.verdict">
+                        {{ verdictLabels[row.verdict] ?? row.verdict }}
+                      </span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+        <p v-if="report && report.hops.length === 0" class="result-note" data-test="no-records">
+          未采集到证明记录。
+        </p>
+        <ul
+          v-if="report && report.diagnostics.length > 0"
+          class="diagnostics"
+          data-test="diagnostics"
+        >
+          <li v-for="item in report.diagnostics" :key="item.code">
+            [{{ item.level }}] {{ item.message }}
+          </li>
+        </ul>
       </section>
 
       <section v-else class="report-history" aria-label="历史记录">
@@ -290,43 +556,42 @@ onMounted(refreshSnapshot);
       <template v-else-if="panel === 'baseline'">
         <div class="baseline-management">
           <h3>当前启用基线</h3>
-          <p>尚未启用基线</p>
+          <p data-test="baseline-mode">{{ referenceSourceText }}</p>
         </div>
-        <table class="report-table" aria-label="基线版本">
+        <table v-if="corims.length > 0" class="report-table" aria-label="参考值文档">
           <thead>
             <tr>
-              <th scope="col">基线名称</th>
-              <th scope="col">版本</th>
-              <th scope="col">导入时间</th>
+              <th scope="col">参考值文档</th>
+              <th scope="col">层</th>
+              <th scope="col">条目数</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td colspan="3" class="history-empty">暂无基线版本</td>
+            <tr v-for="corim in corims" :key="corim.corim_id" data-test="baseline-corim">
+              <td>{{ corim.corim_id }}</td>
+              <td>{{ layerLabels[corim.layer as TraceLayer] ?? corim.layer }}</td>
+              <td>{{ corim.entries }}</td>
             </tr>
           </tbody>
         </table>
-        <p class="panel-note">CoRIM 文件与链接导入待接入。</p>
+        <p v-else class="history-empty" data-test="baseline-empty">尚未加载参考值文档</p>
+        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
+        <a-button data-test="open-import" @click="panel = 'import'">导入新基线</a-button>
       </template>
       <template v-else-if="panel === 'import'">
-        <label class="form-field">基线名称<input type="text" disabled /></label>
-        <div class="import-tabs" role="group" aria-label="基线导入方式">
-          <button type="button" :aria-pressed="importMode === 'file'" @click="importMode = 'file'">
-            手动上传
-          </button>
-          <button type="button" :aria-pressed="importMode === 'url'" @click="importMode = 'url'">
-            通过链接获取
-          </button>
-        </div>
-        <label v-if="importMode === 'file'" class="form-field">
-          CoRIM 文件
-          <input type="file" disabled />
-        </label>
-        <label v-else class="form-field">
-          CoRIM 链接
-          <input type="url" disabled />
-        </label>
-        <p class="panel-note">CoRIM 获取和解析待接入。</p>
+        <p class="panel-note">
+          选择一个 CoRIM 参考值容器，导入后会列出其中实际包含的文档、层与条目数。
+        </p>
+        <a-button :loading="importing" data-test="bundle-import" @click="importBundle"
+          >选择参考值容器</a-button
+        >
+        <p v-if="traceRecheck.bundlePath" class="panel-note" data-test="bundle-path">
+          当前容器：{{ traceRecheck.bundlePath }}
+        </p>
+        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
+        <p v-if="bundleInfo" class="panel-note" data-test="import-success">
+          导入成功：{{ bundleInfo.corims.length }} 个参考值文档
+        </p>
       </template>
       <template #footer>
         <div class="panel-footer">
@@ -344,9 +609,9 @@ onMounted(refreshSnapshot);
           </template>
           <template v-else-if="panel === 'import'">
             <a-button @click="panel = 'baseline'">返回</a-button>
-            <a-button disabled type="primary">{{
-              importMode === "file" ? "解析预览" : "获取并预览"
-            }}</a-button>
+            <a-button type="primary" :loading="importing" @click="importBundle"
+              >选择参考值容器</a-button
+            >
           </template>
         </div>
       </template>
@@ -400,6 +665,16 @@ onMounted(refreshSnapshot);
 .page-heading p {
   margin: 4px 0 0;
   color: var(--report-muted);
+  font-size: 12px;
+}
+
+.compare-hint {
+  margin: -6px 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #f3d9a4;
+  border-radius: 8px;
+  background: #fdf6e7;
+  color: #8a5a00;
   font-size: 12px;
 }
 
@@ -972,5 +1247,110 @@ onMounted(refreshSnapshot);
     padding-top: 9px;
     border-top: 1px solid var(--report-border);
   }
+}
+
+.run-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid #ffccc7;
+  border-radius: 8px;
+  background: #fff2f0;
+  color: #a8071a;
+  font-size: 13px;
+}
+
+.hop-block {
+  margin-top: 18px;
+}
+
+.hop-heading {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hop-heading small,
+.layer-heading small {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--report-muted);
+  font-size: 12px;
+}
+
+.layer-block {
+  margin: 12px 0 0 12px;
+}
+
+.layer-heading {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--report-ink);
+}
+
+.class-block {
+  margin: 0 0 10px 12px;
+}
+
+.class-heading {
+  margin: 0 0 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  color: var(--report-muted);
+}
+
+.value-cell {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.verdict {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.verdict[data-verdict="pass"] {
+  background: #f6ffed;
+  color: #237804;
+}
+
+.verdict[data-verdict="claim_mismatch"],
+.verdict[data-verdict="reference_mismatch"],
+.verdict[data-verdict="self_inconsistent"] {
+  background: #fff1f0;
+  color: #a8071a;
+}
+
+.verdict[data-verdict="missing_claim"],
+.verdict[data-verdict="unsupported"] {
+  background: #fffbe6;
+  color: #ad6800;
+}
+
+.result-summary[data-tone="pass"] .result-symbol {
+  color: #237804;
+}
+
+.result-summary[data-tone="fail"] .result-symbol {
+  color: #a8071a;
+}
+
+.result-summary[data-tone="warn"] .result-symbol {
+  color: #ad6800;
+}
+
+.diagnostics {
+  margin: 12px 0 0;
+  padding-left: 18px;
+  color: var(--report-muted);
+  font-size: 12px;
 }
 </style>

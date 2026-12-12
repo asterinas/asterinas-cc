@@ -1,0 +1,432 @@
+//! Reference values: model, loading and source selection.
+
+pub mod bundle;
+pub mod corim;
+pub mod rvs;
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use crate::ear::EarDoc;
+use crate::error::Error;
+use crate::infravs::CollectedEar;
+use crate::report::{CorimInfo, Diagnostic, Layer, MeasType};
+use crate::tls::TlsPolicy;
+
+/// One expected value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceEntry {
+    /// Document the entry came from.
+    pub corim_id: String,
+    /// Class identifier of the environment.
+    pub class_id: String,
+    /// Measurement name shared with the verification items.
+    pub meas_name: String,
+    /// Kind of expected value.
+    pub meas_type: MeasType,
+    /// Normalised digest, lowercase hexadecimal without algorithm prefix.
+    pub digest: Option<String>,
+    /// Textual value for version entries.
+    pub value: Option<String>,
+    /// Lower bound for security version numbers.
+    pub min_svn: Option<u64>,
+    /// Primary measurement name when this entry is an alias.
+    pub alias_of: Option<String>,
+}
+
+/// Reference values of one layer.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LayerReference {
+    /// Documents that contributed to this layer.
+    pub corim_ids: Vec<String>,
+    /// Expected values.
+    pub entries: Vec<ReferenceEntry>,
+    /// PCR hash algorithm recorded by the documents.
+    pub pcr_algorithm: Option<String>,
+    /// Container image digest recorded by the documents.
+    pub image_digest: Option<String>,
+    /// Whether debug must be disabled.
+    pub require_debug_disabled: bool,
+    /// Whether cryptographic verification must succeed.
+    pub require_crypto_verified: bool,
+}
+
+/// A complete set of reference values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReferenceSet {
+    /// Acquisition mode.
+    pub mode: String,
+    /// Human readable source description.
+    pub source: String,
+    /// Whether a signature check was performed.
+    pub verified: bool,
+    /// Tenant the values belong to, when known.
+    pub tenant_id: Option<String>,
+    /// Layer keyed reference values.
+    pub layers: BTreeMap<Layer, LayerReference>,
+    /// Document provenance.
+    pub corims: Vec<CorimInfo>,
+    /// Non-fatal diagnostics gathered while loading.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl ReferenceSet {
+    /// Returns the entries of a layer.
+    #[must_use]
+    pub fn layer(&self, layer: Layer) -> Option<&LayerReference> {
+        self.layers.get(&layer)
+    }
+}
+
+/// Where reference values come from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReferenceSource {
+    /// A bundled archive containing signed reference value documents.
+    Bundle {
+        /// Archive path.
+        path: PathBuf,
+    },
+    /// A directory of reference value documents.
+    CorimDir {
+        /// Directory path.
+        dir: PathBuf,
+    },
+    /// An online service, queried with the identifiers recorded by the results.
+    Rvs {
+        /// Service base URL.
+        base_url: String,
+        /// Tenant identifier.
+        tenant_id: String,
+        /// Optional bearer credential.
+        api_key: Option<String>,
+        /// How the service certificate chain is trusted.
+        tls: TlsPolicy,
+    },
+}
+
+/// Loads and classifies reference values.
+///
+/// `ears` is only consulted by [`ReferenceSource::Rvs`], which needs the
+/// document identifiers recorded by the collected results.
+///
+/// # Errors
+///
+/// Returns an error when no reference value could be loaded at all. Individual
+/// documents that fail to decode are reported as diagnostics and skipped.
+pub fn load_references(
+    source: &ReferenceSource,
+    ears: &[CollectedEar],
+) -> Result<ReferenceSet, Error> {
+    let mut diagnostics = Vec::new();
+    let (mode, label, tenant_id, documents) = match source {
+        ReferenceSource::Bundle { path } => {
+            let documents = bundle::read(path)?;
+            (
+                "bundle".to_string(),
+                path.display().to_string(),
+                None,
+                documents,
+            )
+        }
+        ReferenceSource::CorimDir { dir } => {
+            let documents = bundle::read_dir(dir)?;
+            (
+                "corim_dir".to_string(),
+                dir.display().to_string(),
+                None,
+                documents,
+            )
+        }
+        ReferenceSource::Rvs {
+            base_url,
+            tenant_id,
+            api_key,
+            tls,
+        } => {
+            let ids = recorded_document_ids(ears);
+            if ids.is_empty() {
+                return Err(Error::InvalidResponse(
+                    "collected results record no reference value identifiers".to_string(),
+                ));
+            }
+            let documents = rvs::fetch(base_url, tenant_id, api_key.as_deref(), tls, &ids)?;
+            (
+                "rvs".to_string(),
+                base_url.clone(),
+                Some(tenant_id.clone()),
+                documents,
+            )
+        }
+    };
+
+    let mut layers: BTreeMap<Layer, LayerReference> = BTreeMap::new();
+    let mut corims = Vec::new();
+    let mut loaded = 0_usize;
+
+    for (id, bytes) in documents {
+        match corim::parse_cose(&bytes, Some(&id)) {
+            Ok(parsed) => {
+                loaded += 1;
+                let layer = layers.entry(parsed.layer).or_default();
+                if !layer
+                    .corim_ids
+                    .iter()
+                    .any(|existing| existing == &parsed.corim_id)
+                {
+                    layer.corim_ids.push(parsed.corim_id.clone());
+                }
+                layer.entries.extend(parsed.entries.iter().cloned());
+                layer.require_debug_disabled |= parsed.require_debug_disabled;
+                layer.require_crypto_verified |= parsed.require_crypto_verified;
+                if layer.pcr_algorithm.is_none() {
+                    layer.pcr_algorithm = parsed.pcr_algorithm;
+                }
+                if layer.image_digest.is_none() {
+                    layer.image_digest = parsed.image_digest;
+                }
+                corims.push(CorimInfo {
+                    corim_id: parsed.corim_id,
+                    layer: parsed.layer,
+                    entries: parsed.entries.len(),
+                });
+            }
+            Err(error) => diagnostics.push(Diagnostic::warn(
+                "reference_document_skipped",
+                format!("{id}: {error}"),
+            )),
+        }
+    }
+
+    if loaded == 0 {
+        return Err(Error::InvalidCorim(
+            "no reference value document could be loaded".to_string(),
+        ));
+    }
+
+    for layer in layers.values_mut() {
+        layer.entries.sort_by(|left, right| {
+            left.meas_name
+                .cmp(&right.meas_name)
+                .then_with(|| left.class_id.cmp(&right.class_id))
+                .then_with(|| left.digest.cmp(&right.digest))
+                .then_with(|| left.value.cmp(&right.value))
+        });
+        layer.entries.dedup();
+        layer.corim_ids.sort();
+        layer.corim_ids.dedup();
+    }
+    corims.sort_by(|left, right| {
+        left.layer
+            .cmp(&right.layer)
+            .then_with(|| left.corim_id.cmp(&right.corim_id))
+    });
+
+    Ok(ReferenceSet {
+        mode,
+        source: label,
+        verified: false,
+        tenant_id,
+        layers,
+        corims,
+        diagnostics,
+    })
+}
+
+fn recorded_document_ids(ears: &[CollectedEar]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for ear in ears {
+        let Ok(doc) = EarDoc::parse_jwt(&ear.token) else {
+            continue;
+        };
+        for layer in Layer::ALL {
+            if let Some(list) = doc.claims().reference_corims.get(&layer) {
+                for id in list {
+                    if !ids.iter().any(|existing| existing == id) {
+                        ids.push(id.clone());
+                    }
+                }
+            }
+        }
+    }
+    ids.sort();
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ciborium::value::{Integer, Value as Cbor};
+    use coset::CborSerializable;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    fn cbor_text(value: &str) -> Cbor {
+        Cbor::Text(value.to_string())
+    }
+
+    fn corim_payload(id: &str) -> Vec<u8> {
+        let triple = Cbor::Array(vec![
+            Cbor::Map(vec![(
+                Cbor::Integer(Integer::from(0)),
+                Cbor::Map(vec![
+                    (Cbor::Integer(Integer::from(1)), cbor_text("hypercvm")),
+                    (Cbor::Integer(Integer::from(2)), cbor_text("mrtd")),
+                ]),
+            )]),
+            Cbor::Array(vec![Cbor::Map(vec![
+                (Cbor::Integer(Integer::from(0)), cbor_text("mrtd")),
+                (
+                    Cbor::Integer(Integer::from(1)),
+                    Cbor::Map(vec![(
+                        Cbor::Integer(Integer::from(0)),
+                        Cbor::Array(vec![Cbor::Array(vec![
+                            Cbor::Integer(Integer::from(-16)),
+                            Cbor::Bytes(vec![0xaa; 48]),
+                        ])]),
+                    )]),
+                ),
+            ])]),
+        ]);
+        let mid = Cbor::Map(vec![(
+            Cbor::Integer(Integer::from(4)),
+            Cbor::Map(vec![(
+                Cbor::Integer(Integer::from(0)),
+                Cbor::Array(vec![triple]),
+            )]),
+        )]);
+        let mut mid_bytes = Vec::new();
+        ciborium::into_writer(&mid, &mut mid_bytes).expect("encode mid");
+        let root = Cbor::Map(vec![
+            (Cbor::Integer(Integer::from(0)), cbor_text(id)),
+            (
+                Cbor::Integer(Integer::from(1)),
+                Cbor::Array(vec![Cbor::Bytes(mid_bytes)]),
+            ),
+        ]);
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&root, &mut bytes).expect("encode");
+        bytes
+    }
+
+    fn signed(id: &str) -> Vec<u8> {
+        coset::CoseSign1Builder::new()
+            .payload(corim_payload(id))
+            .build()
+            .to_vec()
+            .expect("encode envelope")
+    }
+
+    fn ear_token(id: &str) -> String {
+        use base64::Engine as _;
+        let payload = serde_json::json!({
+            "annotations": {
+                "reference_metadata": {"platform": {"corim_id": id}}
+            }
+        });
+        let encoded =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(payload.to_string().as_bytes());
+        format!("h.{encoded}.s")
+    }
+
+    fn bundle_with(id: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "trace-recheck-{}-{}.tar.gz",
+            std::process::id(),
+            id
+        ));
+        let file = std::fs::File::create(&path).expect("create");
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+        let mut builder = tar::Builder::new(encoder);
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, format!("corims/{id}.cose"), bytes)
+            .expect("append");
+        builder.finish().expect("finish");
+        path
+    }
+
+    fn serve(bytes: Vec<u8>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buffer = [0_u8; 2048];
+                let _ = stream.read(&mut buffer);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.write_all(&bytes);
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[test]
+    fn online_and_offline_agree() {
+        let id = "corim-shared";
+        let bytes = signed(id);
+        let path = bundle_with(id, &bytes);
+        let offline =
+            load_references(&ReferenceSource::Bundle { path: path.clone() }, &[]).expect("offline");
+        let _ = std::fs::remove_file(path);
+
+        let ears = vec![CollectedEar {
+            attestation_id: "a1".to_string(),
+            app_name: "tng".to_string(),
+            created_at: "t".to_string(),
+            token: ear_token(id),
+        }];
+        let online = load_references(
+            &ReferenceSource::Rvs {
+                base_url: serve(bytes),
+                tenant_id: "tenant".to_string(),
+                api_key: Some("key".to_string()),
+                tls: TlsPolicy::System,
+            },
+            &ears,
+        )
+        .expect("online");
+
+        assert_eq!(offline.layers, online.layers);
+        assert_eq!(offline.corims.len(), online.corims.len());
+        assert_eq!(offline.mode, "bundle");
+        assert_eq!(online.mode, "rvs");
+        assert_eq!(online.tenant_id.as_deref(), Some("tenant"));
+    }
+
+    #[test]
+    fn recorded_ids_are_deduplicated() {
+        let payload = serde_json::json!({
+            "annotations": {
+                "reference_metadata": {
+                    "platform": {"corim_id": "p1"},
+                    "host": {"corim_id": "h1"},
+                    "application": {"corim_ids": ["p1", "a1"]}
+                }
+            }
+        });
+        let token = {
+            use base64::Engine as _;
+            let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(payload.to_string().as_bytes());
+            format!("h.{encoded}.s")
+        };
+        let ears = vec![CollectedEar {
+            attestation_id: "id".to_string(),
+            app_name: "app".to_string(),
+            created_at: "t".to_string(),
+            token,
+        }];
+        assert_eq!(
+            recorded_document_ids(&ears),
+            vec!["a1".to_string(), "h1".to_string(), "p1".to_string()]
+        );
+    }
+}

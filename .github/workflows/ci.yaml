@@ -290,4 +290,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -la dist
-          gh release upload "${{ github.ref_name }}" dist/* --clobber
+          # This job has no checkout step, so there is no .git for gh to infer the
+          # repository from ("failed to run git: not a git repository"). Pass the
+          # repo explicitly instead of adding a checkout just for gh.
+          gh release upload "${{ github.ref_name }}" dist/* --clobber --repo "$GITHUB_REPOSITORY"
