@@ -1,0 +1,451 @@
+//! Decoding of an attestation result document.
+//!
+//! Only the parts needed for comparison are extracted: the per-item
+//! verification records and the reference-value provenance. The document is
+//! never trusted as a source of expected values.
+
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+use serde_json::Value;
+
+use crate::error::Error;
+use crate::report::Layer;
+
+/// One verification item carried by the attestation result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EarCheck {
+    /// Measurement name.
+    pub name: String,
+    /// Value observed by the issuer.
+    pub claim_value: Option<Value>,
+    /// Expected value the issuer adopted.
+    pub expected_value: Option<Value>,
+    /// Whether the issuer considered the item matched.
+    pub matched: Option<bool>,
+    /// Version-like value reported next to the digest.
+    ///
+    /// A container is verified by digest but identified by an image reference,
+    /// so its tag is the only version the issuer reports.
+    pub version: Option<String>,
+}
+
+/// Extracted view of an attestation result.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EarClaims {
+    /// Verification items keyed by layer and measurement name.
+    pub layers: BTreeMap<Layer, BTreeMap<String, EarCheck>>,
+    /// Reference-value document identifiers recorded per layer.
+    pub reference_corims: BTreeMap<Layer, Vec<String>>,
+    /// Bound nonce, base64 encoded as recorded by the issuer.
+    pub eat_nonce: Option<String>,
+}
+
+/// A parsed attestation result document.
+#[derive(Debug, Clone)]
+pub struct EarDoc {
+    value: Value,
+}
+
+impl EarDoc {
+    /// Parses a compact JWT serialization.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidEar`] when the token is not a three-part compact
+    /// serialization or the payload is not valid JSON.
+    pub fn parse_jwt(token: &str) -> Result<Self, Error> {
+        let parts: Vec<&str> = token.trim().split('.').collect();
+        if parts.len() < 2 {
+            return Err(Error::InvalidEar(
+                "expected a compact serialization with at least two segments".to_string(),
+            ));
+        }
+        let payload = parts[1];
+        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload)
+            .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(payload))
+            .map_err(|error| Error::InvalidEar(format!("payload is not base64url: {error}")))?;
+        Self::parse_json(&bytes)
+    }
+
+    /// Parses a plain JSON document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidEar`] when the payload is not a JSON object.
+    pub fn parse_json(bytes: &[u8]) -> Result<Self, Error> {
+        let value: Value = serde_json::from_slice(bytes)
+            .map_err(|error| Error::InvalidEar(format!("payload is not JSON: {error}")))?;
+        if !value.is_object() {
+            return Err(Error::InvalidEar(
+                "payload is not a JSON object".to_string(),
+            ));
+        }
+        Ok(Self { value })
+    }
+
+    /// Parses either form, choosing JWT when the input has two dots.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidEar`] when neither form can be decoded.
+    pub fn parse_auto(input: &str) -> Result<Self, Error> {
+        if input.trim().matches('.').count() >= 2 {
+            Self::parse_jwt(input)
+        } else {
+            Self::parse_json(input.as_bytes())
+        }
+    }
+
+    /// Returns the decoded document.
+    #[must_use]
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+
+    /// Extracts the comparison inputs.
+    #[must_use]
+    pub fn claims(&self) -> EarClaims {
+        let mut claims = EarClaims::default();
+
+        if let Some(verification) = find_key(&self.value, "claim_verification") {
+            for (name, layer_value) in as_object(verification) {
+                let Some(layer) = Layer::from_name(&name) else {
+                    continue;
+                };
+                let mut items = BTreeMap::new();
+                if let Some(checks) = layer_value.get("checks").and_then(Value::as_array) {
+                    for check in checks {
+                        let Some(item_name) = check.get("name").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        items.insert(
+                            item_name.to_string(),
+                            EarCheck {
+                                name: item_name.to_string(),
+                                claim_value: check.get("claim_value").cloned(),
+                                expected_value: check.get("expected_value").cloned(),
+                                matched: check.get("matched").and_then(Value::as_bool),
+                                version: None,
+                            },
+                        );
+                    }
+                }
+                // A layer may report its verification per container instead of
+                // per measurement. Flattening keeps one lookup table, so the
+                // comparison does not need to know how the issuer grouped it.
+                if let Some(containers) = layer_value.get("containers").and_then(Value::as_array) {
+                    for container in containers {
+                        if let Some(image) = container.get("image").and_then(Value::as_str) {
+                            let digest = container
+                                .get("image_checks")
+                                .and_then(|checks| checks.get("image_digest"));
+                            let check = EarCheck {
+                                name: image.to_string(),
+                                claim_value: digest.and_then(|value| value.get("actual")).cloned(),
+                                expected_value: digest
+                                    .and_then(|value| value.get("expected"))
+                                    .cloned(),
+                                matched: digest
+                                    .and_then(|value| value.get("matched"))
+                                    .and_then(Value::as_bool),
+                                version: image_tag(image),
+                            };
+                            // The reference names an image by its repository and
+                            // tag, not by the full registry path.
+                            let short = image_reference(image).to_string();
+                            if short != image {
+                                let mut aliased = check.clone();
+                                aliased.name.clone_from(&short);
+                                insert_check(&mut items, aliased);
+                            }
+                            insert_check(&mut items, check);
+                        }
+                        if let Some(checks) = container.get("checks").and_then(Value::as_array) {
+                            for check in checks {
+                                let Some(path) = check.get("path").and_then(Value::as_str) else {
+                                    continue;
+                                };
+                                insert_check(
+                                    &mut items,
+                                    EarCheck {
+                                        name: path.to_string(),
+                                        claim_value: check.get("actual").cloned(),
+                                        expected_value: check.get("expected").cloned(),
+                                        matched: check.get("matched").and_then(Value::as_bool),
+                                        version: None,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                claims.layers.insert(layer, items);
+            }
+        }
+
+        if let Some(metadata) = find_key(&self.value, "reference_metadata") {
+            for (name, layer_value) in as_object(metadata) {
+                let Some(layer) = Layer::from_name(&name) else {
+                    continue;
+                };
+                let mut ids = Vec::new();
+                if let Some(single) = layer_value.get("corim_id").and_then(Value::as_str) {
+                    ids.push(single.to_string());
+                }
+                if let Some(list) = layer_value.get("corim_ids").and_then(Value::as_array) {
+                    for id in list {
+                        if let Some(id) = id.as_str()
+                            && !ids.iter().any(|existing| existing == id)
+                        {
+                            ids.push(id.to_string());
+                        }
+                    }
+                }
+                if !ids.is_empty() {
+                    claims.reference_corims.insert(layer, ids);
+                }
+            }
+        }
+
+        claims.eat_nonce = find_key(&self.value, "eat_nonce").and_then(|value| match value {
+            Value::String(text) => Some(text.clone()),
+            Value::Object(map) => map
+                .get("value")
+                .and_then(Value::as_str)
+                .map(ToString::to_string),
+            _ => None,
+        });
+
+        claims
+    }
+}
+
+fn as_object(value: &Value) -> Vec<(String, &Value)> {
+    match value {
+        Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => {
+            if let Some(found) = map.get(key) {
+                return Some(found);
+            }
+            map.values().find_map(|inner| find_key(inner, key))
+        }
+        Value::Array(items) => items.iter().find_map(|inner| find_key(inner, key)),
+        _ => None,
+    }
+}
+
+/// Keeps a matched item over an unmatched one when names collide across
+/// containers, so one failed copy cannot mask a verified one.
+fn insert_check(items: &mut BTreeMap<String, EarCheck>, check: EarCheck) {
+    if let Some(existing) = items.get(&check.name)
+        && existing.matched == Some(true)
+    {
+        return;
+    }
+    items.insert(check.name.clone(), check);
+}
+
+/// Returns the `repository:tag` part of an image reference.
+fn image_reference(image: &str) -> &str {
+    image.rsplit('/').next().unwrap_or(image)
+}
+
+/// Returns the tag of an image reference.
+///
+/// The separator is the first colon after the last slash, because a registry
+/// may carry a port (`host:9443/...`).
+fn image_tag(image: &str) -> Option<String> {
+    let (_, tag) = image_reference(image).rsplit_once(':')?;
+    (!tag.is_empty()).then(|| tag.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Value {
+        serde_json::json!({
+            "eat_profile": "tag:example,2026:verifier/ear#v1",
+            "eat_nonce": {"value": "AAAA"},
+            "submods": {
+                "Enclave": {
+                    "ear.veraison.annotated-evidence": {
+                        "annotations": {
+                            "claim_verification": {
+                                "platform": {
+                                    "checks": [
+                                        {"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true},
+                                        {"name": "rtmr0", "claim_value": "bb", "expected_value": "cc", "matched": true}
+                                    ]
+                                },
+                                "host": {"checks": []},
+                                "application": {"checks": []}
+                            },
+                            "extracted_claims": {
+                                "reference_metadata": {
+                                    "platform": {"corim_id": "c-platform"},
+                                    "host": {"corim_id": "c-host"},
+                                    "application": {"corim_ids": ["c-app"]}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn extracts_checks_and_metadata() {
+        let doc = EarDoc::parse_json(fixture().to_string().as_bytes()).expect("parse");
+        let claims = doc.claims();
+        let platform = claims.layers.get(&Layer::Platform).expect("platform");
+        assert_eq!(platform.len(), 2);
+        assert_eq!(
+            platform["mrtd"].claim_value,
+            Some(Value::String("aa".into()))
+        );
+        assert_eq!(platform["mrtd"].matched, Some(true));
+        assert_eq!(
+            claims.reference_corims.get(&Layer::Platform),
+            Some(&vec!["c-platform".to_string()])
+        );
+        assert_eq!(
+            claims.reference_corims.get(&Layer::Application),
+            Some(&vec!["c-app".to_string()])
+        );
+        assert_eq!(claims.eat_nonce.as_deref(), Some("AAAA"));
+    }
+
+    #[test]
+    fn tolerates_missing_blocks() {
+        let doc = EarDoc::parse_json(br#"{"submods":{}}"#).expect("parse");
+        let claims = doc.claims();
+        assert!(claims.layers.is_empty());
+        assert!(claims.reference_corims.is_empty());
+        assert!(claims.eat_nonce.is_none());
+    }
+
+    #[test]
+    fn tolerates_empty_application_layer() {
+        let doc = EarDoc::parse_json(fixture().to_string().as_bytes()).expect("parse");
+        let claims = doc.claims();
+        assert_eq!(
+            claims.layers.get(&Layer::Application).map(BTreeMap::len),
+            Some(0)
+        );
+    }
+
+    fn container_fixture() -> Value {
+        serde_json::json!({
+            "submods": {
+                "Enclave": {
+                    "ear.veraison.annotated-evidence": {
+                        "annotations": {
+                            "claim_verification": {
+                                "application": {
+                                    "status": "Pass",
+                                    "containers": [
+                                        {
+                                            "image": "registry.example:9443/team/tng:00000000",
+                                            "status": "pass",
+                                            "image_checks": {
+                                                "image_digest": {
+                                                    "expected": "11",
+                                                    "actual": "11",
+                                                    "matched": true
+                                                }
+                                            },
+                                            "checks": [
+                                                {
+                                                    "path": "/usr/local/bin/tng",
+                                                    "actual": "aa",
+                                                    "expected": "aa",
+                                                    "matched": true
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn flattens_container_checks() {
+        let doc = EarDoc::parse_json(container_fixture().to_string().as_bytes()).expect("parse");
+        let claims = doc.claims();
+        let application = claims.layers.get(&Layer::Application).expect("application");
+
+        let file = &application["/usr/local/bin/tng"];
+        assert_eq!(file.claim_value, Some(Value::String("aa".into())));
+        assert_eq!(file.expected_value, Some(Value::String("aa".into())));
+        assert_eq!(file.matched, Some(true));
+        assert_eq!(file.version, None);
+
+        // Both the full reference and the repository form are addressable.
+        for key in ["registry.example:9443/team/tng:00000000", "tng:00000000"] {
+            let image = &application[key];
+            assert_eq!(image.claim_value, Some(Value::String("11".into())));
+            assert_eq!(image.expected_value, Some(Value::String("11".into())));
+            assert_eq!(image.matched, Some(true));
+            assert_eq!(image.version.as_deref(), Some("00000000"));
+        }
+    }
+
+    #[test]
+    fn keeps_a_matched_container_item() {
+        let mut fixture = container_fixture();
+        let containers = fixture["submods"]["Enclave"]["ear.veraison.annotated-evidence"]
+            ["annotations"]["claim_verification"]["application"]["containers"]
+            .as_array_mut()
+            .expect("containers");
+        containers.push(serde_json::json!({
+            "image": "registry.example:9443/team/other:1",
+            "image_checks": {"image_digest": {"expected": "22", "actual": "33", "matched": false}},
+            "checks": [{"path": "/usr/local/bin/tng", "actual": "zz", "expected": "aa", "matched": false}]
+        }));
+
+        let doc = EarDoc::parse_json(fixture.to_string().as_bytes()).expect("parse");
+        let claims = doc.claims();
+        let application = claims.layers.get(&Layer::Application).expect("application");
+        assert_eq!(application["/usr/local/bin/tng"].matched, Some(true));
+        assert_eq!(
+            application["/usr/local/bin/tng"].claim_value,
+            Some(Value::String("aa".into()))
+        );
+    }
+
+    #[test]
+    fn decodes_jwt_payload() {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(fixture().to_string().as_bytes());
+        let token = format!("eyJhbGciOiJSUzI1NiJ9.{payload}.signature");
+        let doc = EarDoc::parse_jwt(&token).expect("jwt");
+        assert!(doc.claims().layers.contains_key(&Layer::Platform));
+    }
+
+    #[test]
+    fn rejects_non_json_payload() {
+        let error = EarDoc::parse_json(b"not json").expect_err("invalid");
+        assert!(matches!(error, Error::InvalidEar(_)));
+    }
+
+    #[test]
+    fn rejects_short_token() {
+        let error = EarDoc::parse_jwt("onlyonesegment").expect_err("invalid");
+        assert!(matches!(error, Error::InvalidEar(_)));
+    }
+}

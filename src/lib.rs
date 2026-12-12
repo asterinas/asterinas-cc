@@ -112,7 +112,11 @@ pub fn run() {
             commands::settings::app_info,
             commands::settings::open_data_directory,
             commands::tng_binary::tng_binary_status,
-            commands::tng_binary::select_tng_binary
+            commands::tng_binary::select_tng_binary,
+            commands::attestation::trace_begin,
+            commands::attestation::trace_probe,
+            commands::attestation::trace_report,
+            commands::attestation::trace_inspect_bundle
         ])
         .run(context)
         .expect("启动 Tauri 失败");

@@ -446,6 +446,70 @@ where
     .await
 }
 
+/// 发送一次最小推理探测请求，并附带额外请求头。
+///
+/// 仅用于按请求的远程证明探针：单轮、非流式、最小输出。请求必须携带业务凭据，
+/// 否则无法通过业务校验，链路不会被完整遍历。返回响应的状态码。
+///
+/// # Errors
+///
+/// 连接失败、请求写入失败或响应无法解析时返回脱敏诊断字符串。
+pub async fn send_probe_request(
+    port: u16,
+    model: &str,
+    api_key: &str,
+    extra_headers: &[(&str, &str)],
+) -> Result<u16, String> {
+    let body = serde_json::json!({
+        "model": model,
+        "messages": [{ "role": "user", "content": "ping" }],
+        "stream": false,
+        "max_tokens": 1,
+    })
+    .to_string();
+
+    let addr = format!("127.0.0.1:{port}");
+    let authorization = format!("Bearer {api_key}");
+    let mut headers = vec![
+        ("Authorization", authorization.as_str()),
+        ("Content-Type", "application/json"),
+        ("Accept", "application/json"),
+    ];
+    headers.extend(extra_headers.iter().copied());
+    let request = build_http_request(&addr, "POST", "/v1/chat/completions", &headers, &body);
+
+    let stream = tokio::time::timeout(Duration::from_secs(30), TcpStream::connect(&addr))
+        .await
+        .map_err(|_| connect_error(&request, "连接失败: 连接超时".to_string(), None))?
+        .map_err(|e| connect_error(&request, format!("连接失败: {e}"), None))?;
+    let (mut read, mut write) = stream.into_split();
+    write
+        .write_all(request.as_bytes())
+        .await
+        .map_err(|e| connect_error(&request, format!("发送请求失败: {e}"), None))?;
+
+    let mut buf = vec![0u8; 4096];
+    let mut head = String::new();
+    loop {
+        let read_bytes = tokio::time::timeout(Duration::from_secs(30), read.read(&mut buf))
+            .await
+            .map_err(|_| connect_error(&request, "读取响应超时".to_string(), None))?
+            .map_err(|e| connect_error(&request, format!("读取响应失败: {e}"), None))?;
+        if read_bytes == 0 {
+            break;
+        }
+        head.push_str(&String::from_utf8_lossy(&buf[..read_bytes]));
+        if head.contains("\r\n\r\n") {
+            break;
+        }
+    }
+    head.lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| connect_error(&request, "响应缺少状态行".to_string(), None))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn send_inference_stream_tracked<F>(
     port: u16,
@@ -1581,6 +1645,41 @@ mod tests {
         .await;
         let e = r.unwrap_err();
         assert!(e.contains("上限"), "{e}");
+    }
+
+    /// 探针必须把调用方给的探测标识原样带到请求头上，否则链路无法按请求归集。
+    #[tokio::test]
+    async fn probe_carries_the_trace_nonce_header() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            *seen2.lock().unwrap() = read_request_safely(&mut s).await;
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .await
+                .unwrap();
+        });
+
+        let nonce = "ab".repeat(32);
+        let status = send_probe_request(
+            port,
+            "gpt-x",
+            "business-key",
+            &[("x-tng-trace-nonce", nonce.as_str())],
+        )
+        .await
+        .expect("probe");
+        assert_eq!(status, 200);
+
+        let request = String::from_utf8_lossy(&seen.lock().unwrap()).to_ascii_lowercase();
+        assert!(
+            request.contains(&format!("x-tng-trace-nonce: {nonce}")),
+            "探针请求缺少探测标识头：{request}"
+        );
+        // 业务凭据仍随请求发出，探针才会被业务链路接受。
+        assert!(request.contains("authorization: bearer business-key"));
     }
 
     #[test]

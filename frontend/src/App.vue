@@ -21,6 +21,7 @@ import CertificateManagementView from "./views/CertificateManagementView.vue";
 import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
 import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
+import { useTraceRecheckConfig } from "./composables/useTraceRecheckConfig";
 import { buildSettingsCacheSnapshot, flushSettingsAndClose } from "./settingsCache";
 import { bootstrapSettings, createSettingsCommitter } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
@@ -91,6 +92,7 @@ const committer = createSettingsCommitter({
   currentRvsApiKey: () => useTngConfig().currentRvsApiKey(),
   apiKey: () => useInferenceConfig().apiKey.value,
   cacheSaltSnapshot: () => useCacheSaltConfig().cacheSaltSnapshot(),
+  traceRecheckSnapshot: () => useTraceRecheckConfig().traceRecheckSnapshot(),
   markSaved: () => useTngConfig().markSaved(),
   flushCache: (payload) => flushSettingsCache(payload),
   getStatus: () => invoke<{ reachable: boolean }>("get_status"),
@@ -117,6 +119,7 @@ onMounted(async () => {
     const { serializeCurrent, currentRvsUrl, currentRvsApiKey } = useTngConfig();
     const { apiKey } = useInferenceConfig();
     const { cacheSaltSnapshot } = useCacheSaltConfig();
+    const { traceRecheckSnapshot } = useTraceRecheckConfig();
     await flushSettingsAndClose(
       buildSettingsCacheSnapshot(
         serializeCurrent(),
@@ -124,6 +127,7 @@ onMounted(async () => {
         currentRvsUrl(),
         currentRvsApiKey(),
         cacheSaltSnapshot(),
+        traceRecheckSnapshot(),
       ),
       flushSettingsCache,
       async () => {
@@ -152,6 +156,7 @@ onMounted(async () => {
     initializeRvsApiKey: useTngConfig().initializeRvsApiKey,
     initializeApiKey: useInferenceConfig().initializeApiKey,
     initializeCacheSalt: useCacheSaltConfig().initializeCacheSalt,
+    initializeTraceRecheck: useTraceRecheckConfig().initializeTraceRecheck,
   });
   settingsReady.value = true;
 

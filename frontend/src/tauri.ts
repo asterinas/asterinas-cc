@@ -1,6 +1,7 @@
 // 与 Tauri 后端的 invoke 封装 + 原生对话框（导入/导出取路径）。
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { CacheSaltSettings } from "./cacheSaltConfig";
+import type { TraceRecheckSettings } from "./traceRecheckConfig";
 import { resumeSettingsCommit, suspendSettingsCommit } from "./dialogGuard";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
@@ -371,6 +372,8 @@ export interface SettingsCachePayload {
     /** RVS API Key; an empty string means `RVS_API_KEY` is not injected. */
     rvsApiKey: string;
     cacheSalt: CacheSaltSettings;
+    /** 全链路远程证明对比配置；凭据只留在本机缓存。 */
+    traceRecheck: TraceRecheckSettings;
   };
 }
 
@@ -382,6 +385,133 @@ export async function loadSettingsCache(): Promise<unknown> {
 /** 正常关闭前 flush 当前设置快照。 */
 export async function flushSettingsCache(payload: SettingsCachePayload): Promise<void> {
   return invoke<void>("flush_settings_cache", { payload });
+}
+
+/** 探测标识与可直接附加到请求的请求头。 */
+export interface TraceProbe {
+  nonce: string;
+  header_name: string;
+  header_value: string;
+}
+
+export async function traceBegin(): Promise<TraceProbe> {
+  return invoke<TraceProbe>("trace_begin");
+}
+
+export interface TraceProbeRequest {
+  port: number;
+  model: string;
+  apiKey: string;
+  headerName: string;
+  headerValue: string;
+}
+
+/** 由业务层发出一次最小推理探测请求；返回响应状态码。 */
+export async function traceProbe(request: TraceProbeRequest): Promise<{ status: number }> {
+  return invoke<{ status: number }>("trace_probe", { request });
+}
+
+export interface TraceReportRequest {
+  nonce: string;
+  infravsUrl: string;
+  infravsApiKey: string;
+  referenceMode: string;
+  bundlePath: string;
+  rvsUrl: string;
+  rvsApiKey: string;
+  tenantId: string;
+  expectedHops: number | null;
+  pollTimeoutSeconds: number;
+  pollIntervalMs: number;
+  /** 跳过证明记录服务与参考值服务的证书校验，仅用于自签证书环境。 */
+  acceptAnyCert: boolean;
+}
+
+export type TraceLayer = "platform" | "host" | "application";
+export type TraceVerdict = "pass" | "fail" | "incomplete" | "inconclusive";
+export type TraceCheckVerdict =
+  | "pass"
+  | "claim_mismatch"
+  | "reference_mismatch"
+  | "self_inconsistent"
+  | "missing_claim"
+  | "unsupported";
+
+export interface TraceCheckRow {
+  id: string;
+  layer: TraceLayer;
+  rule: string;
+  name: string;
+  claim_value?: unknown;
+  cluster_expected?: unknown;
+  local_expected?: unknown;
+  claim_matched: boolean;
+  reference_matched: boolean;
+  self_matched?: boolean;
+  verdict: TraceCheckVerdict;
+  note?: string;
+  source?: { corim_id: string; class_id: string };
+}
+
+export interface TraceCounts {
+  total: number;
+  passed: number;
+  failed: number;
+  reference_mismatch: number;
+  self_inconsistent: number;
+  missing_claim: number;
+  unsupported: number;
+}
+
+export interface TraceLayerReport {
+  layer: TraceLayer;
+  corim_ids: string[];
+  checks: TraceCheckRow[];
+}
+
+export interface TraceHopReport {
+  attestation_id: string;
+  app_name: string;
+  created_at: string;
+  verdict: TraceVerdict;
+  counts: TraceCounts;
+  layers: TraceLayerReport[];
+}
+
+export interface TraceCorimInfo {
+  corim_id: string;
+  layer: string;
+  entries: number;
+}
+
+export interface TraceReport {
+  schema: string;
+  generated_at?: string;
+  probe: { nonce: string; expected_hops?: number };
+  coverage: { expected?: number; observed: number; complete?: boolean };
+  hops: TraceHopReport[];
+  overall: { verdict: TraceVerdict; counts: TraceCounts };
+  references: {
+    mode: string;
+    source: string;
+    verified: boolean;
+    tenant_id?: string;
+    corims: TraceCorimInfo[];
+  };
+  diagnostics: { level: string; code: string; message: string }[];
+}
+
+export async function traceReport(request: TraceReportRequest): Promise<TraceReport> {
+  return invoke<TraceReport>("trace_report", { request });
+}
+
+export interface TraceBundleInfo {
+  corims: TraceCorimInfo[];
+  verified: boolean;
+}
+
+export async function traceInspectBundle(path: string): Promise<TraceBundleInfo> {
+  return invoke<TraceBundleInfo>("trace_inspect_bundle", { path });
 }
 
 export interface CallLogCleanupSettings {

@@ -1,5 +1,6 @@
 //! Tauri 命令层，按资源域划分。
 
+pub(crate) mod attestation;
 pub(crate) mod cache_salt;
 pub(crate) mod call_log;
 pub(crate) mod certificates;

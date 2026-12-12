@@ -6,6 +6,7 @@ import {
 } from "./settingsCache";
 import { parse, serialize } from "./configmodel";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
+import { DEFAULT_TRACE_RECHECK } from "./traceRecheckConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
 
 const validConfig = serialize(defaultModel());
@@ -139,6 +140,7 @@ describe("settings cache parsing", () => {
         rvsUrl: "https://private-rvs.example.com:8443",
         rvsApiKey: "adm-rvs-key",
         cacheSalt: DEFAULT_CACHE_SALT,
+        traceRecheck: DEFAULT_TRACE_RECHECK,
       },
     });
     expect(Object.keys(snapshot.tng)).toEqual([
@@ -147,6 +149,7 @@ describe("settings cache parsing", () => {
       "rvsUrl",
       "rvsApiKey",
       "cacheSalt",
+      "traceRecheck",
     ]);
     expect(JSON.stringify(snapshot)).not.toContain("prompt");
     expect(JSON.stringify(snapshot)).not.toContain('"model"');

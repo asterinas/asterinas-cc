@@ -6,6 +6,7 @@ import {
   ExperimentOutlined,
   ImportOutlined,
   ExportOutlined,
+  SafetyCertificateOutlined,
 } from "@ant-design/icons-vue";
 import { isRemoteAttestationEnabled } from "../formspec";
 import { parse } from "../configmodel";
@@ -22,8 +23,10 @@ import {
   saveCallLogCleanupSettings,
   tngBinaryStatus,
   selectTngBinary,
+  traceInspectBundle,
   type CallLogCleanupSettings,
   type TngBinaryStatus,
+  type TraceBundleInfo,
 } from "../tauri";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
@@ -34,6 +37,13 @@ import { useIngressState } from "../composables/useIngressState";
 import { deriveGatewayStateViews } from "../ingressStateViews";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
+import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
+import {
+  normalizeExpectedHops,
+  normalizePollIntervalMs,
+  normalizePollTimeoutSeconds,
+  type TraceRecheckSettings,
+} from "../traceRecheckConfig";
 import {
   MAX_COUNT_THRESHOLD,
   MAX_REFRESH_MINUTES,
@@ -48,6 +58,79 @@ import {
 const { model, rvsApiKey, serializeCurrent } = useTngConfig();
 const { apiKey } = useInferenceConfig();
 const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = useCacheSaltConfig();
+const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
+
+// 全链路远程证明功能卡：与密态推理并列，改动只进设置缓存，不重启 tng。
+const traceAdvancedOpen = ref(false);
+const traceBundleInfo = ref<TraceBundleInfo | null>(null);
+const traceBundleError = ref("");
+
+const traceEnabled = computed({
+  get: () => traceRecheck.value.enabled,
+  set: (enabled: boolean) => patchTraceRecheck({ enabled }),
+});
+const traceInfravsUrl = computed({
+  get: () => traceRecheck.value.infravsUrl,
+  set: (value: string) => patchTraceRecheck({ infravsUrl: value }),
+});
+const traceInfravsApiKey = computed({
+  get: () => traceRecheck.value.infravsApiKey,
+  set: (value: string) => patchTraceRecheck({ infravsApiKey: value }),
+});
+const traceReferenceMode = computed({
+  get: () => traceRecheck.value.referenceMode,
+  set: (value: TraceRecheckSettings["referenceMode"]) =>
+    patchTraceRecheck({ referenceMode: value }),
+});
+const traceBundlePath = computed({
+  get: () => traceRecheck.value.bundlePath,
+  set: (value: string) => patchTraceRecheck({ bundlePath: value }),
+});
+const traceRvsUrl = computed({
+  get: () => traceRecheck.value.rvsUrl,
+  set: (value: string) => patchTraceRecheck({ rvsUrl: value }),
+});
+const traceRvsApiKey = computed({
+  get: () => traceRecheck.value.rvsApiKey,
+  set: (value: string) => patchTraceRecheck({ rvsApiKey: value }),
+});
+const traceTenantId = computed({
+  get: () => traceRecheck.value.tenantId,
+  set: (value: string) => patchTraceRecheck({ tenantId: value }),
+});
+const traceAcceptAnyCert = computed({
+  get: () => traceRecheck.value.acceptAnyCert,
+  set: (acceptAnyCert: boolean) => patchTraceRecheck({ acceptAnyCert }),
+});
+const traceExpectedHops = computed({
+  get: () => traceRecheck.value.expectedHops,
+  set: (value: number | null) => patchTraceRecheck({ expectedHops: normalizeExpectedHops(value) }),
+});
+const tracePollTimeout = computed({
+  get: () => traceRecheck.value.pollTimeoutSeconds,
+  set: (value: number | null) =>
+    patchTraceRecheck({ pollTimeoutSeconds: normalizePollTimeoutSeconds(value) }),
+});
+const tracePollInterval = computed({
+  get: () => traceRecheck.value.pollIntervalMs,
+  set: (value: number | null) =>
+    patchTraceRecheck({ pollIntervalMs: normalizePollIntervalMs(value) }),
+});
+const enabledFeatureCount = computed(() => (traceRecheck.value.enabled ? 2 : 1));
+
+async function onImportTraceBundle() {
+  try {
+    const path = await pickImportPath();
+    if (!path) return;
+    const info = await traceInspectBundle(path);
+    traceBundleInfo.value = info;
+    traceBundleError.value = "";
+    patchTraceRecheck({ bundlePath: path });
+  } catch (error) {
+    traceBundleInfo.value = null;
+    traceBundleError.value = String(error);
+  }
+}
 
 // 盐配置改动即时下发反代：不进 TNG dirty，不触发保存或重启；只把定时与定量记录重置。
 function commitCacheSalt(patch: Partial<CacheSaltSettings>) {
@@ -422,11 +505,170 @@ watch(
         <h4 style="margin: 0 0 3px; font-size: 16px; font-weight: 600">功能配置</h4>
         <span style="color: var(--text-secondary)">按需配置 TNG Gateway 承载的功能。</span>
       </div>
-      <a-tag color="blue">已启用 1 个功能</a-tag>
+      <a-tag color="blue" data-test="enabled-feature-count"
+        >已启用 {{ enabledFeatureCount }} 个功能</a-tag
+      >
     </div>
 
+    <!-- 全链路远程证明功能配置 -->
+    <a-card class="feature-card" data-test="trace-recheck-card">
+      <template #title>
+        <div style="display: flex; align-items: center; gap: 12px">
+          <div class="feature-icon"><SafetyCertificateOutlined /></div>
+          <div>
+            <div style="font-weight: 600">全链路远程证明</div>
+            <div class="small-text" style="color: var(--text-secondary)">
+              采集链路上每个 TEE 节点的证明并与本地参考值对比
+            </div>
+          </div>
+        </div>
+      </template>
+      <template #extra>
+        <a-switch v-model:checked="traceEnabled" data-test="trace-enabled" />
+      </template>
+      <a-form layout="vertical">
+        <a-form-item label="证明记录服务地址">
+          <a-input
+            v-model:value="traceInfravsUrl"
+            data-test="trace-infravs-url"
+            placeholder="http://attestation-service.example:3893"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+        </a-form-item>
+        <a-form-item label="证明记录服务凭据">
+          <a-input-password
+            v-model:value="traceInfravsApiKey"
+            data-test="trace-infravs-key"
+            placeholder="Bearer 凭据"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          >
+            <template #prefix><ApiOutlined /></template>
+          </a-input-password>
+        </a-form-item>
+
+        <div
+          style="height: 1px; background: var(--border-subtle, #f0f0f0); margin: 2px 0 16px"
+        ></div>
+
+        <a-form-item label="参考值来源">
+          <a-radio-group
+            v-model:value="traceReferenceMode"
+            button-style="solid"
+            data-test="trace-reference-mode"
+          >
+            <a-radio-button value="bundle">本地参考值容器</a-radio-button>
+            <a-radio-button value="rvs">在线参考值服务</a-radio-button>
+          </a-radio-group>
+        </a-form-item>
+
+        <template v-if="traceReferenceMode === 'bundle'">
+          <a-form-item label="参考值容器">
+            <a-input-group compact>
+              <a-input
+                v-model:value="traceBundlePath"
+                data-test="trace-bundle-path"
+                placeholder="尚未导入"
+                style="width: 320px"
+                readonly
+              />
+              <a-button data-test="trace-bundle-import" @click="onImportTraceBundle">导入</a-button>
+            </a-input-group>
+          </a-form-item>
+          <p v-if="traceBundleError" class="small-text" style="color: #c0392b">
+            {{ traceBundleError }}
+          </p>
+          <p
+            v-else-if="traceBundleInfo"
+            class="small-text"
+            data-test="trace-bundle-summary"
+            style="color: var(--text-secondary)"
+          >
+            已读取 {{ traceBundleInfo.corims.length }} 个参考值文档{{
+              traceBundleInfo.verified ? "（已验签）" : "（未验签）"
+            }}
+          </p>
+        </template>
+
+        <template v-else>
+          <a-form-item label="参考值服务地址">
+            <a-input
+              v-model:value="traceRvsUrl"
+              data-test="trace-rvs-url"
+              placeholder="https://rvs.example.com"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+          </a-form-item>
+          <a-form-item label="参考值服务凭据">
+            <a-input-password
+              v-model:value="traceRvsApiKey"
+              data-test="trace-rvs-key"
+              placeholder="Bearer 凭据"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            >
+              <template #prefix><ApiOutlined /></template>
+            </a-input-password>
+          </a-form-item>
+          <a-form-item label="租户标识">
+            <a-input
+              v-model:value="traceTenantId"
+              data-test="trace-tenant"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+          </a-form-item>
+        </template>
+
+        <a-button type="link" size="small" @click="traceAdvancedOpen = !traceAdvancedOpen">
+          {{ traceAdvancedOpen ? "收起高级参数" : "展开高级参数" }}
+        </a-button>
+        <template v-if="traceAdvancedOpen">
+          <a-form-item label="采集窗口（秒）">
+            <a-input-number
+              v-model:value="tracePollTimeout"
+              :min="1"
+              :max="120"
+              data-test="trace-poll-timeout"
+            />
+          </a-form-item>
+          <a-form-item label="轮询间隔（毫秒）">
+            <a-input-number
+              v-model:value="tracePollInterval"
+              :min="100"
+              :max="5000"
+              data-test="trace-poll-interval"
+            />
+          </a-form-item>
+          <a-form-item label="期望 hop 数（留空表示不判完整性）">
+            <a-input-number
+              v-model:value="traceExpectedHops"
+              :min="1"
+              :max="16"
+              data-test="trace-expected-hops"
+            />
+          </a-form-item>
+          <a-form-item label="证书校验">
+            <a-checkbox v-model:checked="traceAcceptAnyCert" data-test="trace-accept-any-cert">
+              接受任何证书
+            </a-checkbox>
+            <div class="small-text" style="color: var(--text-secondary)">
+              仅用于自签证书环境。开启后连接仍然加密，但不再验证服务端身份。
+            </div>
+          </a-form-item>
+        </template>
+      </a-form>
+    </a-card>
+
     <!-- 密态推理功能配置 -->
-    <a-card class="feature-card">
+    <a-card class="feature-card" data-test="inference-card">
       <template #title>
         <div style="display: flex; align-items: center; gap: 12px">
           <div class="feature-icon"><ExperimentOutlined /></div>

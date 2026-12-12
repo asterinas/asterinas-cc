@@ -4,6 +4,11 @@
 import { parse } from "./configmodel";
 import { DEFAULT_RVS_URL, defaultModel, type ConfigModel } from "./formspec";
 import { DEFAULT_CACHE_SALT, restoredCacheSalt, type CacheSaltSettings } from "./cacheSaltConfig";
+import {
+  DEFAULT_TRACE_RECHECK,
+  restoredTraceRecheck,
+  type TraceRecheckSettings,
+} from "./traceRecheckConfig";
 import type { SettingsCachePayload } from "./tauri";
 
 export interface SettingsState {
@@ -12,6 +17,7 @@ export interface SettingsState {
   rvsUrl: string;
   rvsApiKey: string;
   cacheSalt: CacheSaltSettings;
+  traceRecheck: TraceRecheckSettings;
 }
 
 function restoredRvsUrl(value: unknown): string {
@@ -30,6 +36,7 @@ export function buildSettingsCacheSnapshot(
   rvsUrl: string,
   rvsApiKey: string,
   cacheSalt: CacheSaltSettings = DEFAULT_CACHE_SALT,
+  traceRecheck: TraceRecheckSettings = DEFAULT_TRACE_RECHECK,
 ): SettingsCachePayload {
   return {
     schemaVersion: 1,
@@ -39,6 +46,7 @@ export function buildSettingsCacheSnapshot(
       rvsUrl,
       rvsApiKey,
       cacheSalt: { ...cacheSalt },
+      traceRecheck: { ...traceRecheck },
     },
   };
 }
@@ -53,6 +61,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       rvsUrl?: unknown;
       rvsApiKey?: unknown;
       cacheSalt?: unknown;
+      traceRecheck?: unknown;
     };
   } | null;
   if (!envelope || typeof envelope !== "object" || envelope.schemaVersion !== 1) {
@@ -62,6 +71,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       rvsUrl: DEFAULT_RVS_URL,
       rvsApiKey: "",
       cacheSalt: { ...DEFAULT_CACHE_SALT },
+      traceRecheck: { ...DEFAULT_TRACE_RECHECK },
     };
   }
 
@@ -73,16 +83,18 @@ export function parseSettingsCache(payload: unknown): SettingsState {
   const rvsApiKey = restoredRvsApiKey(cachedTng?.rvsApiKey);
   // 盐配置独立回落：非法字段不影响 apiKey 与 TNG 配置的恢复。
   const cacheSalt = restoredCacheSalt(cachedTng?.cacheSalt);
+  // 全链路远程证明配置同样独立回落，旧缓存缺失该字段时整块使用默认值。
+  const traceRecheck = restoredTraceRecheck(cachedTng?.traceRecheck);
   if (parsedConfig.error) {
     // 配置 JSON 无效只回退 TNG 配置；独立缓存中的有效 RVS 地址仍属于用户显式值，
     // 不得被默认值覆盖。
     const config = defaultModel();
     config.rvsUrl = rvsUrl;
-    return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt };
+    return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck };
   }
   const config = parsedConfig.model!;
   config.rvsUrl = rvsUrl;
-  return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt };
+  return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck };
 }
 
 /** 把已校验的缓存应用到 GUI 共享状态；dirty 基线以恢复后的模型为准。 */
