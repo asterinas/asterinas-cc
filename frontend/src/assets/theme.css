@@ -132,6 +132,27 @@ textarea {
   font: inherit;
 }
 
+/* 带图标的按钮统一按垂直居中排列。
+ * antd 按钮默认是 inline-block，图标自带 -0.125em 的基线位移，
+ * 导致图标相对文字偏下约 2px；改成 flex 容器后基线不再参与布局。 */
+.ant-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ant-btn > .anticon,
+.ant-btn > .ant-btn-icon,
+.ant-btn > svg {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: 0;
+}
+.ant-btn > .anticon + span,
+.ant-btn > .ant-btn-icon + span,
+.ant-btn > svg + span {
+  margin-inline-start: 8px;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

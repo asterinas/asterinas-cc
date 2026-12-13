@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
-import {
-  ArrowRightOutlined,
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  ExclamationCircleOutlined,
-  ReloadOutlined,
-} from "@ant-design/icons-vue";
+import { ArrowRightOutlined, ClockCircleOutlined, ReloadOutlined } from "@ant-design/icons-vue";
+import AttestationResultTree from "../components/AttestationResultTree.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import { hasServerAttestation } from "../ingressState";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
@@ -24,9 +19,7 @@ import {
   traceProbe,
   traceReport,
   type TraceBundleInfo,
-  type TraceCheckRow,
   type TraceLayer,
-  type TraceLayerReport,
   type TraceProbe,
   type TraceReport,
 } from "../tauri";
@@ -56,15 +49,7 @@ const layerLabels: Record<TraceLayer, string> = {
   platform: "平台层",
   host: "宿主层",
   application: "应用层",
-};
-
-const verdictLabels: Record<string, string> = {
-  pass: "一致",
-  claim_mismatch: "观测值不一致",
-  reference_mismatch: "参考值不一致",
-  self_inconsistent: "自检不一致",
-  missing_claim: "缺失核验项",
-  unsupported: "不支持离线复核",
+  gpu: "GPU 层",
 };
 
 const snapshotText = computed(() => JSON.stringify(openedSnapshot.value, null, 2));
@@ -92,75 +77,11 @@ const compareBlockedReason = computed(() => {
 });
 const corims = computed(() => report.value?.references.corims ?? bundleInfo.value?.corims ?? []);
 
-/** 结论标题：链路不完整时不给出「通过」，避免把覆盖不足读成通过。 */
-const headline = computed(() => {
-  const value = report.value;
-  if (!value) return { text: "尚未发起对比", tone: "neutral" as const };
-  if (value.overall.verdict === "fail") return { text: "对比未通过", tone: "fail" as const };
-  if (value.coverage.complete === false) {
-    return { text: "链路不完整，无法判定通过", tone: "warn" as const };
-  }
-  if (value.overall.verdict === "pass") return { text: "对比通过", tone: "pass" as const };
-  if (value.overall.verdict === "incomplete") return { text: "对比不完整", tone: "warn" as const };
-  return { text: "对比结论不确定", tone: "warn" as const };
-});
-
-/** 覆盖度文案：不完整与未声明必须使用不同措辞。 */
-const coverageText = computed(() => {
-  const coverage = report.value?.coverage;
-  if (!coverage) return "";
-  if (coverage.complete === false) {
-    return `链路不完整：期望 ${coverage.expected ?? "—"} 跳，实际采集 ${coverage.observed} 跳`;
-  }
-  if (coverage.complete === true) {
-    return `链路完整：实际采集 ${coverage.observed} 跳`;
-  }
-  return `未声明期望跳数：实际采集 ${coverage.observed} 跳`;
-});
-
 const referenceSourceText = computed(() => {
   const references = report.value?.references;
   if (!references) return "尚未加载参考值";
   return `${references.mode} · ${references.source}`;
 });
-
-interface ClassGroup {
-  classId: string;
-  rows: TraceCheckRow[];
-}
-interface LayerGroup {
-  layer: TraceLayer;
-  label: string;
-  corimIds: string[];
-  classes: ClassGroup[];
-}
-
-/** 层 → 类别（class_id）→ 度量项三层结构。 */
-const hopGroups = computed<LayerGroup[]>(() => {
-  const hop = report.value?.hops[0];
-  if (!hop) return [];
-  return hop.layers.map((layer: TraceLayerReport) => {
-    const byClass = new Map<string, TraceCheckRow[]>();
-    for (const row of layer.checks) {
-      const classId = row.source?.class_id || "未标注类别";
-      const rows = byClass.get(classId) ?? [];
-      rows.push(row);
-      byClass.set(classId, rows);
-    }
-    return {
-      layer: layer.layer,
-      label: layerLabels[layer.layer] ?? layer.layer,
-      corimIds: layer.corim_ids,
-      classes: [...byClass].map(([classId, rows]) => ({ classId, rows })),
-    };
-  });
-});
-
-function formatValue(value: unknown): string {
-  if (value === undefined || value === null) return "—";
-  if (typeof value === "string") return value;
-  return JSON.stringify(value);
-}
 
 function buildRequest(nonce: string) {
   const settings = traceRecheck.value;
@@ -347,35 +268,6 @@ onMounted(refreshSnapshot);
       </div>
 
       <section v-if="activeTab === 'latest'" aria-label="最新对比">
-        <div class="result-summary" :data-tone="headline.tone">
-          <span class="result-symbol">
-            <ExclamationCircleOutlined v-if="headline.tone !== 'pass'" aria-hidden="true" />
-            <CheckCircleOutlined v-else aria-hidden="true" />
-          </span>
-          <div>
-            <h2 data-test="headline">{{ headline.text }}</h2>
-            <p data-test="coverage">{{ coverageText || "尚未采集链路报告" }}</p>
-          </div>
-          <dl class="result-meta">
-            <div>
-              <dt>参考值来源</dt>
-              <dd>{{ report ? report.references.mode : "—" }}</dd>
-            </div>
-            <div>
-              <dt>触发方式</dt>
-              <dd>按需探测</dd>
-            </div>
-            <div>
-              <dt>探测标识</dt>
-              <dd>{{ probe ? `${probe.nonce.slice(0, 12)}…` : "—" }}</dd>
-            </div>
-            <div>
-              <dt>采集记录</dt>
-              <dd>{{ report ? report.hops.length : 0 }}</dd>
-            </div>
-          </dl>
-        </div>
-
         <p v-if="!traceReady" class="result-note" data-test="trace-disabled">
           尚未启用全链路远程证明对比。请在「设置」中启用后再发起对比。
         </p>
@@ -383,6 +275,8 @@ onMounted(refreshSnapshot);
           <span>{{ runError }}</span>
           <a-button size="small" data-test="retry-run" @click="runComparison">重试</a-button>
         </div>
+
+        <attestation-result-tree :report="report" :probe-nonce="probe?.nonce" />
 
         <div class="report-sources">
           <div class="report-source">
@@ -425,58 +319,6 @@ onMounted(refreshSnapshot);
             </div>
           </div>
         </div>
-
-        <div v-for="hop in report?.hops ?? []" :key="hop.attestation_id" class="hop-block">
-          <h3 class="hop-heading">
-            证明记录 {{ hop.attestation_id }}
-            <small>{{ hop.app_name }} · {{ hop.created_at }}</small>
-          </h3>
-          <div v-for="group in hopGroups" :key="group.layer" class="layer-block">
-            <h4 class="layer-heading" data-test="layer-heading">
-              {{ group.label }}
-              <small>{{ group.corimIds.join("、") || "无参考值文档" }}</small>
-            </h4>
-            <div v-for="cls in group.classes" :key="cls.classId" class="class-block">
-              <p class="class-heading" data-test="class-heading">{{ cls.classId }}</p>
-              <table class="report-table comparison-table" aria-label="度量项比较明细">
-                <thead>
-                  <tr>
-                    <th scope="col">度量项</th>
-                    <th scope="col">观测值</th>
-                    <th scope="col">集群期望值</th>
-                    <th scope="col">本地期望值</th>
-                    <th scope="col">结果</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="row in cls.rows" :key="row.id" data-test="check-row">
-                    <th scope="row">{{ row.name }}</th>
-                    <td class="value-cell">{{ formatValue(row.claim_value) }}</td>
-                    <td class="value-cell">{{ formatValue(row.cluster_expected) }}</td>
-                    <td class="value-cell">{{ formatValue(row.local_expected) }}</td>
-                    <td>
-                      <span class="verdict" :data-verdict="row.verdict">
-                        {{ verdictLabels[row.verdict] ?? row.verdict }}
-                      </span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-        <p v-if="report && report.hops.length === 0" class="result-note" data-test="no-records">
-          未采集到证明记录。
-        </p>
-        <ul
-          v-if="report && report.diagnostics.length > 0"
-          class="diagnostics"
-          data-test="diagnostics"
-        >
-          <li v-for="item in report.diagnostics" :key="item.code">
-            [{{ item.level }}] {{ item.message }}
-          </li>
-        </ul>
       </section>
 
       <section v-else class="report-history" aria-label="历史记录">
@@ -771,7 +613,6 @@ onMounted(refreshSnapshot);
 }
 
 .baseline-fields dt,
-.result-meta,
 .report-source small,
 .snapshot-row p {
   color: var(--report-muted);
@@ -809,54 +650,6 @@ onMounted(refreshSnapshot);
   color: var(--report-blue);
 }
 
-.result-summary {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  padding: 20px 0 16px;
-}
-
-.result-symbol {
-  display: grid;
-  place-items: center;
-  width: 45px;
-  height: 45px;
-  flex-shrink: 0;
-  border-radius: 12px;
-  background: #f5f2ec;
-  color: #877a62;
-  font-size: 23px;
-}
-
-.result-summary h2 {
-  margin: 0;
-  font-size: 20px;
-  line-height: 1.4;
-  font-weight: 600;
-}
-
-.result-summary p {
-  margin: 3px 0 0;
-  color: var(--report-muted);
-  font-size: 12px;
-}
-
-.result-meta {
-  margin: 0 0 0 auto;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.result-meta div {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
-.result-meta dd {
-  margin: 0;
-}
-
 .result-note {
   margin: 0 0 12px;
   padding: 9px 11px;
@@ -870,6 +663,8 @@ onMounted(refreshSnapshot);
 .report-sources {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 30px minmax(0, 1fr);
+  /* 与概览卡片到下一块内容的间距保持一致。 */
+  margin-top: 18px;
   margin-bottom: 17px;
   padding: 12px 14px;
   border: 1px solid #dce9f9;
@@ -965,14 +760,6 @@ onMounted(refreshSnapshot);
   color: var(--report-muted);
   font-size: 11px;
   font-weight: 500;
-}
-
-.comparison-table thead th:first-child {
-  width: 23%;
-}
-.comparison-table thead th:nth-child(2),
-.comparison-table thead th:nth-child(3) {
-  width: 29%;
 }
 
 .report-table tbody th {
@@ -1261,96 +1048,5 @@ onMounted(refreshSnapshot);
   background: #fff2f0;
   color: #a8071a;
   font-size: 13px;
-}
-
-.hop-block {
-  margin-top: 18px;
-}
-
-.hop-heading {
-  margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.hop-heading small,
-.layer-heading small {
-  margin-left: 8px;
-  font-weight: 400;
-  color: var(--report-muted);
-  font-size: 12px;
-}
-
-.layer-block {
-  margin: 12px 0 0 12px;
-}
-
-.layer-heading {
-  margin: 0 0 6px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--report-ink);
-}
-
-.class-block {
-  margin: 0 0 10px 12px;
-}
-
-.class-heading {
-  margin: 0 0 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: var(--report-muted);
-}
-
-.value-cell {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.verdict {
-  display: inline-block;
-  padding: 1px 8px;
-  border-radius: 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.verdict[data-verdict="pass"] {
-  background: #f6ffed;
-  color: #237804;
-}
-
-.verdict[data-verdict="claim_mismatch"],
-.verdict[data-verdict="reference_mismatch"],
-.verdict[data-verdict="self_inconsistent"] {
-  background: #fff1f0;
-  color: #a8071a;
-}
-
-.verdict[data-verdict="missing_claim"],
-.verdict[data-verdict="unsupported"] {
-  background: #fffbe6;
-  color: #ad6800;
-}
-
-.result-summary[data-tone="pass"] .result-symbol {
-  color: #237804;
-}
-
-.result-summary[data-tone="fail"] .result-symbol {
-  color: #a8071a;
-}
-
-.result-summary[data-tone="warn"] .result-symbol {
-  color: #ad6800;
-}
-
-.diagnostics {
-  margin: 12px 0 0;
-  padding-left: 18px;
-  color: var(--report-muted);
-  font-size: 12px;
 }
 </style>

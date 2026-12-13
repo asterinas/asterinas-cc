@@ -1,6 +1,6 @@
 //! Minimal reader for reference value documents.
 //!
-//! Only the reference-triple subset is decoded, and only the three layers this
+//! Only the reference-triple subset is decoded, and only the four layers this
 //! client compares are classified. Signature verification is out of scope: the
 //! envelope is unwrapped, not verified.
 
@@ -16,6 +16,8 @@ use super::ReferenceEntry;
 pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CBOR_DEPTH: usize = 32;
 const MAX_CBOR_ITEMS: usize = 200_000;
+/// Text longer than this is opaque evidence rather than a version string.
+const OPAQUE_TEXT_LIMIT: usize = 128;
 
 /// A reference value document that has been decoded and classified.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -433,6 +435,19 @@ fn build(corim_id: String, triples: Vec<RawTriple>) -> Result<ParsedCorim, Error
             let hex = normalise_digest_text(text);
             if layer == Layer::Application && triple.layer_index == Some(0) && !hex.is_empty() {
                 image_digest = Some(hex);
+            } else if hex.is_empty() && text.len() > OPAQUE_TEXT_LIMIT {
+                // A long non-hex blob is opaque evidence, such as a GPU
+                // fingerprint, and cannot be compared offline.
+                entries.push(ReferenceEntry {
+                    corim_id: corim_id.clone(),
+                    class_id: class.clone(),
+                    meas_name: name.clone(),
+                    meas_type: MeasType::Opaque,
+                    digest: None,
+                    value: None,
+                    min_svn: None,
+                    alias_of: triple.alias_of.clone(),
+                });
             } else if hex.is_empty() {
                 entries.push(ReferenceEntry {
                     corim_id: corim_id.clone(),
@@ -541,7 +556,18 @@ fn classify(class_ids: &[String], names: &[String]) -> Option<Layer> {
     {
         return Some(Layer::Platform);
     }
+    // A GPU document names its vendor in the first class segment and its model
+    // in the last one, for example `NVIDIA/NVIDIA H20`.
+    let first_segment = |id: &str| id.split('/').next().unwrap_or(id).to_ascii_lowercase();
+    if class_ids.iter().any(|id| is_gpu_vendor(&first_segment(id))) {
+        return Some(Layer::Gpu);
+    }
     None
+}
+
+/// Whether a class identifier segment names a GPU vendor.
+fn is_gpu_vendor(segment: &str) -> bool {
+    matches!(segment, "nvidia" | "amd" | "intel-gpu" | "gpu")
 }
 
 fn is_platform_measurement(name: &str) -> bool {
@@ -846,5 +872,40 @@ mod tests {
         );
         let parsed = parse_cbor(&payload, None).expect("parse");
         assert!(parsed.require_debug_disabled);
+    }
+
+    #[test]
+    fn parses_gpu_device_model() {
+        let payload = document(
+            "corim-gpu",
+            vec![triple(
+                "NVIDIA",
+                "NVIDIA H20",
+                "NVIDIA H20",
+                mval(vec![(0, digest_value(&[0xbb; 48]))]),
+            )],
+        );
+        let parsed = parse_cbor(&payload, None).expect("parse");
+        assert_eq!(parsed.layer, Layer::Gpu);
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].meas_name, "NVIDIA H20");
+    }
+
+    #[test]
+    fn treats_long_text_as_opaque() {
+        let blob = "A".repeat(OPAQUE_TEXT_LIMIT + 1);
+        let payload = document(
+            "corim-gpu",
+            vec![triple(
+                "NVIDIA",
+                "NVIDIA H20",
+                "NVIDIA H20",
+                mval(vec![(0, text(&blob))]),
+            )],
+        );
+        let parsed = parse_cbor(&payload, None).expect("parse");
+        assert_eq!(parsed.entries.len(), 1);
+        assert_eq!(parsed.entries[0].meas_type, MeasType::Opaque);
+        assert!(parsed.entries[0].value.is_none());
     }
 }

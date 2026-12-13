@@ -432,7 +432,7 @@ export interface TraceReportRequest {
   acceptAnyCert: boolean;
 }
 
-export type TraceLayer = "platform" | "host" | "application";
+export type TraceLayer = "platform" | "host" | "application" | "gpu";
 export type TraceVerdict = "pass" | "fail" | "incomplete" | "inconclusive";
 export type TraceCheckVerdict =
   | "pass"

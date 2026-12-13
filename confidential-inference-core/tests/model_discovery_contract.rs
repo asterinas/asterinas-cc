@@ -1,7 +1,6 @@
 //! 契约一致性：同一 origin 配置与同一份 `/v1/models` 响应，反代直连分支与核心层发现
 //! 必须产出相同的模型集合。
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use confidential_inference_core::{
@@ -78,7 +77,7 @@ async fn models_via_proxy(capi_port: u16) -> Vec<String> {
 #[tokio::test]
 async fn proxy_and_core_discovery_agree() {
     let capi_port = start_capi(2).await;
-    let app_data = PathBuf::from(std::env::temp_dir());
+    let app_data = std::env::temp_dir();
 
     let via_proxy = models_via_proxy(capi_port).await;
     let via_core = discover_models(&config_for(capi_port), &app_data)

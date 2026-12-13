@@ -1,0 +1,1344 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>远程证明报告 · 视觉预览</title>
+    <style>
+      :root {
+        --ink: #263c56;
+        --ink-strong: #1e334d;
+        --muted: #667e9d;
+        --muted-strong: #506d90;
+        --border: #e6edf6;
+        --blue: #1677ff;
+        --page: #f5f8fc;
+        --pass-bg: #f6ffed;
+        --pass-fg: #237804;
+        --fail-bg: #fff1f0;
+        --fail-fg: #a8071a;
+        --warn-bg: #fffbe6;
+        --warn-fg: #ad6800;
+        --neutral-bg: #f4f1ea;
+        --neutral-fg: #75684f;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        padding: 28px 20px 60px;
+        background: #eef3f9;
+        color: var(--ink);
+        font:
+          13px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+
+      .preview-note {
+        max-width: 1080px;
+        margin: 0 auto 16px;
+        padding: 10px 14px;
+        border: 1px dashed #b9cfe8;
+        border-radius: 8px;
+        background: #f8fbff;
+        color: var(--muted-strong);
+        font-size: 12px;
+      }
+
+      .state-switch {
+        display: flex;
+        max-width: 1080px;
+        margin: 0 auto 14px;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .state-switch button {
+        padding: 6px 13px;
+        border: 1px solid #d7e3f1;
+        border-radius: 6px;
+        background: #fff;
+        color: var(--muted-strong);
+        font: inherit;
+        cursor: pointer;
+      }
+
+      .state-switch button[aria-pressed="true"] {
+        border-color: var(--blue);
+        background: #edf5ff;
+        color: var(--blue);
+        font-weight: 500;
+      }
+
+      .report-view {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 12px 14px 14px;
+        border: 1px solid #dae6f3;
+        border-radius: 13px;
+        background: var(--page);
+      }
+
+      .page-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px 15px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+
+      .page-heading h1 {
+        margin: 0;
+        color: var(--ink-strong);
+        font-size: 23px;
+        font-weight: 600;
+        letter-spacing: 0.5px;
+      }
+
+      .page-heading p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .btn-primary {
+        padding: 6px 12px;
+        border: 1px solid var(--blue);
+        border-radius: 6px;
+        background: var(--blue);
+        color: #fff;
+        font: inherit;
+        cursor: pointer;
+        box-shadow: 0 3px 7px #1677ff18;
+      }
+
+      .workspace {
+        padding: 0 18px 18px;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: #fff;
+      }
+
+      .verdict-bar {
+        display: flex;
+        align-items: center;
+        gap: 13px;
+        padding: 18px 0 15px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .verdict-symbol {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        flex-shrink: 0;
+        border-radius: 12px;
+        font-size: 21px;
+        font-weight: 600;
+      }
+
+      .verdict-bar[data-tone="pass"] .verdict-symbol {
+        background: var(--pass-bg);
+        color: var(--pass-fg);
+      }
+
+      .verdict-bar[data-tone="fail"] .verdict-symbol {
+        background: var(--fail-bg);
+        color: var(--fail-fg);
+      }
+
+      .verdict-bar[data-tone="warn"] .verdict-symbol {
+        background: var(--warn-bg);
+        color: var(--warn-fg);
+      }
+
+      .verdict-text h2 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.4;
+      }
+
+      .verdict-text p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      .verdict-text p strong {
+        color: var(--muted-strong);
+        font-weight: 600;
+      }
+
+      .verdict-meta {
+        display: flex;
+        margin-left: auto;
+        gap: 18px;
+        text-align: right;
+        white-space: nowrap;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .verdict-meta dt {
+        margin: 0;
+      }
+
+      .verdict-meta dd {
+        margin: 2px 0 0;
+        color: var(--muted-strong);
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      .overview {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1px;
+        margin: 16px 0 4px;
+        border: 1px solid #dce9f9;
+        border-radius: 8px;
+        background: #dce9f9;
+        overflow: hidden;
+      }
+
+      .overview-cell {
+        padding: 12px 14px;
+        background: linear-gradient(125deg, #f6faff, #fff);
+      }
+
+      .overview-cell dt {
+        margin: 0;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .overview-cell dd {
+        margin: 5px 0 0;
+        color: var(--ink);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .overview-cell dd small {
+        display: block;
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 11px;
+        font-weight: 400;
+      }
+
+      .overview-note {
+        margin: 8px 0 0;
+        padding: 8px 12px;
+        border: 1px solid #dce9f9;
+        border-radius: 6px;
+        background: #f7fbff;
+        color: var(--muted-strong);
+        font-size: 11px;
+      }
+
+      .hop {
+        margin-top: 18px;
+      }
+
+      .hop-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .hop-index {
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: #edf5ff;
+        color: var(--blue);
+        font: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .hop-index:hover {
+        border-color: #91bbf5;
+        background: #e2efff;
+      }
+
+      .hop-index[aria-expanded="false"] {
+        background: #f4f7fb;
+        color: #8aa6c6;
+      }
+
+      /* 点击跳标号收起该跳的全部层 */
+      .hop[data-collapsed="true"] .layer {
+        display: none;
+      }
+
+      .hop-head h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      .hop-head .hop-sub {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .hop-tag {
+        padding: 1px 7px;
+        border: 1px solid #d7e3f1;
+        border-radius: 4px;
+        color: var(--muted-strong);
+        font-size: 10.5px;
+      }
+
+      .hop-counts {
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .layer {
+        margin-top: 14px;
+        padding: 12px 14px;
+        border: 1px solid #e8f0f9;
+        border-radius: 8px;
+        background: #fcfdff;
+      }
+
+      .layer-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 9px;
+      }
+
+      .layer-head h4 {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .layer-ref {
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .layer-ref code {
+        font-family: var(--mono);
+        font-size: 11px;
+      }
+
+      .layer-sum {
+        margin-left: auto;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .family-grid {
+        display: grid;
+        grid-template-columns: 24% minmax(0, 1fr) 62px 168px;
+        align-items: center;
+        padding: 9px 10px;
+      }
+
+      .family-head {
+        border-block: 1px solid var(--border);
+        background: #f7fafd;
+        color: var(--muted);
+        font-size: 11px;
+      }
+
+      .col-count {
+        text-align: right;
+      }
+
+      .col-result {
+        text-align: right;
+      }
+
+      details.family {
+        border-bottom: 1px solid #eef3f9;
+      }
+
+      details.family:last-of-type {
+        border-bottom: 0;
+      }
+
+      details.family > summary {
+        display: grid;
+        grid-template-columns: 24% minmax(0, 1fr) 62px 168px;
+        align-items: center;
+        padding: 9px 10px;
+        cursor: pointer;
+        list-style: none;
+      }
+
+      details.family > summary::-webkit-details-marker {
+        display: none;
+      }
+
+      details.family > summary:hover {
+        background: #f9fcff;
+      }
+
+      .caret {
+        display: inline-block;
+        width: 12px;
+        color: #9cb8d7;
+        font-size: 10px;
+        transition: transform 0.12s ease;
+      }
+
+      details.family[open] .caret {
+        transform: rotate(90deg);
+      }
+
+      .family-name {
+        color: var(--ink);
+        font-weight: 500;
+      }
+
+      .family-members {
+        color: var(--muted-strong);
+        font-family: var(--mono);
+        font-size: 11.5px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .family-count {
+        text-align: right;
+        color: var(--muted);
+      }
+
+      .family-result {
+        text-align: right;
+      }
+
+      /* 明细表只保留与展开箭头对齐的缩进，把宽度让给内容列。 */
+      .items-wrap {
+        padding: 0 0 12px 22px;
+      }
+
+      table.items {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+        border: 1px solid #e8f0f9;
+      }
+
+      table.items th,
+      table.items td {
+        padding: 7px 10px;
+        border-bottom: 1px solid #f0f4fa;
+        text-align: left;
+      }
+
+      table.items thead th {
+        background: #f7fafd;
+        color: var(--muted);
+        font-size: 10.5px;
+        font-weight: 500;
+      }
+
+      table.items tbody tr:last-child td {
+        border-bottom: 0;
+      }
+
+      .item-name {
+        width: 22%;
+        color: var(--muted-strong);
+        font-family: var(--mono);
+        font-size: 11.5px;
+      }
+
+      .item-value {
+        color: #3f648f;
+        font-family: var(--mono);
+        font-size: 11.5px;
+        word-break: break-all;
+      }
+
+      .item-value .dim {
+        color: #9cb0c8;
+      }
+
+      .item-value del {
+        background: #ffe9e6;
+        color: #a8071a;
+        text-decoration: none;
+      }
+
+      .item-value ins {
+        background: #e9f8e4;
+        color: #237804;
+        text-decoration: none;
+      }
+
+      .item-result {
+        width: 128px;
+        text-align: right;
+      }
+
+      .copy {
+        margin-left: 6px;
+        padding: 0 4px;
+        border: 0;
+        border-radius: 3px;
+        background: #f1f6fd;
+        color: #8aa6c6;
+        font-size: 10px;
+        cursor: pointer;
+      }
+
+      .row-note {
+        display: block;
+        margin-top: 2px;
+        color: var(--muted);
+        font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+        font-size: 10.5px;
+      }
+
+      .pill {
+        display: inline-block;
+        padding: 1px 8px;
+        border-radius: 10px;
+        font-size: 11.5px;
+        white-space: nowrap;
+      }
+
+      .pill[data-tone="pass"] {
+        background: var(--pass-bg);
+        color: var(--pass-fg);
+      }
+
+      .pill[data-tone="fail"] {
+        background: var(--fail-bg);
+        color: var(--fail-fg);
+      }
+
+      .pill[data-tone="warn"] {
+        background: var(--warn-bg);
+        color: var(--warn-fg);
+      }
+
+      .pill[data-tone="neutral"] {
+        background: var(--neutral-bg);
+        color: var(--neutral-fg);
+      }
+
+      .pill-note {
+        display: block;
+        margin-top: 3px;
+        color: var(--muted);
+        font-size: 10.5px;
+      }
+
+      .neutral-family .family-name {
+        color: var(--neutral-fg);
+        font-weight: 400;
+      }
+
+      .neutral-note {
+        margin: 0 0 0 44px;
+        padding: 0 10px 10px;
+        color: var(--muted);
+        font-size: 10.5px;
+      }
+
+      .state {
+        display: none;
+      }
+
+      .state[data-active="true"] {
+        display: block;
+      }
+
+      @media (max-width: 860px) {
+        .overview {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .verdict-bar {
+          flex-wrap: wrap;
+        }
+        .verdict-meta {
+          margin-left: 0;
+          width: 100%;
+          justify-content: flex-start;
+          text-align: left;
+        }
+        details.family > summary,
+        .family-grid {
+          grid-template-columns: 28% minmax(0, 1fr) 48px 128px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <p class="preview-note">
+      结构取自一次真实采集：层与分组按实测 EAR 与 RVS 参考值构造，条目数为示意。点击分组行可展开逐项明细；顶部按钮切换四种对比状态。
+    </p>
+
+    <div class="state-switch" role="group" aria-label="预览状态">
+      <button type="button" data-target="all-pass" aria-pressed="true">全部一致</button>
+      <button type="button" data-target="missing" aria-pressed="false">含缺失核验项</button>
+      <button type="button" data-target="mismatch" aria-pressed="false">含参考值不一致</button>
+      <button type="button" data-target="incomplete" aria-pressed="false">链路不完整</button>
+    </div>
+
+    <div class="report-view">
+      <header class="page-heading">
+        <div>
+          <h1>远程证明报告</h1>
+          <p>查看远程证明结果、基线与历史记录。</p>
+        </div>
+        <button class="btn-primary" type="button">立即对比</button>
+      </header>
+
+      <section class="workspace">
+        <!-- ============ 全部一致 ============ -->
+        <div class="state" data-state="all-pass" data-active="true">
+          <div class="verdict-bar" data-tone="pass">
+            <span class="verdict-symbol">✓</span>
+            <div class="verdict-text">
+              <h2>对比通过</h2>
+              <p>安全通道已建立：本次探测取得 <strong>2</strong> 条证明记录，覆盖 2 跳全链路</p>
+            </div>
+            <dl class="verdict-meta">
+              <div>
+                <dt>参考值来源</dt>
+                <dd>RVS</dd>
+              </div>
+              <div>
+                <dt>触发方式</dt>
+                <dd>按需探测</dd>
+              </div>
+              <div>
+                <dt>探测标识</dt>
+                <dd>0a2419a606a9…</dd>
+              </div>
+            </dl>
+          </div>
+
+          <dl class="overview">
+            <div class="overview-cell">
+              <dt>采集跳数</dt>
+              <dd>2 / 2<small>链路完整</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>层覆盖</dt>
+              <dd>平台 2 · 宿主 2 · 应用 2 · GPU 1<small>引擎跳含 GPU</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>参考值文档</dt>
+              <dd>按跳选取<small>网关 5 个 · 引擎 7 个</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>核验项</dt>
+              <dd>50 项<small>50 一致</small></dd>
+            </div>
+          </dl>
+
+          <!-- hop 1 -->
+          <article class="hop">
+            <div class="hop-head">
+              <button type="button" class="hop-index" aria-expanded="true" title="折叠该跳">1</button>
+              <h3>gateway</h3>
+              <span class="hop-tag">HyperCvm</span>
+              <span class="hop-sub">2026-12-13 14:13:22 · 记录 8b743207</span>
+              <span class="hop-counts">21 项 · 21 一致</span>
+            </div>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>平台层</h4>
+                <span class="layer-ref">参考值 <code>0b717a20…</code> · 3 个条目</span>
+                <span class="layer-sum">3 项一致</span>
+              </div>
+              <div class="family-grid family-head">
+                <span>分组</span>
+                <span>度量项</span>
+                <span class="col-count">项数</span>
+                <span class="col-result">结果</span>
+              </div>
+              <details class="family" open>
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> VMM 度量</span>
+                  <span class="family-members">mrtd · rtmr0 · rtmr1</span>
+                  <span class="family-count">3</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+                <div class="items-wrap">
+                  <table class="items">
+                    <thead>
+                      <tr>
+                        <th>度量项</th>
+                        <th>观测值 = 期望值</th>
+                        <th class="item-result">结果</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="item-name">mrtd</td>
+                        <td class="item-value">a371de60<span class="dim">…</span>3c6f9<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name">rtmr0</td>
+                        <td class="item-value">5bbba3bb<span class="dim">…</span>4b21<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name">rtmr1</td>
+                        <td class="item-value">1be205cf<span class="dim">…</span>aea7<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>宿主层</h4>
+                <span class="layer-ref">参考值 <code>97107128…</code> · 12 个条目 · SM3-256</span>
+                <span class="layer-sum">12 项一致</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> TPM PCR（SM3-256）</span>
+                  <span class="family-members">pcr_0 … pcr_9 · pcr_12 · pcr_13</span>
+                  <span class="family-count">12</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+                <div class="items-wrap">
+                  <table class="items">
+                    <thead>
+                      <tr>
+                        <th>度量项</th>
+                        <th>观测值 = 期望值</th>
+                        <th class="item-result">结果</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="item-name" title="pcr_0">pcr_0</td>
+                        <td class="item-value" title="9c426bee3eb7c68832df33346b69d04c3f7dadae">9c426bee<span class="dim">…</span>dae<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_1">pcr_1</td>
+                        <td class="item-value" title="8cfa19960dbdf1ee5e35314d3b7953d35e029877">8cfa1996<span class="dim">…</span>877<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_2">pcr_2</td>
+                        <td class="item-value">4a9456a0<span class="dim">…</span>055<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_3">pcr_3</td>
+                        <td class="item-value">0d72b016<span class="dim">…</span>976<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_4">pcr_4</td>
+                        <td class="item-value">83c7eb48<span class="dim">…</span>441<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_5">pcr_5</td>
+                        <td class="item-value">7fff9f0f<span class="dim">…</span>70e<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_6">pcr_6</td>
+                        <td class="item-value">0d72b016<span class="dim">…</span>976<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_7">pcr_7</td>
+                        <td class="item-value">c011b1ef<span class="dim">…</span>3cd<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_8">pcr_8</td>
+                        <td class="item-value">2319edab<span class="dim">…</span>a91<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_9">pcr_9</td>
+                        <td class="item-value">99e78dbf<span class="dim">…</span>0cc<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_12">pcr_12</td>
+                        <td class="item-value">7eb09614<span class="dim">…</span>509<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="pcr_13">pcr_13</td>
+                        <td class="item-value">11d6035d<span class="dim">…</span>dcf<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>应用层</h4>
+                <span class="layer-ref">参考值 <code>69049ab5…</code> · <code>abd5e043…</code> · <code>ee7bf979…</code></span>
+                <span class="layer-sum">6 项一致</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> tng:00000000</span>
+                  <span class="family-members">镜像信息 · 镜像内文件 /usr/local/bin/tng</span>
+                  <span class="family-count">2</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+                <div class="items-wrap">
+                  <table class="items">
+                    <thead>
+                      <tr>
+                        <th>度量项</th>
+                        <th>观测值 = 期望值</th>
+                        <th class="item-result">结果</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="item-name">image_digest</td>
+                        <td class="item-value">44387e5b<span class="dim">…</span>e445f<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name">/usr/local/bin/tng</td>
+                        <td class="item-value">f38965a9<span class="dim">…</span>b171<button class="copy">复制</button></td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> envoy-epp:v0.2.14</span>
+                  <span class="family-members">镜像信息 · 镜像内文件 /usr/local/bin/envoy</span>
+                  <span class="family-count">2</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> cloader:v0.1.1</span>
+                  <span class="family-members">镜像信息 · 镜像内文件 /cloader</span>
+                  <span class="family-count">2</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+            </section>
+          </article>
+
+          <!-- hop 2 -->
+          <article class="hop">
+            <div class="hop-head">
+              <button type="button" class="hop-index" aria-expanded="true" title="折叠该跳">2</button>
+              <h3>engine</h3>
+              <span class="hop-tag">HyperCvm</span>
+              <span class="hop-tag">GPU 直通</span>
+              <span class="hop-sub">2026-12-13 14:14:28 · 记录 68d4f4de</span>
+              <span class="hop-counts">29 项 · 29 一致</span>
+            </div>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>平台层</h4>
+                <span class="layer-ref">参考值 <code>0b717a20…</code> · 3 个条目</span>
+                <span class="layer-sum">3 项一致</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> VMM 度量</span>
+                  <span class="family-members">mrtd · rtmr0 · rtmr1</span>
+                  <span class="family-count">3</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+            </section>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>宿主层</h4>
+                <span class="layer-ref">参考值 <code>97107128…</code> · 12 个条目 · SM3-256</span>
+                <span class="layer-sum">12 项一致</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> TPM PCR（SM3-256）</span>
+                  <span class="family-members">pcr_0 … pcr_9 · pcr_12 · pcr_13</span>
+                  <span class="family-count">12</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+            </section>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>应用层</h4>
+                <span class="layer-ref">参考值 <code>69049ab5…</code> · <code>abd5e043…</code> · <code>ee7bf979…</code></span>
+                <span class="layer-sum">6 项一致</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> tng:00000000</span>
+                  <span class="family-members">镜像信息 · 镜像内文件 /usr/local/bin/tng</span>
+                  <span class="family-count">2</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> envoy-epp:v0.2.14</span>
+                  <span class="family-members">镜像信息 · 镜像内文件 /usr/local/bin/envoy</span>
+                  <span class="family-count">2</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> vllm-openai:v0.35.0-x86_64</span>
+                  <span class="family-members">镜像信息 · 镜像内文件 /usr/local/bin/vllm</span>
+                  <span class="family-count">2</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+            </section>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>GPU 层</h4>
+                <span class="layer-ref">参考值 <code>ab58a8f5…</code> · <code>51d4df86…</code> · 8 张</span>
+                <span class="layer-sum">8 项一致</span>
+              </div>
+              <details class="family" open>
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> NVIDIA H20</span>
+                  <span class="family-members">8 张 · 驱动 570.133.20</span>
+                  <span class="family-count">8</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+                <div class="items-wrap">
+                  <table class="items">
+                    <thead>
+                      <tr>
+                        <th>设备</th>
+                        <th>型号 · 驱动</th>
+                        <th class="item-result">指纹核验</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000001">GPU-00000000-0000-0000-0000-000000000001</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000002">GPU-00000000-0000-0000-0000-000000000002</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000003">GPU-00000000-0000-0000-0000-000000000003</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000004">GPU-00000000-0000-0000-0000-000000000004</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000005">GPU-00000000-0000-0000-0000-000000000005</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000006">GPU-00000000-0000-0000-0000-000000000006</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000007">GPU-00000000-0000-0000-0000-000000000007</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name" title="GPU-00000000-0000-0000-0000-000000000008">GPU-00000000-0000-0000-0000-000000000008</td>
+                        <td class="item-value">NVIDIA H20 · 570.133.20</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+          </article>
+        </div>
+
+        <!-- ============ 含缺失核验项 ============ -->
+        <div class="state" data-state="missing">
+          <div class="verdict-bar" data-tone="pass">
+            <span class="verdict-symbol">✓</span>
+            <div class="verdict-text">
+              <h2>对比通过</h2>
+              <p>安全通道已建立：本次探测取得 <strong>2</strong> 条证明记录，覆盖 2 跳全链路</p>
+            </div>
+            <dl class="verdict-meta">
+              <div>
+                <dt>参考值来源</dt>
+                <dd>RVS</dd>
+              </div>
+              <div>
+                <dt>触发方式</dt>
+                <dd>按需探测</dd>
+              </div>
+              <div>
+                <dt>探测标识</dt>
+                <dd>0a2419a606a9…</dd>
+              </div>
+            </dl>
+          </div>
+
+          <dl class="overview">
+            <div class="overview-cell">
+              <dt>采集跳数</dt>
+              <dd>2 / 2<small>链路完整</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>层覆盖</dt>
+              <dd>平台 2 · 宿主 2 · 应用 2 · GPU 1<small>引擎跳含 GPU</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>参考值文档</dt>
+              <dd>按跳选取<small>网关 5 个 · 引擎 7 个</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>核验项</dt>
+              <dd>51 项<small>50 一致 · 1 缺失核验项</small></dd>
+            </div>
+          </dl>
+
+          <p class="overview-note">
+            缺失核验项表示本地有参考值但证明结果未上报对应项，不计入不一致，也不阻断对比结论。
+          </p>
+
+          <article class="hop">
+            <div class="hop-head">
+              <button type="button" class="hop-index" aria-expanded="true" title="折叠该跳">1</button>
+              <h3>gateway</h3>
+              <span class="hop-tag">HyperCvm</span>
+              <span class="hop-sub">2026-12-13 14:13:22 · 记录 8b743207</span>
+              <span class="hop-counts">22 项 · 21 一致 · 1 缺失核验项</span>
+            </div>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>平台层</h4>
+                <span class="layer-ref">参考值 <code>0b717a20…</code> · 4 个条目</span>
+                <span class="layer-sum">3 项一致 · 1 项缺失核验项</span>
+              </div>
+              <div class="family-grid family-head">
+                <span>分组</span>
+                <span>度量项</span>
+                <span class="col-count">项数</span>
+                <span class="col-result">结果</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> VMM 度量</span>
+                  <span class="family-members">mrtd · rtmr0 · rtmr1</span>
+                  <span class="family-count">3</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+              <details class="family" open>
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> VMM 版本</span>
+                  <span class="family-members">hypercvm</span>
+                  <span class="family-count">1</span>
+                  <span class="family-result"><span class="pill" data-tone="warn">缺失 1 项</span></span>
+                </summary>
+                <div class="items-wrap">
+                  <table class="items">
+                    <thead>
+                      <tr>
+                        <th>度量项</th>
+                        <th>观测值</th>
+                        <th>集群期望值</th>
+                        <th>本地期望值</th>
+                        <th class="item-result">结果</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="item-name">hypercvm</td>
+                        <td class="item-value">—</td>
+                        <td class="item-value">—</td>
+                        <td class="item-value">3.0.1.rc1-3.0.1.rc1-3.29.0</td>
+                        <td class="item-result">
+                          <span class="pill" data-tone="warn">缺失核验项</span>
+                          <span class="row-note">证明结果中没有对应的核验项</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+          </article>
+        </div>
+
+        <!-- ============ 含参考值不一致 ============ -->
+        <div class="state" data-state="mismatch">
+          <div class="verdict-bar" data-tone="fail">
+            <span class="verdict-symbol">!</span>
+            <div class="verdict-text">
+              <h2>对比未通过</h2>
+              <p>安全通道已建立：本次探测取得 <strong>2</strong> 条证明记录，覆盖 2 跳全链路</p>
+            </div>
+            <dl class="verdict-meta">
+              <div>
+                <dt>参考值来源</dt>
+                <dd>RVS</dd>
+              </div>
+              <div>
+                <dt>触发方式</dt>
+                <dd>按需探测</dd>
+              </div>
+              <div>
+                <dt>探测标识</dt>
+                <dd>0a2419a606a9…</dd>
+              </div>
+            </dl>
+          </div>
+
+          <dl class="overview">
+            <div class="overview-cell">
+              <dt>采集跳数</dt>
+              <dd>2 / 2<small>链路完整</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>层覆盖</dt>
+              <dd>平台 2 · 宿主 2 · 应用 2 · GPU 1<small>引擎跳含 GPU</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>参考值文档</dt>
+              <dd>按跳选取<small>网关 5 个 · 引擎 7 个</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>核验项</dt>
+              <dd>50 项<small>49 一致 · 1 参考值不一致</small></dd>
+            </div>
+          </dl>
+
+          <article class="hop">
+            <div class="hop-head">
+              <button type="button" class="hop-index" aria-expanded="true" title="折叠该跳">2</button>
+              <h3>engine</h3>
+              <span class="hop-tag">HyperCvm</span>
+              <span class="hop-tag">GPU 直通</span>
+              <span class="hop-sub">2026-12-13 14:14:28 · 记录 68d4f4de</span>
+              <span class="hop-counts">29 项 · 28 一致 · 1 参考值不一致</span>
+            </div>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>宿主层</h4>
+                <span class="layer-ref">参考值 <code>97107128…</code> · 12 个条目 · SM3-256</span>
+                <span class="layer-sum">11 项一致 · 1 项参考值不一致</span>
+              </div>
+              <details class="family" open>
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> TPM PCR（SM3-256）</span>
+                  <span class="family-members">pcr_0 … pcr_9 · pcr_12 · pcr_13</span>
+                  <span class="family-count">12</span>
+                  <span class="family-result">
+                    <span class="pill" data-tone="fail">不一致 1 项</span>
+                    <span class="pill-note">观测值与本地期望一致，集群期望不同</span>
+                  </span>
+                </summary>
+                <div class="items-wrap">
+                  <table class="items">
+                    <thead>
+                      <tr>
+                        <th>度量项</th>
+                        <th>观测值</th>
+                        <th>集群期望值</th>
+                        <th>本地期望值</th>
+                        <th class="item-result">结果</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="item-name">pcr_0</td>
+                        <td class="item-value" colspan="3">9c426bee<span class="dim">…</span>dae</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name">pcr_1</td>
+                        <td class="item-value">8cfa1996<span class="dim">…</span>877</td>
+                        <td class="item-value">8cfa1996<span class="dim">…</span>877</td>
+                        <td class="item-value"><del>3b7d0e14</del><span class="dim">…</span><ins>c92f</ins></td>
+                        <td class="item-result"><span class="pill" data-tone="fail">参考值不一致</span></td>
+                      </tr>
+                      <tr>
+                        <td class="item-name">pcr_2</td>
+                        <td class="item-value" colspan="3">4a9456a0<span class="dim">…</span>055</td>
+                        <td class="item-result"><span class="pill" data-tone="pass">一致</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </section>
+          </article>
+        </div>
+
+        <!-- ============ 链路不完整 ============ -->
+        <div class="state" data-state="incomplete">
+          <div class="verdict-bar" data-tone="warn">
+            <span class="verdict-symbol">!</span>
+            <div class="verdict-text">
+              <h2>链路不完整，无法判定通过</h2>
+              <p>安全通道已建立：本次探测取得 <strong>1</strong> 条证明记录，期望 2 跳</p>
+            </div>
+            <dl class="verdict-meta">
+              <div>
+                <dt>参考值来源</dt>
+                <dd>RVS</dd>
+              </div>
+              <div>
+                <dt>触发方式</dt>
+                <dd>按需探测</dd>
+              </div>
+              <div>
+                <dt>探测标识</dt>
+                <dd>0a2419a606a9…</dd>
+              </div>
+            </dl>
+          </div>
+
+          <dl class="overview">
+            <div class="overview-cell">
+              <dt>采集跳数</dt>
+              <dd>1 / 2<small>期望 2 跳，实际采集 1 跳</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>层覆盖</dt>
+              <dd>平台 1 · 宿主 1 · 应用 1<small>仅覆盖已采集的跳</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>参考值文档</dt>
+              <dd>按跳选取<small>网关 5 个</small></dd>
+            </div>
+            <div class="overview-cell">
+              <dt>核验项</dt>
+              <dd>21 项<small>21 一致</small></dd>
+            </div>
+          </dl>
+
+          <p class="overview-note">
+            未采集到引擎跳的证明记录。已采集的跳结论不构成链路结论。
+          </p>
+
+          <article class="hop">
+            <div class="hop-head">
+              <button type="button" class="hop-index" aria-expanded="true" title="折叠该跳">1</button>
+              <h3>gateway</h3>
+              <span class="hop-tag">HyperCvm</span>
+              <span class="hop-sub">2026-12-13 14:13:22 · 记录 8b743207</span>
+              <span class="hop-counts">21 项 · 21 一致</span>
+            </div>
+
+            <section class="layer">
+              <div class="layer-head">
+                <h4>平台层</h4>
+                <span class="layer-ref">参考值 <code>0b717a20…</code> · 3 个条目</span>
+                <span class="layer-sum">3 项一致</span>
+              </div>
+              <div class="family-grid family-head">
+                <span>分组</span>
+                <span>度量项</span>
+                <span class="col-count">项数</span>
+                <span class="col-result">结果</span>
+              </div>
+              <details class="family">
+                <summary>
+                  <span class="family-name"><span class="caret">▶</span> VMM 度量</span>
+                  <span class="family-members">mrtd · rtmr0 · rtmr1</span>
+                  <span class="family-count">3</span>
+                  <span class="family-result"><span class="pill" data-tone="pass">一致</span></span>
+                </summary>
+              </details>
+            </section>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const buttons = document.querySelectorAll(".state-switch button");
+      const states = document.querySelectorAll(".state");
+
+      buttons.forEach((button) => {
+        button.addEventListener("click", () => {
+          const target = button.dataset.target;
+          buttons.forEach((other) => {
+            other.setAttribute("aria-pressed", String(other === button));
+          });
+          states.forEach((state) => {
+            state.dataset.active = String(state.dataset.state === target);
+          });
+        });
+      });
+
+      // 点击跳标号折叠整跳
+      document.querySelectorAll(".hop-index").forEach((button) => {
+        button.addEventListener("click", () => {
+          const hop = button.closest(".hop");
+          const collapsed = hop.dataset.collapsed === "true";
+          hop.dataset.collapsed = String(!collapsed);
+          button.setAttribute("aria-expanded", String(collapsed));
+          button.setAttribute("title", collapsed ? "折叠该跳" : "展开该跳");
+        });
+      });
+    </script>
+  </body>
+</html>

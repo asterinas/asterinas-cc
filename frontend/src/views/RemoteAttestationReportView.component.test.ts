@@ -235,22 +235,24 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("按层、类别、度量项三层展示并给出观测值、集群期望值与本地期望值", async () => {
+  it("按层、分组、度量项展示，一致时合并取值", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
     const view = await mountView();
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    expect(view.get("[data-test=layer-heading]").text()).toContain("平台层");
-    expect(view.get("[data-test=class-heading]").text()).toBe("hypercvm/mrtd");
-    const row = view.get("[data-test=check-row]");
-    const cells = row.findAll("td").map((cell) => cell.text());
-    expect(cells).toEqual(["aaaa", "aaaa", "aaaa", "一致"]);
-    expect(row.get("th").text()).toBe("mrtd");
+    expect(view.get("[data-test=layer]").text()).toContain("平台层");
+    const group = view.get("[data-test=group]");
+    expect(group.text()).toContain("VMM 度量");
+    expect(group.text()).toContain("mrtd");
+
+    await group.get("[data-test=group-row]").trigger("click");
+    const row = view.get("[data-test=item-row]");
+    expect(row.findAll("td").map((cell) => cell.text())).toEqual(["mrtd", "aaaa", "一致"]);
     view.unmount();
   });
 
-  it("区分度量不一致、参考值不一致、缺失核验项与不支持四种异常", async () => {
+  it("区分度量不一致、参考值不一致、缺失核验项与不参与复核四种结果", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
     const view = await mountView();
     api.traceReport.mockResolvedValue(
@@ -285,8 +287,13 @@ describe("远程证明报告", () => {
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    const verdicts = view.findAll("[data-test=check-row] .verdict").map((node) => node.text());
-    expect(verdicts).toEqual(["观测值不一致", "参考值不一致", "缺失核验项", "不支持离线复核"]);
+    for (const groupRow of view.findAll("[data-test=group-row]")) {
+      await groupRow.trigger("click");
+    }
+    const verdicts = view.findAll("[data-test=item-row] .pill").map((node) => node.text());
+    expect(verdicts).toEqual(
+      expect.arrayContaining(["度量不一致", "参考值不一致", "缺失核验项", "不参与复核"]),
+    );
     expect(view.get("[data-test=headline]").text()).toBe("对比未通过");
     view.unmount();
   });
