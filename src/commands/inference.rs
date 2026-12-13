@@ -3,8 +3,8 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex};
 
-use tauri::State;
 use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::oneshot;
 
 use confidential_inference_agent::runner::{AgentRunConfig, AgentRunRequest, EventSink};
@@ -342,10 +342,19 @@ pub(crate) fn stop_inference_stream(
     ))
 }
 
-/// 从本地 pre-TNG proxy 获取模型清单，不发送 inference API Key。
+/// 直接从 capi origin 获取模型清单：不经过反代，也不要求 TNG 在运行。
+///
+/// 配置里还没有可用入口时返回 `None`，由前端按「未配置」处理。
 #[tauri::command]
-pub(crate) async fn list_models(port: u16) -> Result<Vec<String>, String> {
-    confidential_inference_core::list_models(port).await
+pub(crate) async fn discover_models(
+    app: AppHandle,
+    config_json: String,
+) -> Result<Option<Vec<String>>, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    confidential_inference_core::discover_models(&config_json, &dir).await
 }
 
 #[cfg(test)]

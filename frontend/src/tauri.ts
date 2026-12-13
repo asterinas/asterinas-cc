@@ -42,6 +42,7 @@ export interface ProxyDiagnostics {
   payload_rejected_total: number;
   discovery_success_total: number;
   discovery_failure_total: number;
+  route_rejected_total: number;
   upstream_failure_total: number;
 }
 export async function proxyDiagnostics(): Promise<ProxyDiagnostics> {
@@ -184,9 +185,13 @@ export function stopInferenceStream(requestId: string): Promise<boolean> {
   return invoke<boolean>("stop_inference_stream", { requestId });
 }
 
-/** 从本地 pre-TNG proxy 的 \/v1\/models 获取模型清单。 */
-export async function listModels(port: number): Promise<string[]> {
-  return invoke<string[]>("list_models", { port });
+/**
+ * 直接从入口 origin 获取模型清单：不经过反代，也不要求 tng 在运行。
+ *
+ * 返回 `null` 表示当前配置还没有可用的入口地址（未配置，不是失败）。
+ */
+export async function discoverModels(configJson: string): Promise<string[] | null> {
+  return invoke<string[] | null>("discover_models", { configJson });
 }
 
 /**

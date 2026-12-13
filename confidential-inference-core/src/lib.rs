@@ -30,7 +30,7 @@ pub use config::{
     sanitize_user_config_for_tng, validate_user_config,
 };
 pub use log::BoundedLog;
-pub use models::{list_models, parse_model_list};
+pub use models::{discover_models, parse_model_list};
 pub use process::{ManagedChild, TngSupervisor, kill_group, spawn_managed};
 pub use proxy::{
     ProxyDiagnostics, ProxyDiagnosticsSnapshot, ProxyHandle, ProxyRoute, start_proxy,
