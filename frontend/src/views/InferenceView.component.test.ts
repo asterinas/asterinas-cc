@@ -49,7 +49,7 @@ vi.mock("ant-design-vue", async () => {
 const tauriMocks = vi.hoisted(() => ({
   proxyEndpoint: vi.fn(),
   proxyDiagnostics: vi.fn(),
-  listModels: vi.fn(),
+  discoverModels: vi.fn(),
   sendInferenceStream: vi.fn(),
   runAgentMessage: vi.fn(),
   stopInferenceStream: vi.fn(),
@@ -142,7 +142,7 @@ function mountView() {
 }
 
 async function mountAndLoadModels(models: string[]) {
-  tauriMocks.listModels.mockResolvedValueOnce(models);
+  tauriMocks.discoverModels.mockResolvedValueOnce(models);
   const wrapper = mountView();
   await flushPromises();
   return wrapper;
@@ -264,7 +264,7 @@ const KeepAliveHarness = defineComponent({
 });
 
 function mountKeepAliveHarness(): VueWrapper {
-  tauriMocks.listModels.mockResolvedValueOnce(["keepalive-model"]);
+  tauriMocks.discoverModels.mockResolvedValueOnce(["keepalive-model"]);
   return trackWrapper(
     mount(KeepAliveHarness, {
       props: { show: true },
@@ -297,9 +297,10 @@ describe("InferenceView", () => {
       payload_rejected_total: 2,
       discovery_success_total: 4,
       discovery_failure_total: 1,
+      route_rejected_total: 5,
       upstream_failure_total: 0,
     });
-    tauriMocks.listModels.mockReset().mockResolvedValue(["model-a"]);
+    tauriMocks.discoverModels.mockReset().mockResolvedValue(["model-a"]);
     tauriMocks.sendInferenceStream.mockReset().mockResolvedValue("completed");
     tauriMocks.runAgentMessage.mockReset().mockResolvedValue({ stopped: false, messages: [] });
     tauriMocks.stopInferenceStream.mockReset().mockResolvedValue(true);
@@ -369,7 +370,7 @@ describe("InferenceView", () => {
   });
 
   it("shows a distinct discovery failure instead of pretending the list is empty", async () => {
-    tauriMocks.listModels.mockRejectedValueOnce(new Error("gateway down"));
+    tauriMocks.discoverModels.mockRejectedValueOnce(new Error("gateway down"));
     const wrapper = mountView();
     await flushPromises();
     const select = wrapper.findComponent(Select);
@@ -384,6 +385,8 @@ describe("InferenceView", () => {
     expect(section.exists()).toBe(true);
     expect(section.text()).toContain("错误");
     expect(section.text()).toContain("身份拒绝");
+    expect(section.text()).toContain("被拒绝路由");
+    expect(section.text()).toContain("5");
     expect(section.text()).toContain("4");
     expect(section.attributes("title")).toContain("模型授权");
     expect(section.text()).not.toContain("model-a");
@@ -402,6 +405,7 @@ describe("InferenceView", () => {
       payload_rejected_total: 0,
       discovery_success_total: 0,
       discovery_failure_total: 0,
+      route_rejected_total: 0,
       upstream_failure_total: 0,
     });
     await vi.advanceTimersByTimeAsync(2000);
@@ -428,7 +432,7 @@ describe("InferenceView", () => {
 
   it("shows the loading state before model discovery completes", async () => {
     let resolveModels: (ids: string[]) => void = () => {};
-    tauriMocks.listModels.mockImplementationOnce(
+    tauriMocks.discoverModels.mockImplementationOnce(
       () =>
         new Promise<string[]>((resolve) => {
           resolveModels = resolve;
@@ -445,14 +449,16 @@ describe("InferenceView", () => {
     expect(select.props("disabled")).toBe(false);
   });
 
-  it("treats a missing proxy endpoint as discovery failure without selectable options", async () => {
-    tauriMocks.proxyEndpoint.mockReset().mockResolvedValue([]);
+  it("treats a config without a usable ingress as discovery failure without selectable options", async () => {
+    // 模型发现不经过反代：入口不可用时由核心层返回 null，而不是伪装成空清单。
+    tauriMocks.discoverModels.mockReset().mockResolvedValue(null);
     const wrapper = mountView();
     await flushPromises();
     const select = wrapper.findComponent(Select);
     expect(select.props("disabled")).toBe(true);
     expect(select.props("placeholder")).toBe("模型列表加载失败");
-    expect(tauriMocks.listModels).not.toHaveBeenCalled();
+    expect(tauriMocks.discoverModels).toHaveBeenCalled();
+    expect(messageMocks.error).not.toHaveBeenCalled();
   });
 
   it("renders the identity controls with defaults, fixed overlay sizing, and no persisted state", async () => {
@@ -1576,7 +1582,9 @@ describe("InferenceView", () => {
   });
 
   it("shows an unavailable endpoint as unconfigured in the Hermes example", async () => {
+    // 反代端点与模型发现是两条独立路径：这里两者都不可用。
     tauriMocks.proxyEndpoint.mockReset().mockResolvedValue([]);
+    tauriMocks.discoverModels.mockReset().mockResolvedValue(null);
     const wrapper = mountView();
     await flushPromises();
     wrapper.findComponent(Tabs).vm.$emit("update:activeKey", "integration");
@@ -1594,7 +1602,7 @@ describe("InferenceView", () => {
   });
 
   it("keeps Hermes model discovery failures visible without inventing a model ID", async () => {
-    tauriMocks.listModels.mockRejectedValueOnce(new Error("model discovery unavailable"));
+    tauriMocks.discoverModels.mockRejectedValueOnce(new Error("model discovery unavailable"));
     const wrapper = mountView();
     await flushPromises();
     wrapper.findComponent(Tabs).vm.$emit("update:activeKey", "integration");
@@ -1609,5 +1617,53 @@ describe("InferenceView", () => {
     expect(curlExample).toContain("http://127.0.0.1:18080/v1/chat/completions");
     expect(curlExample).toContain("<MODEL_NAME>");
     expect(curlExample).not.toContain("模型列表加载失败");
+  });
+
+  it("retries model discovery while the gateway keeps returning an empty list", async () => {
+    vi.useFakeTimers({ now: 0 });
+    tauriMocks.discoverModels.mockReset();
+    tauriMocks.discoverModels.mockResolvedValueOnce([]);
+    tauriMocks.discoverModels.mockResolvedValue(["model-a"]);
+
+    mountView();
+    await flushPromises();
+    const inference = useInferenceConfig();
+    expect(inference.modelDiscoveryState.value).toBe("loaded-empty");
+    expect(inference.model.value).toBe("");
+
+    // 远端模型可能晚于网关就绪：空清单不是终态。
+    await vi.advanceTimersByTimeAsync(10_000);
+    await flushPromises();
+
+    expect(inference.modelDiscoveryState.value).toBe("loaded-nonempty");
+    expect(inference.model.value).toBe("model-a");
+    expect(tauriMocks.discoverModels.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("stops re-discovering once a model list is loaded", async () => {
+    vi.useFakeTimers({ now: 0 });
+    mountView();
+    await flushPromises();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+    await flushPromises();
+
+    expect(tauriMocks.discoverModels).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not repeat the discovery error toast on background retries", async () => {
+    vi.useFakeTimers({ now: 0 });
+    tauriMocks.discoverModels.mockReset();
+    tauriMocks.discoverModels.mockRejectedValue(new Error("gateway down"));
+
+    mountView();
+    await flushPromises();
+    const firstAttemptToasts = messageMocks.error.mock.calls.length;
+    expect(firstAttemptToasts).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    await flushPromises();
+
+    expect(messageMocks.error.mock.calls.length).toBe(firstAttemptToasts);
   });
 });

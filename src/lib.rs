@@ -108,7 +108,7 @@ pub fn run() {
             commands::inference::send_inference_stream,
             commands::inference::run_agent_message,
             commands::inference::stop_inference_stream,
-            commands::inference::list_models,
+            commands::inference::discover_models,
             commands::settings::app_info,
             commands::settings::open_data_directory,
             commands::tng_binary::tng_binary_status,

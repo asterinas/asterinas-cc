@@ -524,7 +524,7 @@ fn read_remote_host(entry: &Value) -> String {
 /// - `http_proxy`：`ohttp.tls=true` 表示 HTTPS，否则 HTTP；
 /// - `mapping`：现有配置没有 TLS 语义，保持 HTTP；
 /// - 必须有 host/domain，若远端 host 或有效端口缺失则模型发现地址不可用。
-fn read_models_origin(entry: &Value) -> Option<String> {
+pub(crate) fn read_models_origin(entry: &Value) -> Option<String> {
     if let Some(mapping) = entry.get("mapping").and_then(Value::as_object) {
         let out = mapping
             .get("rules")

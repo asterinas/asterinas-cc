@@ -109,6 +109,7 @@ pub struct ProxyDiagnosticsSnapshot {
     pub payload_rejected_total: u64,
     pub discovery_success_total: u64,
     pub discovery_failure_total: u64,
+    pub route_rejected_total: u64,
     pub upstream_failure_total: u64,
 }
 
@@ -120,6 +121,7 @@ pub struct ProxyDiagnostics {
     payload_rejected_total: AtomicU64,
     discovery_success_total: AtomicU64,
     discovery_failure_total: AtomicU64,
+    route_rejected_total: AtomicU64,
     upstream_failure_total: AtomicU64,
 }
 
@@ -144,6 +146,10 @@ impl ProxyDiagnostics {
         self.discovery_failure_total.fetch_add(1, Ordering::Relaxed);
     }
 
+    fn increment_route_rejected(&self) {
+        self.route_rejected_total.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn increment_upstream_failure(&self) {
         self.upstream_failure_total.fetch_add(1, Ordering::Relaxed);
     }
@@ -157,6 +163,7 @@ impl ProxyDiagnostics {
             payload_rejected_total: 0,
             discovery_success_total: 0,
             discovery_failure_total: 0,
+            route_rejected_total: 0,
             upstream_failure_total: 0,
         }
     }
@@ -169,6 +176,7 @@ impl ProxyDiagnostics {
             payload_rejected_total: self.payload_rejected_total.load(Ordering::Relaxed),
             discovery_success_total: self.discovery_success_total.load(Ordering::Relaxed),
             discovery_failure_total: self.discovery_failure_total.load(Ordering::Relaxed),
+            route_rejected_total: self.route_rejected_total.load(Ordering::Relaxed),
             upstream_failure_total: self.upstream_failure_total.load(Ordering::Relaxed),
         }
     }
@@ -616,7 +624,12 @@ async fn handle_conn(
     let api_path = path.split('?').next().unwrap_or("").to_owned();
     let (model_override, parsed_object) = resolve_model_path_with_object(&method, &path, &body);
     let path = match model_override {
-        ModelOverride::Unsupported => path,
+        // 路由集合是封闭的：只服务精确 `GET /v1/models` 与三类推理端点。
+        // 其余请求在本地拒绝，不建立上游连接。
+        ModelOverride::Unsupported => {
+            diagnostics.increment_route_rejected();
+            return write_route_rejected(&mut client).await;
+        }
         ModelOverride::Invalid => {
             diagnostics.increment_identity_rejected();
             return write_simple_response(&mut client, 400, "Bad Request").await;
@@ -1276,6 +1289,22 @@ fn build_request_bytes(method: &str, path: &str, headers: &Headers, body: &[u8])
     out
 }
 
+/// 路由拒绝的固定说明：调用方据此判断该走哪个端点，不携带任何请求内容。
+const ROUTE_REJECTED_BODY: &str = "this proxy only serves GET /v1/models and the inference endpoints POST /v1/chat/completions, POST /v1/messages, POST /v1/responses";
+
+/// 本地拒绝非发现、非推理请求；不建立任何上游连接。
+async fn write_route_rejected(client: &mut TcpStream) -> std::io::Result<()> {
+    let body = ROUTE_REJECTED_BODY.as_bytes();
+    let resp = format!(
+        "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    client.write_all(resp.as_bytes()).await?;
+    client.write_all(body).await?;
+    client.flush().await?;
+    Ok(())
+}
+
 async fn write_simple_response(
     client: &mut TcpStream,
     status: u16,
@@ -1558,6 +1587,7 @@ mod tests {
         diagnostics.increment_payload_rejected();
         diagnostics.increment_discovery_success();
         diagnostics.increment_discovery_failure();
+        diagnostics.increment_route_rejected();
         diagnostics.increment_upstream_failure();
         let snapshot = diagnostics.snapshot(true);
         assert_eq!(
@@ -1569,6 +1599,7 @@ mod tests {
                 payload_rejected_total: 1,
                 discovery_success_total: 1,
                 discovery_failure_total: 1,
+                route_rejected_total: 1,
                 upstream_failure_total: 1,
             }
         );
@@ -1725,17 +1756,113 @@ Connection: close
     }
 
     #[tokio::test]
-    async fn non_exact_model_discovery_paths_go_to_existing_upstream() {
-        for (method, path) in [("POST", "/v1/models"), ("GET", "/v1/models/other")] {
+    async fn non_exact_model_discovery_paths_are_rejected_locally() {
+        for (method, path) in [
+            ("POST", "/v1/models"),
+            ("GET", "/v1/models/other"),
+            ("GET", "/health"),
+            ("POST", "/v1/responses/resp-123/cancel"),
+        ] {
             let (response, received) = run_once_at(method, path, &[], vec![]).await;
             assert!(
-                response.starts_with("HTTP/1.1 200"),
+                response.starts_with("HTTP/1.1 403"),
                 "{method} {path} response={response}"
             );
-            let received = received.expect("upstream should receive request");
-            assert_eq!(received.method, method);
-            assert_eq!(received.path, path);
+            assert!(
+                response.contains("only serves GET /v1/models"),
+                "{method} {path} response={response}"
+            );
+            assert!(received.is_none(), "{method} {path} reached upstream");
         }
+    }
+
+    /// `cinfer-proxy` 复用同一份路由代码，且 `models_origin` 恒为 `None`。
+    #[tokio::test]
+    async fn cli_route_set_matches_spec() {
+        let (discovery, upstream) = run_once_at("GET", "/v1/models", &[], Vec::new()).await;
+        assert!(
+            discovery.starts_with("HTTP/1.1 502"),
+            "discovery={discovery}"
+        );
+        assert!(discovery.contains("模型发现失败"), "discovery={discovery}");
+        assert!(upstream.is_none(), "discovery must not reach upstream");
+
+        let (rejected, upstream) = run_once_at("GET", "/health", &[], Vec::new()).await;
+        assert!(rejected.starts_with("HTTP/1.1 403"), "rejected={rejected}");
+        assert!(upstream.is_none(), "rejected must not reach upstream");
+
+        let (forwarded, upstream) = run_once_at(
+            "POST",
+            "/v1/chat/completions",
+            &[],
+            br#"{"model":"m"}"#.to_vec(),
+        )
+        .await;
+        assert!(
+            forwarded.starts_with("HTTP/1.1 200"),
+            "forwarded={forwarded}"
+        );
+        assert_eq!(
+            upstream.expect("upstream should receive").path,
+            "/models/m/v1/chat/completions"
+        );
+    }
+
+    /// GUI 自身的模型发现不经反代：没有代理流量时，发现计数必须保持为零。
+    #[tokio::test]
+    async fn no_proxy_traffic_keeps_discovery_counters_zero() {
+        let received = Arc::new(Mutex::new(None));
+        let up_port = start_mock_upstream(received).await;
+        let handle = start_proxy(
+            vec![ProxyRoute {
+                out_host: BIND_LOCALHOST.to_string(),
+                out_port: 0,
+                internal_port: up_port,
+                remote_host: "10.0.0.1".to_string(),
+                models_origin: None,
+                models_ca_files: Vec::new(),
+            }],
+            no_salt(),
+        )
+        .await
+        .unwrap();
+        let snapshot = handle.diagnostics();
+        assert_eq!(snapshot.discovery_success_total, 0);
+        assert_eq!(snapshot.discovery_failure_total, 0);
+        assert_eq!(snapshot.route_rejected_total, 0);
+        handle.stop().await;
+    }
+
+    #[tokio::test]
+    async fn route_rejection_bumps_route_category_only() {
+        let received = Arc::new(Mutex::new(None));
+        let up_port = start_mock_upstream(received.clone()).await;
+        let handle = start_proxy(
+            vec![ProxyRoute {
+                out_host: BIND_LOCALHOST.to_string(),
+                out_port: 0,
+                internal_port: up_port,
+                remote_host: "10.0.0.1".to_string(),
+                models_origin: None,
+                models_ca_files: Vec::new(),
+            }],
+            no_salt(),
+        )
+        .await
+        .unwrap();
+        let out_port = handle.endpoints()[0].1;
+        let response = send_request_bytes(out_port, "GET", "/health", &[], Vec::new()).await;
+        assert!(response.starts_with("HTTP/1.1 403"), "response={response}");
+
+        let snapshot = handle.diagnostics();
+        assert_eq!(snapshot.route_rejected_total, 1);
+        assert_eq!(snapshot.identity_valid_total, 0);
+        assert_eq!(snapshot.identity_rejected_total, 0);
+        assert_eq!(snapshot.payload_rejected_total, 0);
+        assert_eq!(snapshot.discovery_success_total, 0);
+        assert_eq!(snapshot.discovery_failure_total, 0);
+        assert_eq!(snapshot.upstream_failure_total, 0);
+        handle.stop().await;
     }
 
     #[tokio::test]
@@ -1800,6 +1927,7 @@ Connection: close
                 payload_rejected_total: 0,
                 discovery_success_total: 1,
                 discovery_failure_total: 0,
+                route_rejected_total: 0,
                 upstream_failure_total: 0,
             }
         );
@@ -1896,6 +2024,7 @@ Connection: close
                 payload_rejected_total: 0,
                 discovery_success_total: 0,
                 discovery_failure_total: 0,
+                route_rejected_total: 0,
                 upstream_failure_total: 0,
             }
         );
@@ -2226,7 +2355,7 @@ Connection: close
     }
 
     #[tokio::test]
-    async fn unsupported_path_has_no_model_semantics() {
+    async fn unsupported_path_is_rejected_locally() {
         let (resp, got) = run_once_at(
             "POST",
             "/v1/completions",
@@ -2234,9 +2363,8 @@ Connection: close
             br#"{"model":"m"}"#.to_vec(),
         )
         .await;
-        assert!(resp.starts_with("HTTP/1.1 200"), "resp={resp}");
-        let got = got.unwrap();
-        assert_eq!(got.path, "/v1/completions");
+        assert!(resp.starts_with("HTTP/1.1 403"), "resp={resp}");
+        assert!(got.is_none(), "rejected request must not reach upstream");
     }
 
     #[tokio::test]
@@ -2413,14 +2541,11 @@ Connection: close
     }
 
     #[tokio::test]
-    async fn unsupported_endpoint_is_not_injected() {
+    async fn unsupported_endpoint_is_rejected_locally() {
         let body = br#"{"model":"m"}"#.to_vec();
-        let (resp, got) =
-            run_once_with_salt(salt_on(), "POST", "/v1/completions", &[], body.clone()).await;
-        assert!(resp.starts_with("HTTP/1.1 200"), "resp={resp}");
-        let got = got.unwrap();
-        assert_eq!(got.path, "/v1/completions");
-        assert_eq!(got.body, body);
+        let (resp, got) = run_once_with_salt(salt_on(), "POST", "/v1/completions", &[], body).await;
+        assert!(resp.starts_with("HTTP/1.1 403"), "resp={resp}");
+        assert!(got.is_none(), "rejected request must not reach upstream");
     }
 
     #[tokio::test]
@@ -2527,6 +2652,7 @@ Connection: close
                 payload_rejected_total: 0,
                 discovery_success_total: 0,
                 discovery_failure_total: 0,
+                route_rejected_total: 0,
                 upstream_failure_total: 0,
             }
         );

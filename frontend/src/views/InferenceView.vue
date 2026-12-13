@@ -23,8 +23,9 @@ import {
 } from "@ant-design/icons-vue";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useIngressState } from "../composables/useIngressState";
+import { useTngConfig } from "../composables/useTngConfig";
 import {
-  listModels,
+  discoverModels,
   proxyDiagnostics,
   proxyEndpoint,
   runAgentMessage,
@@ -57,6 +58,7 @@ const {
   newSession,
 } = useInferenceConfig();
 const { tngRunning } = useIngressState();
+const { serializeCurrent } = useTngConfig();
 
 type InferenceChatTab = "request" | "integration" | "security" | "security-demo";
 type RunStatus = "streaming" | "complete" | "failed" | "stopped";
@@ -152,6 +154,46 @@ function nextId(prefix: "user" | "assistant" | "boundary"): string {
   return `${prefix}-${messageSequence}`;
 }
 
+/** 模型发现的重试间隔：远端模型可能比网关晚就绪，空清单不是终态。 */
+const MODEL_DISCOVERY_RETRY_MS = 10_000;
+let modelDiscoveryInFlight = false;
+let lastModelDiscoveryAt = 0;
+
+/**
+ * 刷新模型清单。
+ *
+ * 直接问入口 origin，不经过反代：模型发现与 TNG 是否运行无关，因此不等反代端口。
+ * `silent` 用于后台重试：不切到加载态、失败也不弹提示，避免服务端短暂不可用期间刷屏。
+ */
+async function refreshModels(silent = false): Promise<void> {
+  if (modelDiscoveryInFlight) return;
+  modelDiscoveryInFlight = true;
+  lastModelDiscoveryAt = Date.now();
+  if (!silent) startModelDiscovery();
+  try {
+    const ids = await discoverModels(serializeCurrent());
+    if (ids === null) {
+      // 还没有可用入口：这是配置状态，不是请求失败。
+      failModelDiscovery();
+    } else {
+      replaceModelList(ids);
+    }
+  } catch (error) {
+    failModelDiscovery();
+    if (!silent) message.error(`模型列表加载失败: ${String(error)}`);
+  } finally {
+    modelDiscoveryInFlight = false;
+  }
+}
+
+/** 清单为空或失败时按间隔重试：服务端恢复后无需用户手动刷新或重启页面。 */
+function retryModelDiscovery(): void {
+  if (modelDiscoveryInFlight) return;
+  if (modelDiscoveryState.value === "loaded-nonempty") return;
+  if (Date.now() - lastModelDiscoveryAt < MODEL_DISCOVERY_RETRY_MS) return;
+  void refreshModels(true);
+}
+
 async function fetchProxy() {
   try {
     const eps = await proxyEndpoint();
@@ -164,33 +206,24 @@ async function fetchProxy() {
   } catch {
     diagnosticsSnapshot.value = null;
   }
+  retryModelDiscovery();
 }
 
+// 入口配置变化后可用模型可能不同：静默重取，避免用户看到过期清单。
 watch(
-  proxyPort,
-  async (port) => {
-    if (port === null) {
-      failModelDiscovery();
-      return;
-    }
-    startModelDiscovery();
-    try {
-      const ids = await listModels(port);
-      replaceModelList(ids);
-    } catch (error) {
-      failModelDiscovery();
-      message.error(`模型列表加载失败: ${String(error)}`);
-    }
-  },
-  { immediate: true },
+  () => serializeCurrent(),
+  () => void refreshModels(true),
 );
 
 onMounted(() => {
-  fetchProxy();
-  proxyTimer = window.setInterval(fetchProxy, 2000);
+  void refreshModels();
+  void fetchProxy();
+  proxyTimer = window.setInterval(() => void fetchProxy(), 2000);
 });
 onActivated(() => {
   void nextTick(scrollToBottom);
+  // 页面被 keep-alive 缓存：重新进入时要补一次，否则空清单会一直停留。
+  retryModelDiscovery();
 });
 onDeactivated(() => {
   // Deliberately empty: switching pages must not reset state, stop timers,
@@ -234,6 +267,7 @@ const proxyDiagnosticCounters = computed(() => [
   { label: "请求过大", value: diagnosticsSnapshot.value?.payload_rejected_total ?? 0 },
   { label: "发现成功", value: diagnosticsSnapshot.value?.discovery_success_total ?? 0 },
   { label: "发现失败", value: diagnosticsSnapshot.value?.discovery_failure_total ?? 0 },
+  { label: "被拒绝路由", value: diagnosticsSnapshot.value?.route_rejected_total ?? 0 },
   { label: "上游失败", value: diagnosticsSnapshot.value?.upstream_failure_total ?? 0 },
 ]);
 
