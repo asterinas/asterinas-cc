@@ -76,6 +76,41 @@ impl ReferenceSet {
     pub fn layer(&self, layer: Layer) -> Option<&LayerReference> {
         self.layers.get(&layer)
     }
+
+    /// Narrows the set to the documents one attestation result recorded.
+    ///
+    /// A tenant holds documents for every application and every machine, so
+    /// comparing one result against all of them reports the other applications
+    /// as missing verification items. The recorded identifiers keep each hop
+    /// scoped to its own documents. When a result records nothing, every loaded
+    /// document is used and the fallback is reported as a diagnostic.
+    #[must_use]
+    pub fn for_hop(
+        &self,
+        recorded: &BTreeMap<Layer, Vec<String>>,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) -> Self {
+        let ids: Vec<&String> = recorded.values().flatten().collect();
+        if ids.is_empty() {
+            diagnostics.push(Diagnostic::info(
+                "reference_metadata_missing",
+                "attestation result records no reference value identifiers; every loaded document was used",
+            ));
+            return self.clone();
+        }
+        let mut selected = self.clone();
+        for layer in selected.layers.values_mut() {
+            layer
+                .entries
+                .retain(|entry| ids.iter().any(|id| **id == entry.corim_id));
+            layer.corim_ids.retain(|id| ids.contains(&id));
+            if layer.entries.is_empty() {
+                layer.require_debug_disabled = false;
+                layer.require_crypto_verified = false;
+            }
+        }
+        selected
+    }
 }
 
 /// Where reference values come from.
@@ -428,5 +463,90 @@ mod tests {
             recorded_document_ids(&ears),
             vec!["a1".to_string(), "h1".to_string(), "p1".to_string()]
         );
+    }
+
+    fn two_app_set() -> ReferenceSet {
+        let mut layers = BTreeMap::new();
+        layers.insert(
+            Layer::Application,
+            LayerReference {
+                corim_ids: vec!["gateway-doc".to_string(), "engine-doc".to_string()],
+                entries: vec![
+                    ReferenceEntry {
+                        corim_id: "gateway-doc".to_string(),
+                        class_id: "gateway//bin/tng".to_string(),
+                        meas_name: "/bin/tng".to_string(),
+                        meas_type: MeasType::Digest,
+                        digest: Some("aa".to_string()),
+                        value: None,
+                        min_svn: None,
+                        alias_of: None,
+                    },
+                    ReferenceEntry {
+                        corim_id: "engine-doc".to_string(),
+                        class_id: "engine//bin/vllm".to_string(),
+                        meas_name: "/bin/vllm".to_string(),
+                        meas_type: MeasType::Digest,
+                        digest: Some("bb".to_string()),
+                        value: None,
+                        min_svn: None,
+                        alias_of: None,
+                    },
+                ],
+                ..LayerReference::default()
+            },
+        );
+        ReferenceSet {
+            mode: "rvs".to_string(),
+            source: "test".to_string(),
+            verified: false,
+            tenant_id: None,
+            layers,
+            corims: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn keeps_only_the_documents_one_hop_recorded() {
+        let set = two_app_set();
+        let mut recorded = BTreeMap::new();
+        recorded.insert(Layer::Application, vec!["engine-doc".to_string()]);
+        let mut diagnostics = Vec::new();
+        let selected = set.for_hop(&recorded, &mut diagnostics);
+        let layer = selected.layer(Layer::Application).expect("application");
+        assert_eq!(layer.entries.len(), 1);
+        assert_eq!(layer.entries[0].corim_id, "engine-doc");
+        assert_eq!(layer.corim_ids, vec!["engine-doc".to_string()]);
+        assert!(diagnostics.is_empty());
+    }
+
+    #[test]
+    fn falls_back_to_every_document_without_recorded_ids() {
+        let set = two_app_set();
+        let mut diagnostics = Vec::new();
+        let selected = set.for_hop(&BTreeMap::new(), &mut diagnostics);
+        let layer = selected.layer(Layer::Application).expect("application");
+        assert_eq!(layer.entries.len(), 2);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|item| item.code == "reference_metadata_missing")
+        );
+    }
+
+    #[test]
+    fn drops_layer_flags_when_no_document_survives() {
+        let mut set = two_app_set();
+        if let Some(layer) = set.layers.get_mut(&Layer::Application) {
+            layer.require_debug_disabled = true;
+        }
+        let mut recorded = BTreeMap::new();
+        recorded.insert(Layer::Application, vec!["unknown-doc".to_string()]);
+        let mut diagnostics = Vec::new();
+        let selected = set.for_hop(&recorded, &mut diagnostics);
+        let layer = selected.layer(Layer::Application).expect("application");
+        assert!(layer.entries.is_empty());
+        assert!(!layer.require_debug_disabled);
     }
 }

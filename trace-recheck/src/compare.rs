@@ -11,7 +11,7 @@ use serde_json::Value;
 use crate::ear::{EarCheck, EarDoc};
 use crate::error::Error;
 use crate::infravs::CollectedEar;
-use crate::reference::{ReferenceEntry, ReferenceSet};
+use crate::reference::{LayerReference, ReferenceEntry, ReferenceSet};
 use crate::report::{
     CheckRow, CheckVerdict, CorimInfo, Counts, Coverage, Diagnostic, HopReport, Layer, LayerReport,
     MeasType, OverallReport, ProbeInfo, REPORT_SCHEMA, ReferenceSummary, Rule, SourceRef,
@@ -66,8 +66,12 @@ pub fn compare(
         let mut layers = Vec::new();
         let mut counts = Counts::default();
 
+        // Each result records the documents it was verified against, so the
+        // comparison only uses those instead of every document in the tenant.
+        let hop_references = references.for_hop(&claims.reference_corims, &mut diagnostics);
+
         for layer in Layer::ALL {
-            let Some(reference) = references.layers.get(&layer) else {
+            let Some(reference) = hop_references.layers.get(&layer) else {
                 if claims.layers.contains_key(&layer) {
                     diagnostics.push(Diagnostic::info(
                         "layer_without_reference",
@@ -87,10 +91,17 @@ pub fn compare(
             }
             let empty = BTreeMap::new();
             let checks = claims.layers.get(&layer).unwrap_or(&empty);
-            let mut rows = Vec::new();
-            for entry in &reference.entries {
-                rows.push(build_row(layer, entry, checks));
-            }
+            // A GPU layer reports one record per device rather than one record
+            // per expected value, so its rows follow the observed devices.
+            let mut rows = if layer == Layer::Gpu {
+                gpu_rows(layer, reference, checks)
+            } else {
+                reference
+                    .entries
+                    .iter()
+                    .map(|entry| build_row(layer, entry, checks))
+                    .collect()
+            };
             if reference.require_debug_disabled {
                 rows.push(policy_row(layer, "debug_disabled", checks));
             }
@@ -197,6 +208,23 @@ fn build_row(
     checks: &BTreeMap<String, EarCheck>,
 ) -> CheckRow {
     let name = entry.meas_name.clone();
+    if entry.meas_type == MeasType::Opaque {
+        return CheckRow {
+            id: format!("{}.{}", layer.as_str(), name),
+            layer,
+            rule: Rule::Unsupported,
+            name,
+            claim_value: None,
+            cluster_expected: None,
+            local_expected: None,
+            claim_matched: false,
+            reference_matched: false,
+            self_matched: None,
+            verdict: CheckVerdict::Unsupported,
+            note: Some("opaque reference value cannot be replayed offline".to_string()),
+            source: Some(source_of(entry)),
+        };
+    }
     let lookup = entry
         .alias_of
         .as_ref()
@@ -210,6 +238,7 @@ fn build_row(
             MeasType::Digest => Rule::DigestEq,
             MeasType::Version => Rule::VersionEq,
             MeasType::Svn => Rule::SvnGe,
+            MeasType::Opaque => Rule::Unsupported,
         }
     };
 
@@ -264,6 +293,7 @@ fn build_row(
                 Value::Number(minimum.into()),
             )
         }
+        MeasType::Opaque => (false, Value::Null),
     };
 
     let reference_matched = check
@@ -280,6 +310,7 @@ fn build_row(
                 adopted == entry.value.clone().unwrap_or_default()
             }
             MeasType::Svn => as_u64(value).is_some_and(|value| value >= entry.min_svn.unwrap_or(0)),
+            MeasType::Opaque => false,
         })
         .unwrap_or(false);
 
@@ -360,7 +391,61 @@ fn local_expected(entry: &ReferenceEntry) -> Option<Value> {
         MeasType::Digest => entry.digest.clone().map(Value::String),
         MeasType::Version => entry.value.clone().map(Value::String),
         MeasType::Svn => entry.min_svn.map(|value| Value::Number(value.into())),
+        MeasType::Opaque => None,
     }
+}
+
+/// Builds one row per observed GPU device.
+///
+/// GPU evidence is reported per device while reference values name a model, so
+/// the observed devices drive the traversal. A device passes when the issuer
+/// reports a passing fingerprint and the model is covered by the reference.
+fn gpu_rows(
+    layer: Layer,
+    reference: &LayerReference,
+    checks: &BTreeMap<String, EarCheck>,
+) -> Vec<CheckRow> {
+    let models: Vec<String> = reference
+        .entries
+        .iter()
+        .map(|entry| entry.meas_name.clone())
+        .collect();
+    let mut rows = Vec::new();
+    for check in checks.values() {
+        let model = check
+            .expected_value
+            .as_ref()
+            .and_then(Value::as_str)
+            .map(ToString::to_string);
+        let known = model
+            .as_deref()
+            .is_some_and(|model| models.iter().any(|known| known == model));
+        let fingerprint_ok = check.matched.unwrap_or(false);
+        let verdict = if !fingerprint_ok {
+            CheckVerdict::ClaimMismatch
+        } else if known {
+            CheckVerdict::Pass
+        } else {
+            CheckVerdict::ReferenceMismatch
+        };
+        rows.push(CheckRow {
+            id: format!("{}.{}", layer.as_str(), check.name),
+            layer,
+            rule: Rule::RequiredTrue,
+            name: check.name.clone(),
+            claim_value: check.claim_value.clone(),
+            cluster_expected: check.expected_value.clone(),
+            local_expected: model.map(Value::String),
+            claim_matched: fingerprint_ok,
+            reference_matched: known,
+            self_matched: check.matched,
+            verdict,
+            note: (!fingerprint_ok)
+                .then(|| "device fingerprint verification did not pass".to_string()),
+            source: reference.entries.first().map(source_of),
+        });
+    }
+    rows
 }
 
 fn source_of(entry: &ReferenceEntry) -> SourceRef {
@@ -863,6 +948,257 @@ mod tests {
                 .diagnostics
                 .iter()
                 .any(|item| item.code == "no_records")
+        );
+    }
+
+    fn entry_from(corim_id: &str, name: &str, digest: &str) -> ReferenceEntry {
+        ReferenceEntry {
+            corim_id: corim_id.to_string(),
+            class_id: format!("hypercvm/{name}"),
+            meas_name: name.to_string(),
+            meas_type: MeasType::Digest,
+            digest: Some(digest.to_string()),
+            value: None,
+            min_svn: None,
+            alias_of: None,
+        }
+    }
+
+    fn set_of_layer(layer: Layer, entries: Vec<ReferenceEntry>) -> ReferenceSet {
+        let mut corim_ids: Vec<String> = entries.iter().map(|e| e.corim_id.clone()).collect();
+        corim_ids.sort();
+        corim_ids.dedup();
+        let mut layers = BTreeMap::new();
+        layers.insert(
+            layer,
+            LayerReference {
+                corim_ids,
+                entries,
+                ..LayerReference::default()
+            },
+        );
+        ReferenceSet {
+            mode: "rvs".to_string(),
+            source: "test".to_string(),
+            verified: false,
+            tenant_id: None,
+            layers,
+            corims: Vec::new(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    fn ear_recording(checks: Value, layer: &str, corim_id: &str) -> Vec<CollectedEar> {
+        let mut verification = serde_json::Map::new();
+        verification.insert(layer.to_string(), serde_json::json!({ "checks": checks }));
+        let mut metadata = serde_json::Map::new();
+        metadata.insert(
+            layer.to_string(),
+            serde_json::json!({ "corim_id": corim_id }),
+        );
+        vec![CollectedEar {
+            attestation_id: "a1".to_string(),
+            app_name: "tng".to_string(),
+            created_at: "2026-12-11T00:00:00Z".to_string(),
+            token: token(serde_json::json!({
+                "annotations": {
+                    "claim_verification": Value::Object(verification),
+                    "reference_metadata": Value::Object(metadata)
+                }
+            })),
+        }]
+    }
+
+    #[test]
+    fn each_hop_uses_only_its_recorded_documents() {
+        let references = set_of_layer(
+            Layer::Platform,
+            vec![
+                entry_from("doc-a", "mrtd", "aa"),
+                entry_from("doc-b", "rtmr0", "bb"),
+            ],
+        );
+        let first = ear_recording(
+            serde_json::json!([{"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true}]),
+            "platform",
+            "doc-a",
+        );
+        let second = ear_recording(
+            serde_json::json!([{"name": "rtmr0", "claim_value": "bb", "expected_value": "bb", "matched": true}]),
+            "platform",
+            "doc-b",
+        );
+        let mut ears = first;
+        ears.extend(second);
+        let report = compare(
+            &"ab".repeat(32),
+            &ears,
+            &references,
+            &CompareOptions::default(),
+        )
+        .expect("compare");
+
+        assert_eq!(report.hops.len(), 2);
+        for hop in &report.hops {
+            let platform = hop
+                .layers
+                .iter()
+                .find(|layer| layer.layer == Layer::Platform)
+                .expect("platform");
+            assert_eq!(platform.checks.len(), 1);
+            assert_eq!(platform.checks[0].verdict, CheckVerdict::Pass);
+            assert_eq!(platform.corim_ids.len(), 1);
+        }
+        assert_eq!(report.overall.counts.missing_claim, 0);
+    }
+
+    fn gpu_set() -> ReferenceSet {
+        set_of_layer(
+            Layer::Gpu,
+            vec![ReferenceEntry {
+                corim_id: "gpu-doc".to_string(),
+                class_id: "NVIDIA/NVIDIA H20".to_string(),
+                meas_name: "NVIDIA H20".to_string(),
+                meas_type: MeasType::Digest,
+                digest: Some("cc".to_string()),
+                value: None,
+                min_svn: None,
+                alias_of: None,
+            }],
+        )
+    }
+
+    #[test]
+    fn lists_every_gpu_device() {
+        let ears = ear_recording(
+            serde_json::json!([
+                {"uuid": "GPU-a", "model": "NVIDIA H20", "driver_version": "570.133.20", "fingerprint-verify-result": "pass", "device_index": "0"},
+                {"uuid": "GPU-b", "model": "NVIDIA H20", "driver_version": "570.133.20", "fingerprint-verify-result": "pass", "device_index": "1"},
+                {"uuid": "GPU-c", "model": "NVIDIA H20", "driver_version": "570.133.20", "fingerprint-verify-result": "pass", "device_index": "2"}
+            ]),
+            "gpu",
+            "gpu-doc",
+        );
+        let report = compare(
+            &"ab".repeat(32),
+            &ears,
+            &gpu_set(),
+            &CompareOptions::default(),
+        )
+        .expect("compare");
+        let gpu = report.hops[0]
+            .layers
+            .iter()
+            .find(|layer| layer.layer == Layer::Gpu)
+            .expect("gpu");
+        assert_eq!(gpu.checks.len(), 3);
+        assert!(
+            gpu.checks
+                .iter()
+                .all(|row| row.verdict == CheckVerdict::Pass)
+        );
+        assert_eq!(gpu.checks[0].name, "GPU-a");
+    }
+
+    #[test]
+    fn fails_a_device_whose_fingerprint_did_not_pass() {
+        let ears = ear_recording(
+            serde_json::json!([
+                {"uuid": "GPU-a", "model": "NVIDIA H20", "driver_version": "570.133.20", "fingerprint-verify-result": "fail", "device_index": "0"}
+            ]),
+            "gpu",
+            "gpu-doc",
+        );
+        let report = compare(
+            &"ab".repeat(32),
+            &ears,
+            &gpu_set(),
+            &CompareOptions::default(),
+        )
+        .expect("compare");
+        let gpu = report.hops[0]
+            .layers
+            .iter()
+            .find(|layer| layer.layer == Layer::Gpu)
+            .expect("gpu");
+        assert_eq!(gpu.checks[0].verdict, CheckVerdict::ClaimMismatch);
+    }
+
+    #[test]
+    fn flags_a_gpu_model_missing_from_the_reference() {
+        let ears = ear_recording(
+            serde_json::json!([
+                {"uuid": "GPU-z", "model": "NVIDIA A100", "driver_version": "570.133.20", "fingerprint-verify-result": "pass", "device_index": "0"}
+            ]),
+            "gpu",
+            "gpu-doc",
+        );
+        let report = compare(
+            &"ab".repeat(32),
+            &ears,
+            &gpu_set(),
+            &CompareOptions::default(),
+        )
+        .expect("compare");
+        let gpu = report.hops[0]
+            .layers
+            .iter()
+            .find(|layer| layer.layer == Layer::Gpu)
+            .expect("gpu");
+        assert_eq!(gpu.checks[0].verdict, CheckVerdict::ReferenceMismatch);
+    }
+
+    #[test]
+    fn opaque_reference_values_are_not_compared() {
+        let set = set_of_layer(
+            Layer::Gpu,
+            vec![ReferenceEntry {
+                corim_id: "gpu-doc".to_string(),
+                class_id: "NVIDIA/NVIDIA H20".to_string(),
+                meas_name: "NVIDIA H20".to_string(),
+                meas_type: MeasType::Opaque,
+                digest: None,
+                value: None,
+                min_svn: None,
+                alias_of: None,
+            }],
+        );
+        let ears = ear_recording(
+            serde_json::json!([
+                {"uuid": "GPU-a", "model": "NVIDIA H20", "driver_version": "570.133.20", "fingerprint-verify-result": "pass", "device_index": "0"}
+            ]),
+            "gpu",
+            "gpu-doc",
+        );
+        let report =
+            compare(&"ab".repeat(32), &ears, &set, &CompareOptions::default()).expect("compare");
+        // The observed device still produces its own row, so the opaque entry
+        // never becomes a value mismatch.
+        assert_eq!(report.overall.counts.failed, 0);
+        assert_eq!(report.overall.counts.reference_mismatch, 0);
+    }
+
+    #[test]
+    fn reports_a_fallback_when_no_document_is_recorded() {
+        let ears = collected(ear_payload(serde_json::json!([
+            {"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true}
+        ])));
+        let report = compare(
+            &"ab".repeat(32),
+            &ears,
+            &references(vec![entry("mrtd", "aa")]),
+            &CompareOptions::default(),
+        )
+        .expect("compare");
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "reference_metadata_missing")
+        );
+        assert_eq!(
+            report.hops[0].layers[0].checks[0].verdict,
+            CheckVerdict::Pass
         );
     }
 }

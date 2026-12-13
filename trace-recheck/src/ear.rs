@@ -115,6 +115,17 @@ impl EarDoc {
                     continue;
                 };
                 let mut items = BTreeMap::new();
+                // A GPU layer reports one record per device instead of a named
+                // measurement, so it is keyed by the device identity.
+                if layer == Layer::Gpu
+                    && let Some(checks) = layer_value.get("checks").and_then(Value::as_array)
+                {
+                    for check in checks {
+                        if let Some(item) = gpu_check(check) {
+                            items.insert(item.name.clone(), item);
+                        }
+                    }
+                }
                 if let Some(checks) = layer_value.get("checks").and_then(Value::as_array) {
                     for check in checks {
                         let Some(item_name) = check.get("name").and_then(Value::as_str) else {
@@ -253,6 +264,39 @@ fn insert_check(items: &mut BTreeMap<String, EarCheck>, check: EarCheck) {
     items.insert(check.name.clone(), check);
 }
 
+/// Builds a verification item from one GPU device record.
+///
+/// A GPU layer reports devices rather than named measurements: the identity is
+/// the device UUID, the observed value pairs model with driver version, and the
+/// verdict is the fingerprint check result.
+fn gpu_check(check: &Value) -> Option<EarCheck> {
+    let model = check.get("model").and_then(Value::as_str)?;
+    let driver = check.get("driver_version").and_then(Value::as_str);
+    let name = check
+        .get("uuid")
+        .and_then(Value::as_str)
+        .map(ToString::to_string)
+        .or_else(|| {
+            let index = check.get("device_index")?;
+            index
+                .as_str()
+                .map(|text| format!("gpu_{text}"))
+                .or_else(|| index.as_u64().map(|value| format!("gpu_{value}")))
+        })?;
+    let observed = driver.map_or_else(|| model.to_string(), |driver| format!("{model} · {driver}"));
+    let matched = check
+        .get("fingerprint-verify-result")
+        .and_then(Value::as_str)
+        .map(|result| result.eq_ignore_ascii_case("pass"));
+    Some(EarCheck {
+        name,
+        claim_value: Some(Value::String(observed)),
+        expected_value: Some(Value::String(model.to_string())),
+        matched,
+        version: driver.map(ToString::to_string),
+    })
+}
+
 /// Returns the `repository:tag` part of an image reference.
 fn image_reference(image: &str) -> &str {
     image.rsplit('/').next().unwrap_or(image)
@@ -323,6 +367,113 @@ mod tests {
             Some(&vec!["c-app".to_string()])
         );
         assert_eq!(claims.eat_nonce.as_deref(), Some("AAAA"));
+    }
+
+    #[test]
+    fn extracts_gpu_devices() {
+        let payload = serde_json::json!({
+            "submods": {
+                "HyperCVM": {
+                    "ear.veraison.annotated-evidence": {
+                        "annotations": {
+                            "claim_verification": {
+                                "gpu": {
+                                    "checks": [
+                                        {
+                                            "uuid": "GPU-a",
+                                            "model": "NVIDIA H20",
+                                            "driver_version": "570.133.20",
+                                            "fingerprint-verify-result": "pass",
+                                            "device_index": "3"
+                                        },
+                                        {
+                                            "uuid": "GPU-b",
+                                            "model": "NVIDIA H20",
+                                            "driver_version": "570.133.20",
+                                            "fingerprint-verify-result": "fail",
+                                            "device_index": "4"
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let doc = EarDoc::parse_json(payload.to_string().as_bytes()).expect("parse");
+        let claims = doc.claims();
+        let gpu = claims.layers.get(&Layer::Gpu).expect("gpu");
+        assert_eq!(gpu.len(), 2);
+        assert_eq!(
+            gpu["GPU-a"].claim_value,
+            Some(Value::String("NVIDIA H20 · 570.133.20".into()))
+        );
+        assert_eq!(gpu["GPU-a"].matched, Some(true));
+        assert_eq!(gpu["GPU-b"].matched, Some(false));
+        assert_eq!(gpu["GPU-a"].version.as_deref(), Some("570.133.20"));
+    }
+
+    #[test]
+    fn falls_back_to_device_index_without_uuid() {
+        let payload = serde_json::json!({
+            "submods": {
+                "HyperCVM": {
+                    "ear.veraison.annotated-evidence": {
+                        "annotations": {
+                            "claim_verification": {
+                                "gpu": {
+                                    "checks": [
+                                        {
+                                            "model": "NVIDIA H20",
+                                            "fingerprint-verify-result": "pass",
+                                            "device_index": 7
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        let doc = EarDoc::parse_json(payload.to_string().as_bytes()).expect("parse");
+        let claims = doc.claims();
+        let gpu = claims.layers.get(&Layer::Gpu).expect("gpu");
+        assert!(gpu.contains_key("gpu_7"));
+        assert_eq!(gpu["gpu_7"].version, None);
+    }
+
+    /// Manual check against a real attestation record.
+    ///
+    /// `TRACE_EAR_FIXTURE=/path/to/ear.json cargo test -p trace-recheck real_ear
+    /// -- --ignored --nocapture`
+    #[test]
+    #[ignore = "requires a real attestation record"]
+    fn real_ear_carries_gpu_devices_and_metadata() {
+        let Ok(path) = std::env::var("TRACE_EAR_FIXTURE") else {
+            return;
+        };
+        let raw = std::fs::read_to_string(path).expect("read fixture");
+        let value: Value = serde_json::from_str(&raw).expect("fixture json");
+        let token = value["token"].as_str().expect("token");
+        let doc = EarDoc::parse_jwt(token).expect("parse ear");
+        let claims = doc.claims();
+        let gpu = claims.layers.get(&Layer::Gpu).expect("gpu layer");
+        assert!(!gpu.is_empty(), "gpu layer is empty");
+        assert!(
+            gpu.values().all(|item| item.matched == Some(true)),
+            "a device did not verify"
+        );
+        assert!(
+            claims.reference_corims.contains_key(&Layer::Gpu),
+            "gpu reference metadata missing"
+        );
+        println!(
+            "gpu devices: {} · layers with metadata: {:?}",
+            gpu.len(),
+            claims.reference_corims.keys().collect::<Vec<_>>()
+        );
     }
 
     #[test]

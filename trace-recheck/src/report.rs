@@ -11,17 +11,19 @@ pub const REPORT_SCHEMA: &str = "tng-trace-report/v1";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Layer {
-    /// Platform measurements such as registers and platform policy flags.
+    /// Platform firmware measurements such as VMM registers and versions.
     Platform,
     /// Host measurements such as PCR values.
     Host,
     /// Application measurements such as file digests and image digests.
     Application,
+    /// GPU measurements such as device fingerprints and driver versions.
+    Gpu,
 }
 
 impl Layer {
     /// All layers in report order.
-    pub const ALL: [Layer; 3] = [Layer::Platform, Layer::Host, Layer::Application];
+    pub const ALL: [Layer; 4] = [Layer::Platform, Layer::Host, Layer::Application, Layer::Gpu];
 
     /// Lowercase layer name used in reports.
     #[must_use]
@@ -30,6 +32,7 @@ impl Layer {
             Layer::Platform => "platform",
             Layer::Host => "host",
             Layer::Application => "application",
+            Layer::Gpu => "gpu",
         }
     }
 
@@ -40,6 +43,7 @@ impl Layer {
             "platform" => Some(Layer::Platform),
             "host" => Some(Layer::Host),
             "application" | "app" => Some(Layer::Application),
+            "gpu" => Some(Layer::Gpu),
             _ => None,
         }
     }
@@ -55,6 +59,8 @@ pub enum MeasType {
     Version,
     /// A security version number with a minimum bound.
     Svn,
+    /// An opaque blob that cannot be compared offline, such as a GPU fingerprint.
+    Opaque,
 }
 
 /// Comparison rule applied to one row.
@@ -393,3 +399,17 @@ impl TraceReport {
 
 /// Convenience alias for a layer-keyed map.
 pub type LayerMap<T> = BTreeMap<Layer, T>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_layer_is_addressable_by_name() {
+        assert_eq!(Layer::from_name("gpu"), Some(Layer::Gpu));
+        assert_eq!(Layer::from_name("GPU"), Some(Layer::Gpu));
+        assert_eq!(Layer::Gpu.as_str(), "gpu");
+        assert_eq!(Layer::ALL.len(), 4);
+        assert!(Layer::ALL.contains(&Layer::Gpu));
+    }
+}
