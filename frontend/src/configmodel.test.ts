@@ -99,13 +99,19 @@ describe("默认模型与兼容序列化", () => {
 });
 
 describe("RVS 地址", () => {
+  it("序列化结果不携带 client_rvs_url", () => {
+    const json = serialize({ ...mk(), rvsUrl: "https://private-rvs.example.com:8443" });
+    expect(json).not.toContain(CLIENT_RVS_URL_FIELD);
+    expect(JSON.parse(json)[CLIENT_RVS_URL_FIELD]).toBeUndefined();
+  });
+
   it("默认使用 https://rvs.cloud.misuan.com 且能往返", () => {
     const result = parse(serialize(mk()));
-    expect(result.model!.rvsUrl).toBe("https://rvs.cloud.misuan.com");
+    expect(result.model!.rvsUrl).toBe(DEFAULT_RVS_URL);
     expect(result.model!.extra[CLIENT_RVS_URL_FIELD]).toBeUndefined();
   });
 
-  it("导入或回填中的显式 RVS 值优先于默认值", () => {
+  it("导入或回填中的 client_rvs_url 被忽略并提示", () => {
     const result = parse(
       JSON.stringify({
         add_ingress: [mappingJsonShape()],
@@ -113,7 +119,10 @@ describe("RVS 地址", () => {
       }),
     );
     expect(result.error).toBeUndefined();
-    expect(result.model!.rvsUrl).toBe("https://private-rvs.example.com:8443");
+    expect(result.model!.rvsUrl).toBe(DEFAULT_RVS_URL);
+    expect(result.model!.extra[CLIENT_RVS_URL_FIELD]).toBeUndefined();
+    expect(result.warnings).toEqual([expect.stringContaining(CLIENT_RVS_URL_FIELD)]);
+    expect(result.warnings![0]).toContain("已忽略");
   });
 });
 

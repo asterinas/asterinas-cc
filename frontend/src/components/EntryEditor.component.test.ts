@@ -3,7 +3,6 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import {
   Button,
-  Card,
   Form,
   Input,
   InputGroup,
@@ -21,7 +20,6 @@ vi.mock("../tauri", () => ({ pickAndImportEntryCa }));
 const globalComponents = {
   components: {
     "a-button": Button,
-    "a-card": Card,
     "a-form": Form,
     "a-form-item": Form.Item,
     "a-input": Input,
@@ -62,25 +60,20 @@ describe("EntryEditor", () => {
     expect(wrapper.text()).not.toContain("http_proxy");
   });
 
-  it("远程证明开关位于 ingress 标题行且不渲染 verify 输入框或删除动作", () => {
+  it("不渲染卡片外壳，也不渲染 verify 输入框或删除动作", () => {
     const { wrapper } = mountEditor();
-    const extra = wrapper.find(".ant-card-extra");
 
-    expect(extra.text()).toContain("远程证明");
-    expect(extra.find(".ant-switch").exists()).toBe(true);
-    expect(extra.text()).not.toContain("删除");
+    // 卡片边界与标题由宿主提供，避免出现三层嵌套卡片。
+    expect(wrapper.find(".ant-card").exists()).toBe(false);
+    expect(wrapper.find(".ant-card-extra").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("入口配置");
+    expect(wrapper.text()).not.toContain("删除");
     expect(wrapper.text()).not.toContain("verify.model");
     expect(wrapper.text()).not.toContain("verify.as_provider");
   });
 
-  it("标题行开关切换 no_ra，内容区不出现独立远程证明行", async () => {
-    const { wrapper, entry } = mountEditor();
-    const raSwitch = wrapper.find(".ant-card-extra .ant-switch");
-
-    await raSwitch.trigger("click");
-    await nextTick();
-
-    expect(entry.no_ra).toBe(true);
+  it("内容区不出现独立远程证明行", () => {
+    const { wrapper } = mountEditor();
     expect(wrapper.findAll(".ant-form-item").map((item) => item.text())).not.toContain("远程证明");
   });
 
@@ -99,14 +92,14 @@ describe("EntryEditor", () => {
     expect(wrapper.find('input[placeholder="远端 IP（按 TNG 约束须为 IP）"]').exists()).toBe(true);
   });
 
-  it("锁定时远程证明、远端类型、本机绑定和远端字段不可交互", () => {
+  it("锁定时本机绑定、远端类型和远端字段不可交互", () => {
     const { wrapper } = mountEditor({ disabled: true });
-    const raSwitch = wrapper.find('[aria-label="远程证明"]');
+    const outwardBinding = wrapper.find('[aria-label="反代对外绑定"]');
     const select = wrapper.getComponent(Select);
     const domain = wrapper.find('input[placeholder^="如 https://"]');
     const port = wrapper.find('input[placeholder="端口（必填）"]');
 
-    expect(raSwitch.classes()).toContain("ant-switch-disabled");
+    expect(outwardBinding.classes()).toContain("ant-switch-disabled");
     expect(select.props("disabled")).toBe(true);
     expect((domain.element as HTMLInputElement).disabled).toBe(true);
     expect((port.element as HTMLInputElement).disabled).toBe(true);
@@ -114,10 +107,10 @@ describe("EntryEditor", () => {
 
   it("解锁后控件恢复可交互", () => {
     const { wrapper } = mountEditor({ disabled: false });
-    const raSwitch = wrapper.find('[aria-label="远程证明"]');
+    const outwardBinding = wrapper.find('[aria-label="反代对外绑定"]');
     const domain = wrapper.find('input[placeholder^="如 https://"]');
 
-    expect(raSwitch.classes()).not.toContain("ant-switch-disabled");
+    expect(outwardBinding.classes()).not.toContain("ant-switch-disabled");
     expect((domain.element as HTMLInputElement).disabled).toBe(false);
   });
 

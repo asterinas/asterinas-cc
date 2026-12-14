@@ -2,9 +2,11 @@
 // - serialize：不输出 add_egress、不输出 control_interface.restful；每条 ingress 注入锁定 ohttp；
 //   按 no_ra/verify 互斥产出（no_ra=true → "no_ra":true 且无 verify；no_ra=false → 固定默认 verify 且无 no_ra）；
 //   tng 本地监听 host/port 不进用户序列化（in/proxy_listen 输出为空对象，由 客户端 启动时注入）；
-//   反代对外绑定作 客户端 侧 `client_outward` 与 add_ingress 平级 sibling 输出（不进 tng 的 mapping.in）。
+//   反代对外绑定作 客户端 侧 `client_outward` 与 add_ingress 平级 sibling 输出（不进 tng 的 mapping.in）；
+//   RVS 地址不写入 JSON（属 GUI 侧设置状态，随设置缓存独立保存）。
 // - parse：丢弃 add_egress（warning）、丢弃 ingress 的 ohttp（用锁定值）、用 verify 存在与否判定 RA 开启但丢弃其字段值、
-//   读/校验 `client_outward.port`（必填有效 TCP 端口）；仅认 mapping/http_proxy 两种 ingress。
+//   读/校验 `client_outward.port`（必填有效 TCP 端口）；仅认 mapping/http_proxy 两种 ingress；
+//   遇到 `client_rvs_url` 时忽略并提示（该字段不属于 TNG 配置 JSON）。
 // control_interface.restful 子段由 客户端 启动时注入（auto-manage-control-port），这里丢弃/不输出。
 import {
   ALL_MODES,
@@ -23,7 +25,7 @@ import {
   type OutwardBind,
 } from "./formspec";
 
-/** GUI 侧 RVS 字段名。用户态配置保留该字段便于模型往返；后端写 tng runtime 前统一剥离。 */
+/** 旧版用户态配置里的 RVS 地址字段。现已剥离：序列化不输出，解析时忽略并提示。 */
 export const CLIENT_RVS_URL_FIELD = "client_rvs_url";
 const ENTRY_CA_FIELD = "client_entry_ca";
 
@@ -33,7 +35,6 @@ export function serialize(model: ConfigModel): string {
     out.control_interface = { ...model.control_interface_extra };
   }
   out.add_ingress = [serializeEntry(model.ingress)];
-  out[CLIENT_RVS_URL_FIELD] = model.rvsUrl || DEFAULT_RVS_URL;
   for (const [k, v] of Object.entries(model.extra)) out[k] = v;
   return JSON.stringify(out, null, 2);
 }
@@ -226,8 +227,12 @@ export function parse(json: string): ParseResult {
     warnings.push("无可识别的 ingress，已回退默认域名代理配置");
   }
 
-  // GUI 侧全局 RVS 地址：从用户 JSON 取出，不落入顶层 extra；序列化时再写回用户态 JSON。
-  const rvsUrl = strOr(root[CLIENT_RVS_URL_FIELD], DEFAULT_RVS_URL);
+  // RVS 地址属于 GUI 侧设置状态，随设置缓存独立保存，不从 TNG 配置 JSON 读取。
+  // 旧文件可能仍带该字段：忽略并提示，避免用户误以为改这里能生效。
+  if (root[CLIENT_RVS_URL_FIELD] !== undefined) {
+    warnings.push("已忽略 client_rvs_url（参考值服务地址在设置页单独配置，不属于 TNG 配置 JSON）");
+  }
+  const rvsUrl = DEFAULT_RVS_URL;
 
   // 顶层 extra
   const topExtra: Record<string, unknown> = { ...root };

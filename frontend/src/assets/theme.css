@@ -1208,10 +1208,70 @@ textarea {
   margin-bottom: 12px;
   border-color: rgba(22, 119, 255, 0.18);
 }
-/* 设置页的两个独立分区：TNG 配置与参考值服务配置各占一个框。 */
+/* 「可信服务配置」外层分区：配置锁定 toggle 挂在这一级的标题行。 */
 .settings-block {
   margin-top: 20px;
   margin-bottom: 12px;
+}
+/* 外层分区内的两个子分区（可信网关配置 / 参考值服务配置）共用同一套基线，
+   避免卡片尺寸、内容内边距与标题字号各自分叉导致输入框左边缘对不齐。 */
+.settings-subblock {
+  background: #fafbfd;
+  border-color: rgba(0, 0, 0, 0.06);
+}
+.settings-subblock + .settings-subblock {
+  margin-top: 12px;
+}
+.settings-subblock .ant-card-head {
+  min-height: 52px;
+  padding: 0 16px;
+  border-bottom-color: rgba(0, 0, 0, 0.06);
+}
+.settings-subblock .ant-card-head-wrapper {
+  align-items: center;
+}
+.settings-subblock .ant-card-head-title {
+  padding: 10px 0;
+  white-space: normal;
+}
+.settings-subblock .ant-card-body {
+  padding: 16px;
+}
+.settings-subblock .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+/* 外层分区标题：标题 + 说明两行，与子分区标题同一套写法。 */
+.settings-block-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.settings-block-subtitle {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+/* 子分区内的降级提示：地址无法拆成域名 + 端口时说明原因。 */
+.subblock-warning {
+  margin-top: 6px;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* 子分区标题：标题 + 说明两行，字号与行距由这里统一，模板内不再写 inline 样式。 */
+.subblock-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.subblock-subtitle {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .feature-card .ant-card-head {
   min-height: 66px;
