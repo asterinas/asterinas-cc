@@ -1,0 +1,286 @@
+frontend/src/settingsCache.ts
+  s_75903c290c2e60::t_ed984bf7e04113 98-99,105,109
+  s_75903c290c2e60::t_d512d9c3fd2771 46,57
+  s_75903c290c2e60::t_7f0a76737873a8 73,84
+  s_75903c290c2e60::t_509942cefc0a43 8-11
+  s_75903c290c2e60::t_e495b527d1d724 26
+  s_75903c290c2e60::t_29ed063a9a32de 7
+src/commands/attestation.rs
+  s_75903c290c2e60::t_5e3306461bccc2 214-222
+  s_75903c290c2e60::t_9b8de0fd5eb72d 252
+  s_75903c290c2e60::t_f20cfa5df25c49 761
+  s_75903c290c2e60::t_d2e5419c96b3d1 46-48
+  s_75903c290c2e60::t_8e050b12c6267c 872-916
+  s_75903c290c2e60::t_ecfb5dae904e36 354
+  s_75903c290c2e60::t_05ebe793b5f732 142-143,145-154
+  s_75903c290c2e60::t_570bf7ae05eab2 164,169-175
+  s_75903c290c2e60::t_e01e1cbf28a0c1 365
+frontend/src/composables/useAttestationSchedule.ts
+  s_75903c290c2e60::t_579ee7c5a8644c 1-179
+frontend/src/attestationSchedule.ts
+  s_75903c290c2e60::t_ed6db5bd256a85 57,71,89-92
+  s_75903c290c2e60::t_57eda7ee47ae52 1-56,58-70,72-88,93-105
+frontend/src/settingsLifecycle.test.ts
+  s_75903c290c2e60::t_c250bc0b6f83ac 4
+  s_75903c290c2e60::t_47c017bd108491 20
+  s_75903c290c2e60::t_d54bf2f0394e17 137
+frontend/src/tauri.ts
+  s_75903c290c2e60::t_0680e9dafd8d3a 436-437
+  s_75903c290c2e60::t_602f8bd7fa0c9d 527
+  s_75903c290c2e60::t_c782486acc48f1 573-577
+  s_75903c290c2e60::t_2489bd54c8f935 383-384
+  s_75903c290c2e60::t_24b6c9f7dee825 3
+src/commands/attestation_history.rs
+  s_75903c290c2e60::t_55513fdf2d68a4 472-476,478-479
+  s_75903c290c2e60::t_4c499afaffb6ae 84
+  s_75903c290c2e60::t_e7b10b77ef78c0 681-707
+  s_75903c290c2e60::t_c9847f83f64cac 332-342
+  s_75903c290c2e60::t_5046d68e128aab 477
+  s_75903c290c2e60::t_8a1b325782765f 680
+frontend/src/composables/useAttestationComparison.ts
+  s_75903c290c2e60::t_6c74625d4f927c 1-103
+frontend/src/views/RemoteAttestationReportView.vue
+  s_75903c290c2e60::t_a78bcbd566203d 2
+  s_75903c290c2e60::t_7ff98b0f339703 1033,1035-1039,1041-1052
+  s_75903c290c2e60::t_ee2f9e0765faf3 958
+  s_75903c290c2e60::t_f9fd7df0c1f0f2 949
+  s_75903c290c2e60::t_287227a733748c 942
+  s_75903c290c2e60::t_57d72dd0bf9795 46
+  s_75903c290c2e60::t_c2c02e07657c33 506-546,548-555,557
+  s_75903c290c2e60::t_9329c13a6547af 610
+  s_75903c290c2e60::t_c99f173cd51545 56
+  s_75903c290c2e60::t_47722da74b8f97 84-106
+  s_75903c290c2e60::t_ed6db5bd256a85 274-275,787-789
+  s_75903c290c2e60::t_2adc9f443c2185 14-16,19-26
+  s_75903c290c2e60::t_2fc8eb4c6defa3 603
+  s_75903c290c2e60::t_ce02f2eccf35e9 452-456
+  s_75903c290c2e60::t_c85f78e8032df6 1062-1070
+  s_75903c290c2e60::t_85261032320ac9 236-237
+  s_75903c290c2e60::t_4a5ca375dfba6a 44
+  s_75903c290c2e60::t_f5c365f278d5d1 449
+  s_75903c290c2e60::t_6f7d63690be76e 848
+  s_75903c290c2e60::t_6b618342801675 485
+  s_75903c290c2e60::t_a1b6f2003b80a7 417-418
+  s_75903c290c2e60::t_afc485839d2b74 165-166,171
+  s_75903c290c2e60::t_f3186356002a3d 849-855
+  s_75903c290c2e60::t_1488bb73257bfd 273
+  s_75903c290c2e60::t_b7370750e1a6cc 748-751,754,759,762,769,771-777,782,793,796-799
+  s_75903c290c2e60::t_623c085bbb95ca 1309
+  s_75903c290c2e60::t_9138af02561f21 10
+  s_75903c290c2e60::t_7c79ac235c9e75 212
+  s_75903c290c2e60::t_6072a466c211ac 231-235,238-272,276-316
+frontend/src/settingsLifecycle.ts
+  s_75903c290c2e60::t_83d8671c95261d 48
+  s_75903c290c2e60::t_f8f7c34b0b7639 4
+  s_75903c290c2e60::t_3fb1aec052658b 21-22
+  s_75903c290c2e60::t_152ee36584bb77 38
+  s_75903c290c2e60::t_72b420700dbfc5 66-67
+  s_75903c290c2e60::t_0e8091e959d44e 104
+frontend/src/App.vue
+  s_75903c290c2e60::t_00d3ea59a98587 176
+  s_75903c290c2e60::t_88fa7742dcf08f 125,134
+  s_75903c290c2e60::t_8eaf5d242cf2bc 25
+  s_75903c290c2e60::t_0d9e76185922ed 164,167-168
+  s_75903c290c2e60::t_3c41ca42b0f89f 97
+frontend/src/App.component.test.ts
+  s_75903c290c2e60::t_ba64bf2af49fc5 8
+  s_75903c290c2e60::t_4efffeb6101235 54
+  s_75903c290c2e60::t_12af5844845b4e 29
+  s_75903c290c2e60::t_e41031b275d51a 256-258
+  s_75903c290c2e60::t_3cf391d420d319 97-98
+frontend/src/components/AttestationResultTree.vue
+  s_75903c290c2e60::t_8ba41f4170622f 6
+  s_75903c290c2e60::t_aea656521042b5 22-23,26
+  s_75903c290c2e60::t_36a07dc86f4387 163
+  s_75903c290c2e60::t_6ad9a6fa21f70b 27
+openspec/specs/remote-attestation-report/spec.md
+  s_75903c290c2e60::t_e92ed38430aa17 78-82
+  s_75903c290c2e60::t_df4303cfa43c93 21
+  s_75903c290c2e60::t_538dc5d36f1fc4 427,441-442
+  s_75903c290c2e60::t_646f31f7c67e17 170-295
+src/lib.rs
+  s_75903c290c2e60::t_54fc3acc4c5851 123
+frontend/src/settingsCache.test.ts
+  s_75903c290c2e60::t_22b8aef32398f4 8
+  s_75903c290c2e60::t_fe028e5056b78d 145,155
+  s_75903c290c2e60::t_7182199e1e974d 314-363
+frontend/src/composables/useAttestationSchedule.test.ts
+  s_75903c290c2e60::t_5acfeebe25e40d 1-143,148-189
+  s_75903c290c2e60::t_ed6db5bd256a85 144-147
+docs/confidential-inference-ui-guide.md
+  s_75903c290c2e60::t_f62dcd75d28383 159
+  s_75903c290c2e60::t_e8a91ad01eb3b3 157
+  s_75903c290c2e60::t_4d22f097d7cf61 176
+  s_75903c290c2e60::t_a9a7b7055c6980 174-175
+  s_75903c290c2e60::t_ab30350a875dc1 168-173
+frontend/package.json
+  s_75903c290c2e60::t_cf2202380fc474 4
+frontend/src/views/RemoteAttestationReportView.component.test.ts
+  s_75903c290c2e60::t_997f4fc70ed71f 36
+  s_75903c290c2e60::t_de386f99e8b7f1 9-10
+  s_75903c290c2e60::t_09c0d4c618f538 716-734
+  s_75903c290c2e60::t_1275d2563b7fb7 171
+  s_75903c290c2e60::t_efdefe0eba4138 311-320
+  s_75903c290c2e60::t_7453e745eaeb43 2
+  s_75903c290c2e60::t_580e30623ee39e 715,735-833
+  s_75903c290c2e60::t_c023b560c88af7 664,672-674,685-686,688-697,699-701
+frontend/src/components/AttestationResultTree.component.test.ts
+  s_75903c290c2e60::t_211aac29c3807a 110-122
+frontend/src/attestationSchedule.test.ts
+  s_75903c290c2e60::t_a939c9ee804572 1-135
+frontend/package-lock.json
+  s_75903c290c2e60::t_1ef406efa6402b 3,9
+openspec/changes/archive/2026-12-14-add-scheduled-attestation-comparison/.openspec.yaml
+  s_75903c290c2e60::t_5956a531eb5e09 1-2
+openspec/changes/archive/2026-12-14-add-scheduled-attestation-comparison/tasks.md
+  s_75903c290c2e60::t_adbda5ada9b41b 1-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a17e3fb39064345148bfa769ed4c7b956c89b54d",
+  "prompts": {},
+  "sessions": {
+    "s_75903c290c2e60": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "b84aac30-4d14-4b36-9885-90d5479f8d4c",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_00d3ea59a98587": 3,
+    "t_01660135ed77d5": 3,
+    "t_05ebe793b5f732": 3,
+    "t_09c0d4c618f538": 6,
+    "t_0a44837daecc61": 3,
+    "t_0c1366b69f8106": 7,
+    "t_0d9e76185922ed": 3,
+    "t_0e8091e959d44e": 3,
+    "t_1275d2563b7fb7": 4,
+    "t_12af5844845b4e": 3,
+    "t_152ee36584bb77": 3,
+    "t_1a6a2815fd081c": 8,
+    "t_1d90287cbfe0ed": 3,
+    "t_1e5e4629a7dd55": 3,
+    "t_211aac29c3807a": 5,
+    "t_22b8aef32398f4": 3,
+    "t_2489bd54c8f935": 3,
+    "t_24b6c9f7dee825": 3,
+    "t_2848206a1d13e5": 2,
+    "t_287227a733748c": 5,
+    "t_2adc9f443c2185": 4,
+    "t_2fc8eb4c6defa3": 3,
+    "t_30a4a8c9acc367": 7,
+    "t_33671455ac22c4": 4,
+    "t_36a07dc86f4387": 5,
+    "t_3c41ca42b0f89f": 3,
+    "t_3cf391d420d319": 3,
+    "t_3fb1aec052658b": 3,
+    "t_3fb3e695926c57": 8,
+    "t_43b42503cb7a64": 3,
+    "t_47722da74b8f97": 6,
+    "t_47c017bd108491": 3,
+    "t_4a5ca375dfba6a": 6,
+    "t_4a60c03f899ee2": 8,
+    "t_4c499afaffb6ae": 3,
+    "t_4cb534fb5a03d9": 4,
+    "t_4cc20ee8121fd9": 7,
+    "t_4d22f097d7cf61": 6,
+    "t_4efffeb6101235": 3,
+    "t_5046d68e128aab": 3,
+    "t_509942cefc0a43": 3,
+    "t_538dc5d36f1fc4": 10,
+    "t_54fc3acc4c5851": 3,
+    "t_55513fdf2d68a4": 3,
+    "t_570bf7ae05eab2": 3,
+    "t_579ee7c5a8644c": 3,
+    "t_57d72dd0bf9795": 3,
+    "t_57eda7ee47ae52": 3,
+    "t_580e30623ee39e": 4,
+    "t_5acfeebe25e40d": 3,
+    "t_5aeed62632bbfd": 7,
+    "t_5cf691622da20b": 2,
+    "t_5e3306461bccc2": 3,
+    "t_602f8bd7fa0c9d": 4,
+    "t_6072a466c211ac": 4,
+    "t_623c085bbb95ca": 8,
+    "t_62640a1cbdf85f": 3,
+    "t_646f31f7c67e17": 10,
+    "t_65dcb2a570f17f": 8,
+    "t_6b618342801675": 3,
+    "t_6be36bb8368e6a": 2,
+    "t_6c74625d4f927c": 3,
+    "t_7182199e1e974d": 3,
+    "t_72b420700dbfc5": 3,
+    "t_7453e745eaeb43": 6,
+    "t_7c79ac235c9e75": 7,
+    "t_7f0a76737873a8": 3,
+    "t_7ff98b0f339703": 6,
+    "t_83d8671c95261d": 3,
+    "t_84f1e74f2e3a1d": 7,
+    "t_871f6bb953434b": 7,
+    "t_8762d47c7b3b06": 8,
+    "t_882c0c91b7af7e": 5,
+    "t_88fa7742dcf08f": 3,
+    "t_8ba41f4170622f": 5,
+    "t_8e050b12c6267c": 3,
+    "t_8eaf5d242cf2bc": 3,
+    "t_9138af02561f21": 3,
+    "t_9329c13a6547af": 5,
+    "t_9802e45938780e": 8,
+    "t_997f4fc70ed71f": 6,
+    "t_9b8de0fd5eb72d": 3,
+    "t_a1b6f2003b80a7": 7,
+    "t_a5f714948b85d6": 3,
+    "t_a78bcbd566203d": 7,
+    "t_a939c9ee804572": 3,
+    "t_a9a7b7055c6980": 5,
+    "t_ab30350a875dc1": 4,
+    "t_aea656521042b5": 5,
+    "t_afc485839d2b74": 3,
+    "t_b3a55b1fe97e24": 8,
+    "t_b7370750e1a6cc": 4,
+    "t_ba64bf2af49fc5": 3,
+    "t_bdcd9a9c05cf55": 7,
+    "t_c023b560c88af7": 7,
+    "t_c250bc0b6f83ac": 3,
+    "t_c2c02e07657c33": 6,
+    "t_c782486acc48f1": 3,
+    "t_c85f78e8032df6": 4,
+    "t_c9847f83f64cac": 3,
+    "t_c99f173cd51545": 3,
+    "t_ce02f2eccf35e9": 7,
+    "t_ce9978dde03d32": 2,
+    "t_d2e5419c96b3d1": 3,
+    "t_d3e9823d7c6811": 2,
+    "t_d512d9c3fd2771": 3,
+    "t_d54bf2f0394e17": 3,
+    "t_d75ba7d785563c": 3,
+    "t_de386f99e8b7f1": 4,
+    "t_df4303cfa43c93": 10,
+    "t_e01e1cbf28a0c1": 3,
+    "t_e06816c9c9dfd3": 7,
+    "t_e41031b275d51a": 3,
+    "t_e495b527d1d724": 3,
+    "t_e7b10b77ef78c0": 3,
+    "t_e8a91ad01eb3b3": 4,
+    "t_e92ed38430aa17": 10,
+    "t_ecfb5dae904e36": 3,
+    "t_ed984bf7e04113": 3,
+    "t_ef180f5796f428": 4,
+    "t_efdefe0eba4138": 3,
+    "t_f20cfa5df25c49": 3,
+    "t_f2a98def976404": 7,
+    "t_f3186356002a3d": 4,
+    "t_f33dc798941b29": 4,
+    "t_f5c365f278d5d1": 4,
+    "t_f62dcd75d28383": 7,
+    "t_f8f7c34b0b7639": 3,
+    "t_f9fd7df0c1f0f2": 7,
+    "t_fcc029f0a92368": 7,
+    "t_fe028e5056b78d": 3
+  }
+}
