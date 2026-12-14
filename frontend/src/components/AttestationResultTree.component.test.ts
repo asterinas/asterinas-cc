@@ -275,7 +275,7 @@ describe("AttestationResultTree GPU 层", () => {
     );
     const groups = view.findAll("[data-test=group]");
     expect(groups).toHaveLength(1);
-    expect(groups[0].text()).toContain("8 张 · 驱动 570.133.20");
+    expect(groups[0].get("[data-test=group-members]").text()).toBe("成员（8 项）：驱动 570.133.20");
 
     await groups[0].get("[data-test=group-row]").trigger("click");
     expect(view.findAll("[data-test=item-row]")).toHaveLength(8);
@@ -332,6 +332,123 @@ describe("AttestationResultTree 跳折叠", () => {
     const layers = view.findAll("[data-test=layer]");
     expect(layers).toHaveLength(1);
     expect(view.findAll("[data-test=hop]")[1].findAll("[data-test=layer]")).toHaveLength(1);
+  });
+});
+
+describe("AttestationResultTree 参考值文档", () => {
+  const corimId = "00000000-0000-0000-0000-000000000013";
+
+  it("按分组显示完整文档标识，层标题不再显示", () => {
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            layers: [
+              layer(
+                "platform",
+                [
+                  check({
+                    name: "mrtd",
+                    source: { corim_id: corimId, class_id: "hypercvm/mrtd" },
+                  }),
+                ],
+                [corimId],
+              ),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    const refs = view.findAll("[data-test=group-ref]");
+    expect(refs).toHaveLength(1);
+    expect(refs[0].text()).toContain(corimId);
+    // 完整展示，不截断成省略号。
+    expect(refs[0].text()).not.toContain("…");
+    expect(view.find(".layer-head").text()).not.toContain(corimId);
+    expect(view.find(".layer-head").text()).not.toContain("参考值");
+  });
+
+  it("组内没有逐项来源时回退层文档标识", () => {
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            layers: [layer("platform", [check({ name: "debug_disabled" })], [corimId])],
+          }),
+        ],
+      }),
+    );
+    expect(view.find("[data-test=group-ref]").text()).toContain(corimId);
+  });
+
+  it("分组表头为分组、参考值、结果三列", () => {
+    const view = mountTree(report());
+    const head = view.find(".group-head").text();
+    expect(head).toContain("分组");
+    expect(head).toContain("参考值");
+    expect(head).toContain("结果");
+    expect(head).not.toContain("项数");
+    expect(view.find("[data-test=group]").find(".group-count").exists()).toBe(false);
+  });
+
+  it("多份文档在参考值列内各占一行，仍是同一个分组行", () => {
+    const other = "00000000-0000-0000-0000-000000000014";
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            layers: [
+              layer(
+                "platform",
+                [
+                  check({
+                    name: "mrtd",
+                    source: { corim_id: corimId, class_id: "hypercvm/mrtd" },
+                  }),
+                  check({
+                    name: "rtmr0",
+                    source: { corim_id: other, class_id: "hypercvm/rtmr0" },
+                  }),
+                ],
+                [corimId, other],
+              ),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    expect(view.findAll("[data-test=group]")).toHaveLength(1);
+    const ids = view.findAll("[data-test=group-ref-id]");
+    expect(ids.map((item) => item.text())).toEqual([corimId, other]);
+  });
+
+  it("展开后隐藏成员摘要行", async () => {
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            layers: [
+              layer("platform", [
+                check({ name: "mrtd", source: { corim_id: corimId, class_id: "hypercvm/mrtd" } }),
+                check({
+                  name: "rtmr0",
+                  source: { corim_id: corimId, class_id: "hypercvm/rtmr0" },
+                }),
+              ]),
+            ],
+          }),
+        ],
+      }),
+    );
+
+    expect(view.get("[data-test=group-members]").text()).toBe("成员（2 项）：mrtd · rtmr0");
+
+    await view.get("[data-test=group-row]").trigger("click");
+    // 展开后成员行整行隐藏，成员名由明细表承担。
+    expect(view.find("[data-test=group-members]").exists()).toBe(false);
+    expect(view.findAll("[data-test=item-row]")).toHaveLength(2);
   });
 });
 

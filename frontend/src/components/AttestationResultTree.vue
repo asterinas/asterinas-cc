@@ -226,16 +226,12 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
       >
         <div class="layer-head">
           <h4>{{ layer.label }}</h4>
-          <span class="layer-ref" data-test="layer-ref">
-            参考值 {{ layer.corimIds.map(shortId).join(" · ") || "无" }}
-          </span>
           <span class="layer-sum">{{ layer.summary }}</span>
         </div>
 
         <div class="group-grid group-head">
           <span>分组</span>
-          <span>成员</span>
-          <span class="col-count">项数</span>
+          <span>参考值</span>
           <span class="col-result">结果</span>
         </div>
 
@@ -250,13 +246,29 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
             <span class="group-name" :title="group.label">
               <span class="caret" aria-hidden="true">▶</span>{{ group.label }}
             </span>
-            <span class="group-members" :title="group.members" data-test="group-members">
-              {{ group.members }}
+            <span class="group-ref" :title="group.corimIds.join(' · ')" data-test="group-ref">
+              <span
+                v-for="id in group.corimIds"
+                :key="id"
+                class="group-ref-id"
+                data-test="group-ref-id"
+                >{{ id }}</span
+              >
+              <span v-if="group.corimIds.length === 0" class="group-ref-id">无</span>
             </span>
-            <span class="group-count">{{ group.rows.length }}</span>
             <span class="group-result">
               <span class="pill" :data-tone="group.tone">{{ group.result }}</span>
               <small v-if="group.note" class="pill-note">{{ group.note }}</small>
+            </span>
+            <span
+              v-if="!isOpen(groupKey(hopIndex, layer.layer, group))"
+              class="group-members"
+              :title="group.members"
+              data-test="group-members"
+            >
+              成员（{{ group.rows.length }} 项）<template v-if="group.members !== ''"
+                >：{{ group.members }}</template
+              >
             </span>
           </button>
 
@@ -511,19 +523,28 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   font-weight: 600;
 }
 
-.layer-ref,
 .layer-sum {
+  margin-left: auto;
   color: var(--muted);
   font-size: 11px;
 }
 
-.layer-sum {
-  margin-left: auto;
+/* 参考值文档按分组显示在独立列里：每份一行，完整换行，不截断为省略号。 */
+.group-ref {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .group-grid {
   display: grid;
-  grid-template-columns: 22% minmax(0, 1fr) 56px 168px;
+  grid-template-columns: 26% minmax(0, 1fr) 168px;
   align-items: center;
   gap: 8px;
   padding: 9px 10px;
@@ -534,10 +555,6 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   background: #f7fafd;
   color: var(--muted);
   font-size: 11px;
-}
-
-.col-count {
-  text-align: right;
 }
 
 .col-result {
@@ -583,16 +600,15 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   transform: rotate(90deg);
 }
 
+/* 成员摘要独占一行：折叠时带成员列表，展开后只留项数。 */
 .group-members {
+  grid-column: 1 / -1;
   color: var(--muted-strong);
   font-family: var(--mono);
   font-size: 11.5px;
+  text-align: left;
   overflow-wrap: anywhere;
-}
-
-.group-count {
-  text-align: right;
-  color: var(--muted);
+  white-space: normal;
 }
 
 .group-result {
@@ -700,7 +716,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
     text-align: left;
   }
   .group-grid {
-    grid-template-columns: 28% minmax(0, 1fr) 40px 120px;
+    grid-template-columns: 30% minmax(0, 1fr) 120px;
   }
 }
 </style>

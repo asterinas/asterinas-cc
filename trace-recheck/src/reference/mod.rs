@@ -34,6 +34,24 @@ pub struct ReferenceEntry {
     pub alias_of: Option<String>,
 }
 
+/// Reference entries the attestation result never reports.
+///
+/// InfraVS produces no verification item for the VMM version or the PCR
+/// baseline, so a reference value carrying them would always be reported as a
+/// missing verification item even though nothing is wrong with the machine.
+/// Parsing keeps them; only the comparison and the reported entry count skip
+/// them, so the ignore can be removed once the upstream gap is closed.
+pub const EAR_ABSENT_BASELINE: &[(&str, &str)] =
+    &[("platform", "hypercvm"), ("host", "pcr-baseline")];
+
+/// Whether a reference entry is a known attestation-result-absent baseline item.
+#[must_use]
+pub fn is_ear_absent_baseline(layer: Layer, entry: &ReferenceEntry) -> bool {
+    EAR_ABSENT_BASELINE
+        .iter()
+        .any(|(name, measurement)| *name == layer.as_str() && *measurement == entry.meas_name)
+}
+
 /// Reference values of one layer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LayerReference {
@@ -219,10 +237,17 @@ pub fn load_references(
                 if layer.image_digest.is_none() {
                     layer.image_digest = parsed.image_digest;
                 }
+                // The reported count is the number of comparable entries, so it
+                // matches the rows the comparison produces for this document.
+                let comparable = parsed
+                    .entries
+                    .iter()
+                    .filter(|entry| !is_ear_absent_baseline(parsed.layer, entry))
+                    .count();
                 corims.push(CorimInfo {
                     corim_id: parsed.corim_id,
                     layer: parsed.layer,
-                    entries: parsed.entries.len(),
+                    entries: comparable,
                 });
             }
             Err(error) => diagnostics.push(Diagnostic::warn(
@@ -533,6 +558,141 @@ mod tests {
                 .iter()
                 .any(|item| item.code == "reference_metadata_missing")
         );
+    }
+
+    fn measurement(vendor: &str, name: &str, digest: &[u8]) -> Cbor {
+        Cbor::Array(vec![
+            Cbor::Map(vec![(
+                Cbor::Integer(Integer::from(0)),
+                Cbor::Map(vec![
+                    (Cbor::Integer(Integer::from(1)), cbor_text(vendor)),
+                    (Cbor::Integer(Integer::from(2)), cbor_text(name)),
+                ]),
+            )]),
+            Cbor::Array(vec![Cbor::Map(vec![
+                (Cbor::Integer(Integer::from(0)), cbor_text(name)),
+                (
+                    Cbor::Integer(Integer::from(1)),
+                    Cbor::Map(vec![(
+                        Cbor::Integer(Integer::from(0)),
+                        Cbor::Array(vec![Cbor::Array(vec![
+                            Cbor::Integer(Integer::from(-16)),
+                            Cbor::Bytes(digest.to_vec()),
+                        ])]),
+                    )]),
+                ),
+            ])]),
+        ])
+    }
+
+    fn signed_measurements(id: &str, triples: Vec<Cbor>) -> Vec<u8> {
+        let mid = Cbor::Map(vec![(
+            Cbor::Integer(Integer::from(4)),
+            Cbor::Map(vec![(
+                Cbor::Integer(Integer::from(0)),
+                Cbor::Array(triples),
+            )]),
+        )]);
+        let mut mid_bytes = Vec::new();
+        ciborium::into_writer(&mid, &mut mid_bytes).expect("encode mid");
+        let root = Cbor::Map(vec![
+            (Cbor::Integer(Integer::from(0)), cbor_text(id)),
+            (
+                Cbor::Integer(Integer::from(1)),
+                Cbor::Array(vec![Cbor::Bytes(mid_bytes)]),
+            ),
+        ]);
+        let mut payload = Vec::new();
+        ciborium::into_writer(&root, &mut payload).expect("encode payload");
+        coset::CoseSign1Builder::new()
+            .payload(payload)
+            .build()
+            .to_vec()
+            .expect("encode envelope")
+    }
+
+    fn entry_named(name: &str) -> ReferenceEntry {
+        ReferenceEntry {
+            corim_id: "corim-1".to_string(),
+            class_id: format!("hypercvm/{name}"),
+            meas_name: name.to_string(),
+            meas_type: MeasType::Digest,
+            digest: Some("aa".to_string()),
+            value: None,
+            min_svn: None,
+            alias_of: None,
+        }
+    }
+
+    #[test]
+    fn recognises_ear_absent_baseline() {
+        assert!(is_ear_absent_baseline(
+            Layer::Platform,
+            &entry_named("hypercvm")
+        ));
+        assert!(is_ear_absent_baseline(
+            Layer::Host,
+            &entry_named("pcr-baseline")
+        ));
+        assert!(!is_ear_absent_baseline(
+            Layer::Platform,
+            &entry_named("mrtd")
+        ));
+        assert!(!is_ear_absent_baseline(Layer::Host, &entry_named("pcr_0")));
+        // The name alone is not enough: the layer must match too.
+        assert!(!is_ear_absent_baseline(
+            Layer::Host,
+            &entry_named("hypercvm")
+        ));
+        assert!(!is_ear_absent_baseline(
+            Layer::Platform,
+            &entry_named("pcr-baseline")
+        ));
+    }
+
+    #[test]
+    fn entry_count_skips_ear_absent_baseline() {
+        let platform = signed_measurements(
+            "doc-platform",
+            vec![
+                measurement("hypercvm", "mrtd", &[0xaa; 48]),
+                measurement("hypercvm", "rtmr0", &[0xbb; 48]),
+                measurement("hypercvm", "rtmr1", &[0xcc; 48]),
+                measurement("hypercvm", "hypercvm", &[0xdd; 48]),
+            ],
+        );
+        let path = bundle_with("doc-platform", &platform);
+        let set =
+            load_references(&ReferenceSource::Bundle { path: path.clone() }, &[]).expect("load");
+        let _ = std::fs::remove_file(path);
+
+        let layer = set.layer(Layer::Platform).expect("platform");
+        assert_eq!(layer.entries.len(), 4);
+        assert_eq!(set.corims.len(), 1);
+        assert_eq!(set.corims[0].entries, 3);
+
+        let mut triples = Vec::new();
+        for index in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 13] {
+            triples.push(measurement(
+                "00000000-0000-0000-0000-000000000000",
+                &format!("pcr{index}:sm3_256"),
+                &[0x11; 32],
+            ));
+        }
+        triples.push(measurement(
+            "00000000-0000-0000-0000-000000000000",
+            "pcr-baseline",
+            &[0x22; 32],
+        ));
+        let host = signed_measurements("doc-host", triples);
+        let path = bundle_with("doc-host", &host);
+        let set =
+            load_references(&ReferenceSource::Bundle { path: path.clone() }, &[]).expect("load");
+        let _ = std::fs::remove_file(path);
+
+        let layer = set.layer(Layer::Host).expect("host");
+        assert_eq!(layer.entries.len(), 13);
+        assert_eq!(set.corims[0].entries, 12);
     }
 
     #[test]
