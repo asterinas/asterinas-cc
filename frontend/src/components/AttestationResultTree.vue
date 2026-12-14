@@ -4,6 +4,7 @@
 import { computed, ref } from "vue";
 import { CheckCircleOutlined, ExclamationCircleOutlined } from "@ant-design/icons-vue";
 import type { TraceCheckRow, TraceCheckVerdict, TraceReport } from "../tauri";
+import { formatTraceTimestamp } from "../traceTime";
 import {
   buildHopViews,
   diagnosticsOf,
@@ -16,6 +17,8 @@ import {
 const props = defineProps<{
   report?: TraceReport;
   probeNonce?: string;
+  /** 本次对比的完成时间，已按本地时区格式化；缺省表示没有可展示的时间。 */
+  comparisonTime?: string;
 }>();
 
 const hops = computed(() => buildHopViews(props.report));
@@ -119,10 +122,6 @@ function groupMerged(group: CheckGroup): boolean {
   return group.rows.every((row) => rowValues(row).merged);
 }
 
-function shortId(value: string): string {
-  return value.length <= 12 ? value : `${value.slice(0, 8)}…`;
-}
-
 function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   const parts = [`${counts.total} 项`];
   if (counts.passed > 0) parts.push(`${counts.passed} 一致`);
@@ -148,6 +147,10 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
       </div>
       <dl class="verdict-meta">
         <div>
+          <dt>对比时间</dt>
+          <dd data-test="verdict-time">{{ comparisonTime || "—" }}</dd>
+        </div>
+        <div>
           <dt>参考值来源</dt>
           <dd data-test="verdict-source">{{ report ? report.references.mode : "—" }}</dd>
         </div>
@@ -157,7 +160,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
         </div>
         <div>
           <dt>探测标识</dt>
-          <dd>{{ probeNonce ? `${probeNonce.slice(0, 12)}…` : "—" }}</dd>
+          <dd data-test="verdict-nonce">{{ probeNonce || "—" }}</dd>
         </div>
       </dl>
     </div>
@@ -214,7 +217,10 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
           {{ hopIndex + 1 }}
         </button>
         <h3 :title="hop.appName">{{ hop.appName }}</h3>
-        <span class="hop-sub">{{ hop.createdAt }} · 记录 {{ shortId(hop.attestationId) }}</span>
+        <!-- 表格外的标识一律完整展示，不截断；采集时间按本地时区展示。 -->
+        <span class="hop-sub" data-test="hop-id"
+          >{{ formatTraceTimestamp(hop.createdAt) }} · 记录 {{ hop.attestationId }}</span
+        >
         <span class="hop-counts">{{ hopSummary(hop.counts) }}</span>
       </header>
 
@@ -292,24 +298,35 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
                 <tr v-for="row in group.rows" :key="row.id" data-test="item-row">
                   <td class="item-name" :title="row.name" data-test="item-name">{{ row.name }}</td>
                   <template v-if="groupMerged(group)">
-                    <td class="item-value" :title="rowValues(row).mergedText">
-                      {{ rowValues(row).mergedText }}
+                    <!-- 表格内的哈希允许省略，但指针指向时必须弹出完整取值。 -->
+                    <td class="item-value" data-test="item-value">
+                      <a-tooltip :title="rowValues(row).mergedText">
+                        <span class="cell-value">{{ rowValues(row).mergedText }}</span>
+                      </a-tooltip>
                     </td>
                   </template>
                   <template v-else>
-                    <td class="item-value" :title="rowValues(row).observed">
-                      {{ rowValues(row).observed }}
+                    <td class="item-value" data-test="item-value">
+                      <a-tooltip :title="rowValues(row).observed">
+                        <span class="cell-value">{{ rowValues(row).observed }}</span>
+                      </a-tooltip>
                     </td>
-                    <td class="item-value" :title="rowValues(row).cluster">
-                      {{ rowValues(row).cluster }}
+                    <td class="item-value" data-test="item-value">
+                      <a-tooltip :title="rowValues(row).cluster">
+                        <span class="cell-value">{{ rowValues(row).cluster }}</span>
+                      </a-tooltip>
                     </td>
-                    <td class="item-value" :title="rowValues(row).local">
-                      <template v-if="rowValues(row).diff">
-                        <span>{{ rowValues(row).diff?.prefix }}</span>
-                        <del>{{ rowValues(row).diff?.localTail }}</del>
-                        <span>{{ rowValues(row).diff?.suffix }}</span>
-                      </template>
-                      <template v-else>{{ rowValues(row).local }}</template>
+                    <td class="item-value" data-test="item-value">
+                      <a-tooltip :title="rowValues(row).local">
+                        <span class="cell-value">
+                          <template v-if="rowValues(row).diff">
+                            <span>{{ rowValues(row).diff?.prefix }}</span>
+                            <del>{{ rowValues(row).diff?.localTail }}</del>
+                            <span>{{ rowValues(row).diff?.suffix }}</span>
+                          </template>
+                          <template v-else>{{ rowValues(row).local }}</template>
+                        </span>
+                      </a-tooltip>
                     </td>
                   </template>
                   <td class="col-result">
@@ -497,6 +514,11 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   font-size: 11px;
 }
 
+/* 表格外的标识完整展示：允许换行，不截断。 */
+.hop-sub {
+  overflow-wrap: anywhere;
+}
+
 .hop-counts {
   margin-left: auto;
 }
@@ -659,6 +681,16 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   color: #3f648f;
   font-family: var(--mono);
   font-size: 11.5px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* 表格内的长哈希在列宽不足时最多占两行并省略，悬停由 tooltip 弹出完整取值。 */
+.cell-value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   overflow-wrap: anywhere;
   white-space: normal;
 }

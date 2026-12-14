@@ -519,6 +519,82 @@ export async function traceInspectBundle(path: string): Promise<TraceBundleInfo>
   return invoke<TraceBundleInfo>("trace_inspect_bundle", { path });
 }
 
+/** 触发方式；`scheduled` 为定期对比预留。 */
+export type TraceHistoryTrigger = "manual" | "scheduled";
+/** 复核方式：重放存档证据，或用当前基线重新核验。 */
+export type TraceRecheckKind = "replay" | "current_baseline";
+
+export interface TraceHistorySummary {
+  id: number;
+  started_at_epoch_ms: number;
+  finished_at_epoch_ms: number;
+  trigger: TraceHistoryTrigger;
+  reference_mode: string;
+  reference_source: string;
+  expected_hops: number | null;
+  observed_hops: number;
+  verdict: TraceVerdict;
+  derived_from: number | null;
+  recheck_kind: TraceRecheckKind | null;
+  /** 参考值原文是否完整留存；为 false 时不能重放。 */
+  replayable: boolean;
+}
+
+export interface StoredEar {
+  attestation_id: string;
+  app_name: string;
+  created_at: string;
+  token: string;
+}
+
+export interface TraceHistoryDetail extends TraceHistorySummary {
+  nonce: string;
+  ears: StoredEar[];
+  report: TraceReport;
+}
+
+export async function traceHistoryList(offset = 0, limit = 50): Promise<TraceHistorySummary[]> {
+  return invoke<TraceHistorySummary[]>("trace_history_list", { offset, limit });
+}
+
+export async function traceHistoryTotal(): Promise<number> {
+  return invoke<number>("trace_history_total");
+}
+
+export async function traceHistoryLatest(): Promise<TraceHistorySummary | null> {
+  return invoke<TraceHistorySummary | null>("trace_history_latest");
+}
+
+export async function traceHistoryGet(id: number): Promise<TraceHistoryDetail | null> {
+  return invoke<TraceHistoryDetail | null>("trace_history_get", { id });
+}
+
+export async function traceHistoryDelete(id: number): Promise<void> {
+  return invoke<void>("trace_history_delete", { id });
+}
+
+export async function traceHistoryClear(): Promise<void> {
+  return invoke<void>("trace_history_clear");
+}
+
+export async function traceHistoryReplay(id: number): Promise<TraceReport> {
+  return invoke<TraceReport>("trace_history_replay", { id });
+}
+
+export interface TraceRecheckRequest {
+  id: number;
+  referenceMode: string;
+  bundlePath: string;
+  rvsUrl: string;
+  rvsApiKey: string;
+  tenantId: string;
+  acceptAnyCert: boolean;
+}
+
+export async function traceHistoryRecheck(request: TraceRecheckRequest): Promise<TraceReport> {
+  return invoke<TraceReport>("trace_history_recheck", { request });
+}
+
 export interface CallLogCleanupSettings {
   enabled: boolean;
   retentionDays: number;

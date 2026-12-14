@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
+import { Tooltip } from "ant-design-vue";
 import AttestationResultTree from "./AttestationResultTree.vue";
+import { formatTraceTimestamp } from "../traceTime";
 import type {
   TraceCheckRow,
   TraceCounts,
@@ -74,8 +76,11 @@ function report(overrides: Partial<TraceReport> = {}): TraceReport {
   };
 }
 
-function mountTree(value?: TraceReport, probeNonce?: string) {
-  return mount(AttestationResultTree, { props: { report: value, probeNonce } });
+function mountTree(value?: TraceReport, probeNonce?: string, comparisonTime?: string) {
+  return mount(AttestationResultTree, {
+    props: { report: value, probeNonce, comparisonTime },
+    global: { components: { "a-tooltip": Tooltip } },
+  });
 }
 
 function gpuRows(count: number): TraceCheckRow[] {
@@ -487,5 +492,59 @@ describe("AttestationResultTree 应用层", () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].text()).toContain("tng:00000000");
     expect(groups[0].get("[data-test=group-members]").text()).toContain("/usr/local/bin/tng");
+  });
+
+  it("摘要区展示对比时间，缺失时显示占位", () => {
+    const withTime = mountTree(report(), undefined, "2026/12/14 10:03:04");
+    expect(withTime.get("[data-test=verdict-time]").text()).toBe("2026/12/14 10:03:04");
+
+    const withoutTime = mountTree(report());
+    expect(withoutTime.get("[data-test=verdict-time]").text()).toBe("—");
+  });
+
+  it("表格外的标识完整展示，不使用省略号", () => {
+    const nonce = "ab".repeat(32);
+    const view = mountTree(report(), nonce);
+
+    expect(view.get("[data-test=hop-id]").text()).toContain("68d4f4de-325d-4297-b147-fe8c6f356d73");
+    expect(view.get("[data-test=verdict-nonce]").text()).toBe(nonce);
+    expect(view.get("[data-test=verdict-nonce]").text()).not.toContain("…");
+  });
+
+  it("每跳采集时间按本地时区展示", () => {
+    const view = mountTree(report());
+    const text = view.get("[data-test=hop-id]").text();
+
+    // 后端给的是 UTC 时间串，界面必须换成本地时间，且不再带 T/Z 或时区偏移。
+    expect(text).toContain(formatTraceTimestamp("2026-12-13T14:14:28+00:00"));
+    expect(text).not.toContain("2026-12-13T14:14:28");
+    expect(text).not.toContain("+00:00");
+  });
+
+  it("表格内的取值保留完整文本，悬停可弹出完整哈希", async () => {
+    const digest = "3f".repeat(32);
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            layers: [
+              layer("platform", [
+                check({
+                  name: "mrtd",
+                  claim_value: digest,
+                  cluster_expected: digest,
+                  local_expected: digest,
+                }),
+              ]),
+            ],
+          }),
+        ],
+      }),
+    );
+    await view.get("[data-test=group-row]").trigger("click");
+
+    const cell = view.get("[data-test=item-value]");
+    expect(cell.get(".cell-value").text()).toBe(digest);
+    expect(cell.html()).not.toContain("…");
   });
 });

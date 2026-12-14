@@ -3,15 +3,20 @@
 //! 探针请求由业务层发送：本模块只生成探测标识，并在响应后按标识采集证明
 //! 记录、加载参考值并输出对比报告。不涉及任何业务请求构造。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::AppHandle;
+use tauri::Manager;
 use trace_recheck::{
-    CollectOptions, CompareOptions, InfravsClient, ReferenceSource, TlsPolicy, TraceSession,
-    compare, load_references,
+    AcquiredDocuments, CollectOptions, CollectedEar, CompareOptions, InfravsClient,
+    ReferenceSource, TlsPolicy, TraceReport, TraceSession, acquire_documents, compare,
+    load_references, parse_documents, summarise_document,
 };
+
+use super::attestation_history::{self, NewReport, StoredDocument, StoredEar};
 
 /// 探测标识与可直接附加到请求的请求头。
 #[derive(Debug, Clone, Serialize)]
@@ -99,13 +104,263 @@ pub(crate) fn trace_begin() -> Result<TraceProbe, String> {
     })
 }
 
-/// 采集证明记录并与参考值对比。密集 IO 与解析在阻塞任务池中执行。
+/// 采集证明记录并与参考值对比，同时把结果与证据写入本机历史。
+///
+/// 密集 IO 与解析在阻塞任务池中执行；落库与对比在同一任务内完成，避免对比成功后
+/// 进程被关闭导致证据丢失。
 #[tauri::command]
-pub(crate) async fn trace_report(request: TraceReportRequest) -> Result<Value, String> {
-    tokio::task::spawn_blocking(move || run_report(request))
-        .await
-        .map_err(|error| format!("对比任务已中断: {error}"))?
-        .map_err(|error| error.to_string())
+pub(crate) async fn trace_report(
+    app: AppHandle,
+    request: TraceReportRequest,
+) -> Result<Value, String> {
+    let dir = app_data_dir(&app)?;
+    let started_at_epoch_ms = now_epoch_ms();
+    let (report, _) =
+        tokio::task::spawn_blocking(move || run_and_store(&dir, request, started_at_epoch_ms))
+            .await
+            .map_err(|error| format!("对比任务已中断: {error}"))??;
+    Ok(report)
+}
+
+/// 一次对比的完整产物：报告、原始 EAR 与本次使用的参考值文档原文。
+#[derive(Debug)]
+struct ComparisonOutcome {
+    report: TraceReport,
+    ears: Vec<CollectedEar>,
+    documents: Vec<StoredDocument>,
+}
+
+/// 执行一次对比并把结果与证据写入 `dir` 下的历史库。
+fn run_and_store(
+    dir: &Path,
+    request: TraceReportRequest,
+    started_at_epoch_ms: i64,
+) -> Result<(Value, i64), String> {
+    let outcome = run_report(request).map_err(|error| error.to_string())?;
+    persist_outcome(dir, outcome, started_at_epoch_ms, None, None)
+}
+
+/// 落库一次对比产物；复核产物额外记录所依据的原记录与复核方式。
+fn persist_outcome(
+    dir: &Path,
+    outcome: ComparisonOutcome,
+    started_at_epoch_ms: i64,
+    derived_from: Option<i64>,
+    recheck_kind: Option<&str>,
+) -> Result<(Value, i64), String> {
+    let finished_at_epoch_ms = now_epoch_ms();
+    let report = serde_json::to_value(&outcome.report)
+        .map_err(|error| format!("序列化对比报告失败: {error}"))?;
+    let mut record = build_record(&report, &outcome, started_at_epoch_ms, finished_at_epoch_ms)?;
+    record.derived_from = derived_from;
+    record.recheck_kind = recheck_kind.map(str::to_string);
+    let record_id = attestation_history::append(dir, &record)?;
+    Ok((report, record_id))
+}
+
+/// 复核请求：用当前启用的参考值来源复核一条历史记录。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TraceRecheckRequest {
+    pub id: i64,
+    pub reference_mode: String,
+    pub bundle_path: String,
+    pub rvs_url: String,
+    pub rvs_api_key: String,
+    pub tenant_id: String,
+    pub accept_any_cert: bool,
+}
+
+/// 用存档的参考值文档与存档 EAR 重放一次对比。
+///
+/// 重放不访问任何来源：结论若与原记录不同，说明存档或对比逻辑发生了变化。
+#[tauri::command]
+pub(crate) async fn trace_history_replay(app: AppHandle, id: i64) -> Result<Value, String> {
+    let dir = app_data_dir(&app)?;
+    let (report, _) =
+        tokio::task::spawn_blocking(move || replay_and_store(&dir, id, now_epoch_ms()))
+            .await
+            .map_err(|error| format!("重放任务已中断: {error}"))??;
+    Ok(report)
+}
+
+fn replay_and_store(dir: &Path, id: i64, started_at_epoch_ms: i64) -> Result<(Value, i64), String> {
+    let (detail, documents) = attestation_history::load_for_recheck(dir, id)?;
+    if !detail.summary.replayable {
+        return Err(format!("记录 {id} 未留存参考值原文，无法重放"));
+    }
+    let outcome = replay_outcome(&detail, documents)?;
+    persist_outcome(dir, outcome, started_at_epoch_ms, Some(id), Some("replay"))
+}
+
+/// 用当前启用的基线与存档 EAR 重新核验一条历史记录。
+#[tauri::command]
+pub(crate) async fn trace_history_recheck(
+    app: AppHandle,
+    request: TraceRecheckRequest,
+) -> Result<Value, String> {
+    let dir = app_data_dir(&app)?;
+    let (report, _) =
+        tokio::task::spawn_blocking(move || recheck_and_store(&dir, &request, now_epoch_ms()))
+            .await
+            .map_err(|error| format!("复核任务已中断: {error}"))??;
+    Ok(report)
+}
+
+fn recheck_and_store(
+    dir: &Path,
+    request: &TraceRecheckRequest,
+    started_at_epoch_ms: i64,
+) -> Result<(Value, i64), String> {
+    let (detail, _) = attestation_history::load_for_recheck(dir, request.id)?;
+    let outcome = recheck_outcome(&detail, request)?;
+    persist_outcome(
+        dir,
+        outcome,
+        started_at_epoch_ms,
+        Some(request.id),
+        Some("current_baseline"),
+    )
+}
+
+fn app_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|error| format!("取 app_data_dir 失败: {error}"))
+}
+
+fn stored_ears(detail: &attestation_history::ReportDetail) -> Vec<CollectedEar> {
+    detail
+        .ears
+        .iter()
+        .map(|ear| CollectedEar {
+            attestation_id: ear.attestation_id.clone(),
+            app_name: ear.app_name.clone(),
+            created_at: ear.created_at.clone(),
+            token: ear.token.clone(),
+        })
+        .collect()
+}
+
+fn replay_outcome(
+    detail: &attestation_history::ReportDetail,
+    documents: Vec<(String, Vec<u8>)>,
+) -> Result<ComparisonOutcome, String> {
+    let acquired = AcquiredDocuments {
+        mode: detail.summary.reference_mode.clone(),
+        source: detail.summary.reference_source.clone(),
+        tenant_id: None,
+        documents,
+    };
+    outcome_from(detail, acquired)
+}
+
+fn recheck_outcome(
+    detail: &attestation_history::ReportDetail,
+    request: &TraceRecheckRequest,
+) -> Result<ComparisonOutcome, String> {
+    let source = reference_source_for(
+        &request.reference_mode,
+        &request.bundle_path,
+        &request.rvs_url,
+        &request.rvs_api_key,
+        &request.tenant_id,
+        tls_policy(request.accept_any_cert),
+    )
+    .map_err(|error| error.to_string())?;
+    let acquired =
+        acquire_documents(&source, &stored_ears(detail)).map_err(|error| error.to_string())?;
+    outcome_from(detail, acquired)
+}
+
+fn outcome_from(
+    detail: &attestation_history::ReportDetail,
+    acquired: AcquiredDocuments,
+) -> Result<ComparisonOutcome, String> {
+    let references = parse_documents(&acquired).map_err(|error| error.to_string())?;
+    let ears = stored_ears(detail);
+    let report = compare(
+        &detail.nonce,
+        &ears,
+        &references,
+        &CompareOptions {
+            // 复核沿用原记录的期望跳数，保证覆盖度判定与原结论可比。
+            expected_hops: detail
+                .summary
+                .expected_hops
+                .and_then(|hops| usize::try_from(hops).ok()),
+            timestamp: true,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+
+    let documents = acquired
+        .documents
+        .iter()
+        .filter_map(|(id, bytes)| {
+            let summary = summarise_document(id, bytes)?;
+            Some(StoredDocument {
+                corim_id: summary.corim_id,
+                layer: summary.layer,
+                entries: summary.entries,
+                bytes: bytes.clone(),
+            })
+        })
+        .collect();
+
+    Ok(ComparisonOutcome {
+        report,
+        ears,
+        documents,
+    })
+}
+
+/// 组装历史记录。凭据只存在于请求结构中，这里逐字段取值，绝不整体序列化请求。
+fn build_record(
+    report: &Value,
+    outcome: &ComparisonOutcome,
+    started_at_epoch_ms: i64,
+    finished_at_epoch_ms: i64,
+) -> Result<NewReport, String> {
+    let verdict = report["overall"]["verdict"]
+        .as_str()
+        .unwrap_or("inconclusive")
+        .to_string();
+    let counts = serde_json::to_value(outcome.report.overall.counts)
+        .map_err(|error| format!("序列化结论计数失败: {error}"))?;
+    Ok(NewReport {
+        started_at_epoch_ms,
+        finished_at_epoch_ms,
+        trigger: "manual".to_string(),
+        nonce: outcome.report.probe.nonce.clone(),
+        reference_mode: outcome.report.references.mode.clone(),
+        reference_source: outcome.report.references.source.clone(),
+        expected_hops: outcome.report.probe.expected_hops,
+        observed_hops: outcome.report.hops.len(),
+        verdict,
+        counts,
+        ears: outcome
+            .ears
+            .iter()
+            .map(|ear| StoredEar {
+                attestation_id: ear.attestation_id.clone(),
+                app_name: ear.app_name.clone(),
+                created_at: ear.created_at.clone(),
+                token: ear.token.clone(),
+            })
+            .collect(),
+        report: report.clone(),
+        documents: outcome.documents.clone(),
+        derived_from: None,
+        recheck_kind: None,
+    })
+}
+
+fn now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or_default()
 }
 
 /// 读取并列举参考值容器内容。
@@ -117,7 +372,7 @@ pub(crate) async fn trace_inspect_bundle(path: String) -> Result<TraceBundleInfo
         .map_err(|error| error.to_string())
 }
 
-fn run_report(request: TraceReportRequest) -> Result<Value, trace_recheck::Error> {
+fn run_report(request: TraceReportRequest) -> Result<ComparisonOutcome, trace_recheck::Error> {
     let options = CollectOptions {
         poll_timeout: Duration::from_secs(request.poll_timeout_seconds.max(1)),
         poll_interval: Duration::from_millis(request.poll_interval_ms.max(100)),
@@ -129,17 +384,38 @@ fn run_report(request: TraceReportRequest) -> Result<Value, trace_recheck::Error
         .with_tls(tls);
     let ears = client.collect(&request.nonce, &options)?;
 
-    let references = load_references(&source, &ears)?;
+    // 先取原文再解析：原文是事后复核的依据，解析结果只是本次对比的输入。
+    let acquired = acquire_documents(&source, &ears)?;
+    let references = parse_documents(&acquired)?;
     let report = compare(
         &request.nonce,
         &ears,
         &references,
         &CompareOptions {
             expected_hops: request.expected_hops,
-            timestamp: false,
+            timestamp: true,
         },
     )?;
-    serde_json::to_value(&report).map_err(trace_recheck::Error::Json)
+
+    let documents = acquired
+        .documents
+        .iter()
+        .filter_map(|(id, bytes)| {
+            let summary = summarise_document(id, bytes)?;
+            Some(StoredDocument {
+                corim_id: summary.corim_id,
+                layer: summary.layer,
+                entries: summary.entries,
+                bytes: bytes.clone(),
+            })
+        })
+        .collect();
+
+    Ok(ComparisonOutcome {
+        report,
+        ears,
+        documents,
+    })
 }
 
 fn run_inspect(path: String) -> Result<TraceBundleInfo, trace_recheck::Error> {
@@ -176,26 +452,44 @@ fn reference_source(
     request: &TraceReportRequest,
     tls: TlsPolicy,
 ) -> Result<ReferenceSource, trace_recheck::Error> {
-    if request.reference_mode == "rvs" {
-        if request.rvs_url.trim().is_empty() {
+    reference_source_for(
+        &request.reference_mode,
+        &request.bundle_path,
+        &request.rvs_url,
+        &request.rvs_api_key,
+        &request.tenant_id,
+        tls,
+    )
+}
+
+fn reference_source_for(
+    reference_mode: &str,
+    bundle_path: &str,
+    rvs_url: &str,
+    rvs_api_key: &str,
+    tenant_id: &str,
+    tls: TlsPolicy,
+) -> Result<ReferenceSource, trace_recheck::Error> {
+    if reference_mode == "rvs" {
+        if rvs_url.trim().is_empty() {
             return Err(trace_recheck::Error::InvalidResponse(
                 "参考值服务地址为空".to_string(),
             ));
         }
         return Ok(ReferenceSource::Rvs {
-            base_url: request.rvs_url.trim().to_string(),
-            tenant_id: request.tenant_id.trim().to_string(),
-            api_key: Some(request.rvs_api_key.clone()).filter(|key| !key.trim().is_empty()),
+            base_url: rvs_url.trim().to_string(),
+            tenant_id: tenant_id.trim().to_string(),
+            api_key: Some(rvs_api_key.to_string()).filter(|key| !key.trim().is_empty()),
             tls,
         });
     }
-    if request.bundle_path.trim().is_empty() {
+    if bundle_path.trim().is_empty() {
         return Err(trace_recheck::Error::InvalidResponse(
             "参考值容器路径为空".to_string(),
         ));
     }
     Ok(ReferenceSource::Bundle {
-        path: PathBuf::from(request.bundle_path.trim()),
+        path: PathBuf::from(bundle_path.trim()),
     })
 }
 
@@ -387,6 +681,38 @@ mod tests {
         }
     }
 
+    /// 应用数据目录替身：历史库落在其中的 `attestation_history.sqlite3`。
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("attestation-command-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("create data dir");
+            Self(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn database(&self) -> PathBuf {
+            attestation_history::database_path(&self.0)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn history_summaries(dir: &TempDir) -> Vec<attestation_history::ReportSummary> {
+        let conn = attestation_history::open_database(&dir.database()).expect("open history");
+        attestation_history::list(&conn, 0, attestation_history::MAX_RECORDS).expect("list")
+    }
+
     fn request(reference_mode: &str) -> TraceReportRequest {
         TraceReportRequest {
             nonce: "ab".repeat(32),
@@ -469,9 +795,7 @@ mod tests {
         assert!(!info.verified);
     }
 
-    #[tokio::test]
-    async fn reports_a_full_comparison_without_leaking_credentials() {
-        let bundle = TempPath(reference_bundle(1));
+    fn full_comparison_request(bundle: &TempPath) -> TraceReportRequest {
         let base_url = serve_infravs(ear_for(&fixture_digest_hex(0)));
         let mut request = request("bundle");
         request.infravs_url = base_url;
@@ -479,18 +803,207 @@ mod tests {
         request.expected_hops = Some(1);
         request.poll_timeout_seconds = 2;
         request.poll_interval_ms = 10;
+        request
+    }
 
-        let report = trace_report(request).await.expect("report");
+    #[test]
+    fn reports_a_full_comparison_without_leaking_credentials() {
+        let bundle = TempPath(reference_bundle(1));
+        let dir = TempDir::new("full-comparison");
+        let request = full_comparison_request(&bundle);
+
+        let (report, record_id) =
+            run_and_store(dir.path(), request, now_epoch_ms()).expect("report");
         let text = report.to_string();
 
         assert!(text.contains("mrtd"), "报告应包含度量项：{text}");
         assert!(text.contains("tng-trace-report/v1"), "报告应带 schema 标识");
+        assert!(
+            report.get("generated_at").is_some(),
+            "GUI 报告应携带生成时间"
+        );
         assert!(
             !text.contains("super-secret-key"),
             "报告不得回显 InfraVS 凭据"
         );
         assert!(!text.contains("rvs-secret"), "报告不得回显 RVS 凭据");
         assert!(!text.contains("\"tenant\""), "报告不得回显租户标识");
+
+        let rows = history_summaries(&dir);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, record_id);
+        assert_eq!(rows[0].trigger, "manual");
+        assert_eq!(rows[0].observed_hops, 1);
+        assert!(rows[0].finished_at_epoch_ms >= rows[0].started_at_epoch_ms);
+    }
+
+    #[test]
+    fn history_keeps_the_evidence_and_never_the_credentials() {
+        let bundle = TempPath(reference_bundle(1));
+        let dir = TempDir::new("evidence");
+        let request = full_comparison_request(&bundle);
+        let (report, record_id) =
+            run_and_store(dir.path(), request, now_epoch_ms()).expect("report");
+
+        let conn = attestation_history::open_database(&dir.database()).expect("open history");
+        let detail = attestation_history::get(&conn, record_id)
+            .expect("get")
+            .expect("record");
+        assert_eq!(detail.ears.len(), 1);
+        assert_eq!(detail.report["schema"], report["schema"]);
+        assert_eq!(
+            detail.nonce,
+            report["probe"]["nonce"].as_str().expect("nonce")
+        );
+        assert!(detail.summary.replayable, "参考值原文应已留存");
+        let documents = attestation_history::documents(&conn, record_id).expect("documents");
+        assert_eq!(documents.len(), 1);
+        drop(conn);
+
+        // 证据只含 EAR、CoRIM 原文与报告；请求里的凭据绝不能出现在库文件里。
+        let raw = std::fs::read(dir.database()).expect("read database");
+        let text = String::from_utf8_lossy(&raw);
+        assert!(
+            !text.contains("super-secret-key"),
+            "库文件不得含 InfraVS 凭据"
+        );
+        assert!(!text.contains("rvs-secret"), "库文件不得含 RVS 凭据");
+    }
+
+    #[test]
+    fn each_comparison_appends_a_newer_record() {
+        let first_bundle = TempPath(reference_bundle(1));
+        let second_bundle = TempPath(reference_bundle(1));
+        let dir = TempDir::new("append");
+
+        let first = full_comparison_request(&first_bundle);
+        let (_, first_id) = run_and_store(dir.path(), first, now_epoch_ms()).expect("first");
+        let second = full_comparison_request(&second_bundle);
+        let (_, second_id) =
+            run_and_store(dir.path(), second, now_epoch_ms() + 5_000).expect("second");
+
+        let rows = history_summaries(&dir);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, second_id, "最新记录排在前面");
+        assert_eq!(rows[1].id, first_id);
+        assert!(rows[0].finished_at_epoch_ms > rows[1].finished_at_epoch_ms);
+        let conn = attestation_history::open_database(&dir.database()).expect("open history");
+        let latest = attestation_history::latest(&conn)
+            .expect("latest")
+            .expect("record");
+        assert_eq!(latest.id, second_id);
+    }
+
+    fn recheck_request(id: i64, bundle: &TempPath) -> TraceRecheckRequest {
+        TraceRecheckRequest {
+            id,
+            reference_mode: "bundle".to_string(),
+            bundle_path: bundle.as_ref().to_string_lossy().to_string(),
+            rvs_url: String::new(),
+            rvs_api_key: "rvs-secret".to_string(),
+            tenant_id: "tenant".to_string(),
+            accept_any_cert: false,
+        }
+    }
+
+    #[test]
+    fn replaying_archived_evidence_matches_the_original() {
+        let bundle = TempPath(reference_bundle(1));
+        let dir = TempDir::new("replay");
+        let (original, original_id) =
+            run_and_store(dir.path(), full_comparison_request(&bundle), now_epoch_ms())
+                .expect("run");
+
+        let (replayed, replayed_id) =
+            replay_and_store(dir.path(), original_id, now_epoch_ms() + 1_000).expect("replay");
+
+        assert_eq!(replayed["overall"], original["overall"]);
+        assert_eq!(replayed["coverage"], original["coverage"]);
+
+        let conn = attestation_history::open_database(&dir.database()).expect("open history");
+        let first = attestation_history::get(&conn, original_id)
+            .expect("get")
+            .expect("record");
+        assert_eq!(first.summary.derived_from, None, "原记录不得被修改");
+        assert_eq!(first.summary.recheck_kind, None);
+        let second = attestation_history::get(&conn, replayed_id)
+            .expect("get")
+            .expect("record");
+        assert_eq!(second.summary.derived_from, Some(original_id));
+        assert_eq!(second.summary.recheck_kind.as_deref(), Some("replay"));
+        assert_eq!(attestation_history::total(&conn).expect("total"), 2);
+    }
+
+    #[test]
+    fn rechecking_with_another_baseline_keeps_both_records() {
+        let original_bundle = TempPath(reference_bundle(1));
+        let other_bundle = TempPath(reference_bundle(2));
+        let dir = TempDir::new("recheck");
+        let (original, original_id) = run_and_store(
+            dir.path(),
+            full_comparison_request(&original_bundle),
+            now_epoch_ms(),
+        )
+        .expect("run");
+        assert_eq!(original["overall"]["verdict"], "pass");
+
+        let request = recheck_request(original_id, &other_bundle);
+        let (rechecked, rechecked_id) =
+            recheck_and_store(dir.path(), &request, now_epoch_ms() + 1_000).expect("recheck");
+        assert_ne!(
+            rechecked["overall"]["verdict"], original["overall"]["verdict"],
+            "换了基线后结论必须不同"
+        );
+
+        let conn = attestation_history::open_database(&dir.database()).expect("open history");
+        let first = attestation_history::get(&conn, original_id)
+            .expect("get")
+            .expect("record");
+        assert_eq!(first.summary.verdict, "pass", "复核不得覆盖原记录结论");
+        let second = attestation_history::get(&conn, rechecked_id)
+            .expect("get")
+            .expect("record");
+        assert_eq!(second.summary.derived_from, Some(original_id));
+        assert_eq!(
+            second.summary.recheck_kind.as_deref(),
+            Some("current_baseline")
+        );
+        assert_ne!(second.summary.verdict, first.summary.verdict);
+    }
+
+    #[test]
+    fn replay_refuses_records_without_archived_documents() {
+        let dir = TempDir::new("no-archive");
+        let oversized = StoredDocument {
+            corim_id: "doc-large".to_string(),
+            layer: "platform".to_string(),
+            entries: 1,
+            bytes: vec![0xcd; attestation_history::MAX_DOCUMENT_BYTES + 1],
+        };
+        let record = NewReport {
+            started_at_epoch_ms: 1_000,
+            finished_at_epoch_ms: 2_000,
+            trigger: "manual".to_string(),
+            nonce: "ab".repeat(32),
+            reference_mode: "bundle".to_string(),
+            reference_source: "/tmp/reference-bundle.tar.gz".to_string(),
+            expected_hops: Some(1),
+            observed_hops: 1,
+            verdict: "pass".to_string(),
+            counts: serde_json::json!({"total": 1, "passed": 1}),
+            ears: Vec::new(),
+            report: serde_json::json!({"schema": "tng-trace-report/v1"}),
+            documents: vec![oversized],
+            derived_from: None,
+            recheck_kind: None,
+        };
+        let id = attestation_history::append(dir.path(), &record).expect("append");
+
+        let error = replay_and_store(dir.path(), id, now_epoch_ms()).expect_err("not replayable");
+        assert!(error.contains("未留存参考值原文"), "unexpected: {error}");
+
+        let conn = attestation_history::open_database(&dir.database()).expect("open history");
+        assert_eq!(attestation_history::total(&conn).expect("total"), 1);
     }
 
     #[tokio::test]

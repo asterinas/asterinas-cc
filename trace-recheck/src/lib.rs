@@ -43,7 +43,9 @@ pub use error::Error;
 pub use infravs::{CollectOptions, CollectedEar, InfravsClient};
 pub use nonce::{TRACE_HEADER, TraceHeader, TraceSession};
 pub use reference::{
-    LayerReference, ReferenceEntry, ReferenceSet, ReferenceSource, load_references,
+    AcquiredDocuments, DocumentSummary, LayerReference, ReferenceEntry, ReferenceSet,
+    ReferenceSource, acquire_documents, document_digest, load_references, parse_documents,
+    summarise_document,
 };
 pub use report::{
     CheckRow, CheckVerdict, CorimInfo, Counts, Coverage, Diagnostic, DiagnosticLevel, HopReport,

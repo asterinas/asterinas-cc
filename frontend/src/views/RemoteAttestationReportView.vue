@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { ArrowRightOutlined, ClockCircleOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import AttestationResultTree from "../components/AttestationResultTree.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import { hasServerAttestation } from "../ingressState";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
+import { useAttestationReport } from "../composables/useAttestationReport";
+import { useModelDiscovery } from "../composables/useModelDiscovery";
+import { formatTraceTime } from "../traceTime";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { isTraceRecheckReady } from "../traceRecheckConfig";
 import {
@@ -16,16 +19,25 @@ import {
   proxyEndpoint,
   traceBegin,
   traceInspectBundle,
+  traceHistoryClear,
+  traceHistoryDelete,
+  traceHistoryGet,
+  traceHistoryLatest,
+  traceHistoryList,
+  traceHistoryRecheck,
+  traceHistoryReplay,
+  traceHistoryTotal,
   traceProbe,
   traceReport,
   type TraceBundleInfo,
+  type TraceHistoryDetail,
+  type TraceHistorySummary,
   type TraceLayer,
-  type TraceProbe,
-  type TraceReport,
 } from "../tauri";
 
 const { apiKey, model } = useInferenceConfig();
 const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
+const { report, summary, nonce, setLatest, restoreLatest } = useAttestationReport();
 
 type Panel = "schedule" | "baseline" | "import" | "snapshot";
 const activeTab = ref<"latest" | "history">("latest");
@@ -39,8 +51,6 @@ const snapshotError = ref(false);
 
 const running = ref(false);
 const runError = ref<string>();
-const report = ref<TraceReport>();
-const probe = ref<TraceProbe>();
 const bundleInfo = ref<TraceBundleInfo>();
 const bundleError = ref<string>();
 const importing = ref(false);
@@ -66,21 +76,64 @@ const snapshotStatus = computed(() => {
   return "尚未获取 TNG 证明快照";
 });
 
+const { modelDiscoveryState, refreshModels, retryModelDiscovery } = useModelDiscovery();
+
 const traceReady = computed(() => isTraceRecheckReady(traceRecheck.value));
 /** 探针由业务层发出，必须已有可用模型与业务凭据，否则请求会被反代判为无效身份。 */
 const probeReady = computed(() => model.value.trim() !== "" && apiKey.value.trim() !== "");
 const canCompare = computed(() => traceReady.value && probeReady.value);
+/** 发现失败或空清单时给出重试入口，不必切到推理页。 */
+const canRetryDiscovery = computed(
+  () => modelDiscoveryState.value === "failed" || modelDiscoveryState.value === "loaded-empty",
+);
 const compareBlockedReason = computed(() => {
   if (!traceReady.value) return "请先在「设置」中启用全链路远程证明并填写服务地址";
-  if (!probeReady.value) return "请先在「密态推理调试」页选择模型并填写 API Key";
+  if (modelDiscoveryState.value === "loading") return "正在加载模型清单…";
+  if (modelDiscoveryState.value === "failed") return "模型清单加载失败，请检查入口配置后重试";
+  if (modelDiscoveryState.value === "loaded-empty") return "未检测到密态模型";
+  if (model.value.trim() === "") return "请选择一个模型后再发起对比";
+  if (apiKey.value.trim() === "") return "请先在「设置」的密态推理卡填写 API Key";
   return "";
 });
+
+/** 报告页自己完成模型发现：不再要求用户先访问密态推理调试页。 */
+async function discoverModels() {
+  await refreshModels({
+    onError: () => {
+      // 失败状态已由 modelDiscoveryState 呈现在页面内，这里不重复弹提示。
+    },
+  });
+}
+
+let discoveryTimer: number | undefined;
 const corims = computed(() => report.value?.references.corims ?? bundleInfo.value?.corims ?? []);
 
 const referenceSourceText = computed(() => {
   const references = report.value?.references;
   if (!references) return "尚未加载参考值";
   return `${references.mode} · ${references.source}`;
+});
+
+/**
+ * 最新对比的时间：完成时间来自存档记录，报告生成时间来自报告本身。
+ * 两者都按本地时区展示；没有结果时不产生任何时间文本。
+ */
+/** 最新对比摘要里的对比时间；没有存档记录时留空，由组件显示占位。 */
+const latestComparisonTime = computed(() =>
+  summary.value ? formatTraceTime(summary.value.finished_at_epoch_ms) : "",
+);
+
+const reportTimeText = computed(() => {
+  if (!report.value) return "";
+  const parts: string[] = [];
+  const finishedAt = summary.value?.finished_at_epoch_ms;
+  if (finishedAt !== undefined) parts.push(`完成时间 ${formatTraceTime(finishedAt)}`);
+  const generatedAt = report.value.generated_at;
+  if (generatedAt) {
+    const parsed = Date.parse(generatedAt);
+    if (!Number.isNaN(parsed)) parts.push(`报告生成时间 ${formatTraceTime(parsed)}`);
+  }
+  return parts.join(" · ");
 });
 
 function buildRequest(nonce: string) {
@@ -112,7 +165,6 @@ async function runComparison() {
   runError.value = undefined;
   try {
     const started = await traceBegin();
-    probe.value = started;
     const port = (await proxyEndpoint())?.[0]?.port;
     if (port === undefined) throw new Error("网关对外端口未就绪，无法发送探测请求");
     await traceProbe({
@@ -122,7 +174,15 @@ async function runComparison() {
       headerName: started.header_name,
       headerValue: started.header_value,
     });
-    report.value = await traceReport(buildRequest(started.nonce));
+    const nextReport = await traceReport(buildRequest(started.nonce));
+    // 记录由后端在对比成功时写入；摘要只用于展示完成时间，读不到也不影响结果。
+    let record: TraceHistorySummary | undefined;
+    try {
+      record = (await traceHistoryLatest()) ?? undefined;
+    } catch {
+      record = undefined;
+    }
+    setLatest({ report: nextReport, summary: record, nonce: started.nonce });
   } catch (error) {
     runError.value =
       typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
@@ -157,6 +217,146 @@ async function exportReport() {
   await exportRemoteAttestationReport(path, report.value);
 }
 
+/** 历史记录每页条数；与后端上限无关，只影响一次读取多少行。 */
+const HISTORY_PAGE_SIZE = 20;
+const historyRows = ref<TraceHistorySummary[]>([]);
+const historyTotal = ref(0);
+const historyOffset = ref(0);
+const historyLoading = ref(false);
+const historyError = ref<string>();
+const historyNotice = ref<string>();
+const historyDetail = ref<TraceHistoryDetail>();
+const historyDetailOpen = ref(false);
+const historyDetailError = ref<string>();
+const historyDetailLoading = ref(false);
+const pendingRemoval = ref<number | "all">();
+const rechecking = ref(false);
+
+const verdictLabels: Record<string, string> = {
+  pass: "通过",
+  fail: "不一致",
+  incomplete: "不完整",
+  inconclusive: "无法判定",
+};
+const triggerLabels: Record<string, string> = { manual: "手动", scheduled: "定期" };
+const recheckKindLabels: Record<string, string> = {
+  replay: "重放",
+  current_baseline: "当前基线复核",
+};
+
+function errorText(error: unknown): string {
+  return typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+}
+
+function selectTab(tab: "latest" | "history") {
+  activeTab.value = tab;
+  if (tab === "history") void loadHistory(0);
+}
+
+async function loadHistory(offset: number) {
+  if (historyLoading.value) return;
+  historyLoading.value = true;
+  historyError.value = undefined;
+  try {
+    const [rows, total] = await Promise.all([
+      traceHistoryList(offset, HISTORY_PAGE_SIZE),
+      traceHistoryTotal(),
+    ]);
+    historyRows.value = Array.isArray(rows) ? rows : [];
+    historyTotal.value = typeof total === "number" ? total : historyRows.value.length;
+    historyOffset.value = offset;
+  } catch (error) {
+    // 读取失败必须显式报错，不能显示成「暂无对比记录」。
+    historyError.value = errorText(error);
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+async function openHistoryDetail(id: number) {
+  historyDetailOpen.value = true;
+  historyDetailLoading.value = true;
+  historyDetailError.value = undefined;
+  historyDetail.value = undefined;
+  try {
+    const detail = await traceHistoryGet(id);
+    if (!detail) throw new Error(`证明记录不存在: ${id}`);
+    historyDetail.value = detail;
+  } catch (error) {
+    historyDetailError.value = errorText(error);
+  } finally {
+    historyDetailLoading.value = false;
+  }
+}
+
+function closeHistoryDetail() {
+  historyDetailOpen.value = false;
+  historyDetail.value = undefined;
+  historyDetailError.value = undefined;
+}
+
+async function exportHistoryReport() {
+  const detail = historyDetail.value;
+  if (!detail) return;
+  const path = await pickRemoteAttestationReportPath();
+  if (!path) return;
+  await exportRemoteAttestationReport(path, detail.report);
+}
+
+async function replayHistory() {
+  const detail = historyDetail.value;
+  if (!detail || rechecking.value) return;
+  rechecking.value = true;
+  historyDetailError.value = undefined;
+  try {
+    await traceHistoryReplay(detail.id);
+    historyNotice.value = "已重放存档证据，新记录已加入历史";
+    await loadHistory(0);
+  } catch (error) {
+    historyDetailError.value = errorText(error);
+  } finally {
+    rechecking.value = false;
+  }
+}
+
+async function recheckHistory() {
+  const detail = historyDetail.value;
+  if (!detail || rechecking.value) return;
+  rechecking.value = true;
+  historyDetailError.value = undefined;
+  try {
+    await traceHistoryRecheck({
+      id: detail.id,
+      referenceMode: traceRecheck.value.referenceMode,
+      bundlePath: traceRecheck.value.bundlePath,
+      rvsUrl: traceRecheck.value.rvsUrl,
+      rvsApiKey: traceRecheck.value.rvsApiKey,
+      tenantId: traceRecheck.value.tenantId,
+      acceptAnyCert: traceRecheck.value.acceptAnyCert,
+    });
+    historyNotice.value = "已用当前基线复核，新记录已加入历史";
+    await loadHistory(0);
+  } catch (error) {
+    historyDetailError.value = errorText(error);
+  } finally {
+    rechecking.value = false;
+  }
+}
+
+async function confirmRemoval() {
+  const target = pendingRemoval.value;
+  pendingRemoval.value = undefined;
+  if (target === undefined) return;
+  try {
+    if (target === "all") await traceHistoryClear();
+    else await traceHistoryDelete(target);
+    if (target === "all" || historyDetail.value?.id === target) closeHistoryDetail();
+    await loadHistory(0);
+  } catch (error) {
+    historyError.value = errorText(error);
+  }
+}
+
 async function refreshSnapshot() {
   if (loading.value) return;
   loading.value = true;
@@ -185,7 +385,19 @@ function closePanel() {
   scheduleInterval.value = "30";
 }
 
-onMounted(refreshSnapshot);
+onMounted(() => {
+  // 进入本页即完成模型发现，与推理页共用同一份清单与选中模型。
+  void discoverModels();
+  // 空清单或失败时按与推理页相同的节流继续重试；页面卸载即停。
+  discoveryTimer = window.setInterval(retryModelDiscovery, 2_000);
+  // 有存档时恢复最新一条；内存里已有结果则保持不动（切页不丢）。
+  void restoreLatest();
+  void refreshSnapshot();
+});
+
+onBeforeUnmount(() => {
+  if (discoveryTimer !== undefined) window.clearInterval(discoveryTimer);
+});
 </script>
 
 <template>
@@ -211,6 +423,15 @@ onMounted(refreshSnapshot);
 
     <p v-if="compareBlockedReason" class="compare-hint" data-test="compare-hint">
       {{ compareBlockedReason }}
+      <button
+        v-if="canRetryDiscovery"
+        type="button"
+        class="report-link"
+        data-test="retry-discovery"
+        @click="discoverModels"
+      >
+        重新加载模型
+      </button>
     </p>
 
     <section class="report-workspace" aria-label="远程证明报告工作区">
@@ -254,14 +475,14 @@ onMounted(refreshSnapshot);
       </section>
 
       <div class="report-tabs" role="group" aria-label="对比记录">
-        <button type="button" :aria-pressed="activeTab === 'latest'" @click="activeTab = 'latest'">
+        <button type="button" :aria-pressed="activeTab === 'latest'" @click="selectTab('latest')">
           最新对比
         </button>
         <button
           type="button"
           data-test="report-history"
           :aria-pressed="activeTab === 'history'"
-          @click="activeTab = 'history'"
+          @click="selectTab('history')"
         >
           历史记录
         </button>
@@ -276,7 +497,11 @@ onMounted(refreshSnapshot);
           <a-button size="small" data-test="retry-run" @click="runComparison">重试</a-button>
         </div>
 
-        <attestation-result-tree :report="report" :probe-nonce="probe?.nonce" />
+        <attestation-result-tree
+          :report="report"
+          :probe-nonce="nonce"
+          :comparison-time="latestComparisonTime"
+        />
 
         <div class="report-sources">
           <div class="report-source">
@@ -301,7 +526,7 @@ onMounted(refreshSnapshot);
               </button>
             </div>
             <p>{{ report ? `共 ${report.hops.length} 条证明记录` : "尚无对比报告" }}</p>
-            <small>报告标识 — · 签发时间 —</small>
+            <small v-if="reportTimeText" data-test="report-time">{{ reportTimeText }}</small>
           </div>
           <div class="snapshot-row">
             <div>
@@ -322,7 +547,30 @@ onMounted(refreshSnapshot);
       </section>
 
       <section v-else class="report-history" aria-label="历史记录">
-        <h2>对比记录</h2>
+        <div class="history-heading">
+          <h2>对比记录</h2>
+          <div class="history-actions">
+            <a-button
+              size="small"
+              :loading="historyLoading"
+              data-test="history-refresh"
+              @click="loadHistory(historyOffset)"
+              >刷新</a-button
+            >
+            <a-button
+              size="small"
+              danger
+              :disabled="historyTotal === 0"
+              data-test="history-clear"
+              @click="pendingRemoval = 'all'"
+              >清空历史</a-button
+            >
+          </div>
+        </div>
+        <p v-if="historyNotice" class="result-note" data-test="history-notice">
+          {{ historyNotice }}
+        </p>
+        <p v-if="historyError" class="run-error" data-test="history-error">{{ historyError }}</p>
         <table class="report-table" aria-label="历史记录">
           <thead>
             <tr>
@@ -335,11 +583,65 @@ onMounted(refreshSnapshot);
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <td colspan="6" class="history-empty">暂无对比记录</td>
+            <tr v-for="row in historyRows" :key="row.id" data-test="history-row">
+              <td>{{ formatTraceTime(row.finished_at_epoch_ms) }}</td>
+              <td>{{ row.reference_mode }}</td>
+              <td>{{ triggerLabels[row.trigger] ?? row.trigger }}</td>
+              <td>{{ row.reference_source }}</td>
+              <td>
+                {{ verdictLabels[row.verdict] ?? row.verdict }}
+                <small v-if="row.recheck_kind" data-test="history-recheck-kind">
+                  （{{ recheckKindLabels[row.recheck_kind] }} #{{ row.derived_from }}）
+                </small>
+              </td>
+              <td class="history-ops">
+                <button
+                  type="button"
+                  class="report-link"
+                  data-test="history-open"
+                  @click="openHistoryDetail(row.id)"
+                >
+                  查看
+                </button>
+                <button
+                  type="button"
+                  class="report-link"
+                  data-test="history-delete"
+                  @click="pendingRemoval = row.id"
+                >
+                  删除
+                </button>
+              </td>
+            </tr>
+            <tr v-if="historyRows.length === 0 && !historyError">
+              <td colspan="6" class="history-empty">
+                {{ historyLoading ? "正在读取对比记录…" : "暂无对比记录" }}
+              </td>
             </tr>
           </tbody>
         </table>
+        <div v-if="historyTotal > HISTORY_PAGE_SIZE" class="history-pager">
+          <a-button
+            size="small"
+            :disabled="historyOffset === 0"
+            data-test="history-prev"
+            @click="loadHistory(Math.max(0, historyOffset - HISTORY_PAGE_SIZE))"
+            >上一页</a-button
+          >
+          <span>
+            {{ historyOffset + 1 }}–{{
+              Math.min(historyOffset + HISTORY_PAGE_SIZE, historyTotal)
+            }}
+            / {{ historyTotal }}
+          </span>
+          <a-button
+            size="small"
+            :disabled="historyOffset + HISTORY_PAGE_SIZE >= historyTotal"
+            data-test="history-next"
+            @click="loadHistory(historyOffset + HISTORY_PAGE_SIZE)"
+            >下一页</a-button
+          >
+        </div>
       </section>
     </section>
 
@@ -457,6 +759,101 @@ onMounted(refreshSnapshot);
           </template>
         </div>
       </template>
+    </a-modal>
+
+    <a-modal
+      :open="historyDetailOpen"
+      title="对比记录详情"
+      :get-container="false"
+      :width="940"
+      :footer="null"
+      wrap-class-name="report-modal"
+      @cancel="closeHistoryDetail"
+    >
+      <p v-if="historyDetailLoading" class="panel-note">正在读取对比记录…</p>
+      <p v-else-if="historyDetailError" class="run-error" data-test="history-detail-error">
+        {{ historyDetailError }}
+      </p>
+      <template v-else-if="historyDetail">
+        <dl class="history-detail-meta">
+          <div>
+            <dt>开始时间</dt>
+            <dd data-test="detail-started">
+              {{ formatTraceTime(historyDetail.started_at_epoch_ms) }}
+            </dd>
+          </div>
+          <div>
+            <dt>完成时间</dt>
+            <dd data-test="detail-finished">
+              {{ formatTraceTime(historyDetail.finished_at_epoch_ms) }}
+            </dd>
+          </div>
+          <div>
+            <dt>核验模式</dt>
+            <dd>{{ historyDetail.reference_mode }}</dd>
+          </div>
+          <div>
+            <dt>基线版本</dt>
+            <dd>{{ historyDetail.reference_source }}</dd>
+          </div>
+          <div v-if="historyDetail.recheck_kind">
+            <dt>复核方式</dt>
+            <dd>
+              {{ recheckKindLabels[historyDetail.recheck_kind] }}（原记录 #{{
+                historyDetail.derived_from
+              }}）
+            </dd>
+          </div>
+        </dl>
+        <div class="history-detail-actions">
+          <a-button size="small" data-test="detail-export" @click="exportHistoryReport"
+            >导出报告</a-button
+          >
+          <a-button
+            size="small"
+            :loading="rechecking"
+            :disabled="!historyDetail.replayable"
+            data-test="detail-replay"
+            @click="replayHistory"
+            >重放</a-button
+          >
+          <a-button
+            size="small"
+            :loading="rechecking"
+            data-test="detail-recheck"
+            @click="recheckHistory"
+            >用当前基线复核</a-button
+          >
+        </div>
+        <p v-if="!historyDetail.replayable" class="result-note" data-test="detail-not-replayable">
+          该记录未留存参考值原文，无法重放；仍可用当前基线复核。
+        </p>
+        <attestation-result-tree
+          :report="historyDetail.report"
+          :probe-nonce="historyDetail.nonce"
+          :comparison-time="formatTraceTime(historyDetail.finished_at_epoch_ms)"
+        />
+      </template>
+    </a-modal>
+
+    <a-modal
+      :open="pendingRemoval !== undefined"
+      :title="pendingRemoval === 'all' ? '清空历史记录' : '删除对比记录'"
+      :get-container="false"
+      :width="420"
+      ok-text="确认"
+      cancel-text="取消"
+      wrap-class-name="report-modal"
+      @ok="confirmRemoval"
+      @cancel="pendingRemoval = undefined"
+    >
+      <p data-test="history-confirm-text">
+        {{
+          pendingRemoval === "all"
+            ? "将删除全部对比记录与不再被引用的参考值原文，且无法恢复。"
+            : "该记录与其独有的参考值原文将被删除，且无法恢复。"
+        }}
+      </p>
     </a-modal>
   </div>
 </template>
@@ -736,6 +1133,58 @@ onMounted(refreshSnapshot);
   margin: 0 0 9px;
   font-size: 12px;
   font-weight: 500;
+}
+
+.history-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.history-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.history-ops {
+  display: flex;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.history-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 10px;
+  color: var(--report-muted);
+  font-size: 12px;
+}
+
+.history-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px 18px;
+  margin: 0 0 12px;
+}
+
+.history-detail-meta dt {
+  color: var(--report-muted);
+  font-size: 11px;
+}
+
+.history-detail-meta dd {
+  margin: 2px 0 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.history-detail-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
 .report-table {
