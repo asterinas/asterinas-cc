@@ -9,11 +9,10 @@ import { isRemoteConfigured } from "../formspec";
 import { deriveIngressInfo } from "../ingressState";
 import { deriveGatewayStateViews } from "../ingressStateViews";
 import IngressStateCard from "../components/IngressStateCard.vue";
-import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import IngressInfoCard from "../components/IngressInfoCard.vue";
 
 const { serializeCurrent, model, rvsApiKey } = useTngConfig();
-const { statusReport, outputLines, states, tngRunning, pollError, ingressKeys } = useIngressState();
+const { statusReport, outputLines, states, tngRunning, pollError } = useIngressState();
 const gatewayViews = computed(() => deriveGatewayStateViews(states.value));
 const launching = ref(false);
 
@@ -193,9 +192,6 @@ async function onToggle() {
         :state-text="gatewayViews.remoteProof.stateText"
         :subtitle="gatewayViews.remoteProof.subtitle"
       >
-        <template #actions>
-          <RemoteReportExportAction :report="ingressKeys" />
-        </template>
       </IngressStateCard>
     </div>
 

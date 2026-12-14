@@ -27,6 +27,7 @@ import {
   Switch,
 } from "ant-design-vue";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
+import { resetModelDiscovery } from "../composables/useModelDiscovery";
 import type { InferenceMessage } from "../tauri";
 import InferenceView from "./InferenceView.vue";
 
@@ -286,7 +287,8 @@ describe("InferenceView", () => {
     const inference = useInferenceConfig();
     inference.initializeApiKey("test-key");
     inference.failModelDiscovery();
-    // 共享会话与运行模式是模块级进程状态：每个用例都从干净状态开始。
+    // 模型发现与共享会话都是模块级进程状态：每个用例都从干净状态开始。
+    resetModelDiscovery();
     inference.newSession();
     inference.selectRunMode("chat");
     tauriMocks.proxyEndpoint.mockReset().mockResolvedValue([{ port: 18080 }]);

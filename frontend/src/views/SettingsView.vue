@@ -31,7 +31,6 @@ import {
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
 import IngressStateCard from "../components/IngressStateCard.vue";
-import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useIngressState } from "../composables/useIngressState";
 import { deriveGatewayStateViews } from "../ingressStateViews";
@@ -293,7 +292,7 @@ onBeforeUnmount(() => {
   if (saltPollTimer !== undefined) window.clearInterval(saltPollTimer);
 });
 watch(saltMode, () => void syncSaltDraft());
-const { ingressKeys, states, tngRunning } = useIngressState();
+const { states, tngRunning } = useIngressState();
 const gatewayViews = computed(() => deriveGatewayStateViews(states.value));
 const showRemoteAttestationServiceConfig = computed(() => isRemoteAttestationEnabled(model.value));
 const activeTab = ref<"form" | "raw">("form");
@@ -491,11 +490,7 @@ watch(
           :state="gatewayViews.remoteProof.state"
           :state-text="gatewayViews.remoteProof.stateText"
           :subtitle="gatewayViews.remoteProof.subtitle"
-        >
-          <template #actions>
-            <RemoteReportExportAction :report="ingressKeys" />
-          </template>
-        </IngressStateCard>
+        />
       </div>
     </a-card>
 

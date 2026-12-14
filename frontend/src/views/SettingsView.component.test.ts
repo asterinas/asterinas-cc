@@ -27,7 +27,6 @@ import {
 } from "ant-design-vue";
 import SettingsView from "./SettingsView.vue";
 import EntryEditor from "../components/EntryEditor.vue";
-import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
 import { DEFAULT_HTTP_PROXY_DOMAIN, DEFAULT_RVS_URL, defaultModel } from "../formspec";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
@@ -479,13 +478,10 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     wrapper.unmount();
   });
 
-  it("锁定时导入导出按钮和报告导出仍可用，且锁定状态不写入 JSON", async () => {
+  it("锁定时导入导出按钮仍可用，且锁定状态不写入 JSON", async () => {
     const wrapper = await mountView();
     expectButtonEnabled(buttonByText(wrapper, "导入 JSON"));
     expectButtonEnabled(buttonByText(wrapper, "导出 JSON"));
-
-    const exportAction = wrapper.getComponent(RemoteReportExportAction);
-    expect(exportAction.find("button").attributes("disabled")).toBeUndefined();
 
     tauriMocks.pickExportPath.mockResolvedValue("/tmp/tng-config.json");
     tauriMocks.exportConfig.mockResolvedValue(undefined);
@@ -550,32 +546,12 @@ describe("SettingsView TNG 配置布局与默认值", () => {
   });
 });
 
-describe("SettingsView 远端证明报告导出", () => {
-  it("显示图标-only 导出动作，并使用同一次轮询快照", async () => {
+describe("SettingsView 远端证明卡片", () => {
+  it("不再提供导出报告按钮", async () => {
     const wrapper = await mountView();
 
-    const actions = wrapper.findAllComponents(RemoteReportExportAction);
-    expect(actions).toHaveLength(1);
-    expect(actions[0].props("report")).toEqual(ingressKeys);
-    expect(actions[0].element.closest(".ingress-card-title")).not.toBeNull();
-    expect(actions[0].text()).not.toContain("导出报告");
-    expect(actions[0].find("button").attributes("aria-label")).toBe("导出远程证明报告");
-    expect(actions[0].find("button").attributes("disabled")).toBeUndefined();
-    wrapper.unmount();
-  });
-
-  it("无校验凭据时导出动作禁用", async () => {
-    tauriMocks.getStatus.mockResolvedValue({
-      ...statusReport,
-      ingress_keys: { servers: [{ server_public_key: "key" }] },
-    });
-    const wrapper = await mountView();
-
-    const action = wrapper.getComponent(RemoteReportExportAction);
-    expect(action.props("report")).toEqual({
-      servers: [{ server_public_key: "key" }],
-    });
-    expect(action.find("button").attributes("disabled")).toBeDefined();
+    expect(wrapper.find('[aria-label="导出远程证明报告"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("导出报告");
     wrapper.unmount();
   });
 });

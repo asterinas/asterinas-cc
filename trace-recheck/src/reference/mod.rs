@@ -157,20 +157,34 @@ pub enum ReferenceSource {
     },
 }
 
-/// Loads and classifies reference values.
+/// Documents acquired from one source, before parsing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcquiredDocuments {
+    /// Acquisition mode.
+    pub mode: String,
+    /// Human readable source description.
+    pub source: String,
+    /// Tenant the values belong to, when known.
+    pub tenant_id: Option<String>,
+    /// Document identifier paired with its raw bytes.
+    pub documents: Vec<(String, Vec<u8>)>,
+}
+
+/// Acquires reference value documents without parsing them.
 ///
 /// `ears` is only consulted by [`ReferenceSource::Rvs`], which needs the
-/// document identifiers recorded by the collected results.
+/// document identifiers recorded by the collected results. Callers that keep
+/// the raw bytes as evidence use this together with [`parse_documents`], so
+/// the archived documents reproduce the same set later.
 ///
 /// # Errors
 ///
-/// Returns an error when no reference value could be loaded at all. Individual
-/// documents that fail to decode are reported as diagnostics and skipped.
-pub fn load_references(
+/// Returns an error when the container cannot be read, or when the online
+/// service cannot be queried or records no identifiers to query.
+pub fn acquire_documents(
     source: &ReferenceSource,
     ears: &[CollectedEar],
-) -> Result<ReferenceSet, Error> {
-    let mut diagnostics = Vec::new();
+) -> Result<AcquiredDocuments, Error> {
     let (mode, label, tenant_id, documents) = match source {
         ReferenceSource::Bundle { path } => {
             let documents = bundle::read(path)?;
@@ -211,13 +225,42 @@ pub fn load_references(
             )
         }
     };
+    Ok(AcquiredDocuments {
+        mode,
+        source: label,
+        tenant_id,
+        documents,
+    })
+}
 
+/// Loads and classifies reference values.
+///
+/// # Errors
+///
+/// Returns an error when no reference value could be loaded at all. Individual
+/// documents that fail to decode are reported as diagnostics and skipped.
+pub fn load_references(
+    source: &ReferenceSource,
+    ears: &[CollectedEar],
+) -> Result<ReferenceSet, Error> {
+    let acquired = acquire_documents(source, ears)?;
+    parse_documents(&acquired)
+}
+
+/// Parses acquired documents into a reference set.
+///
+/// # Errors
+///
+/// Returns an error when no document could be parsed at all. Individual
+/// documents that fail to decode are reported as diagnostics and skipped.
+pub fn parse_documents(acquired: &AcquiredDocuments) -> Result<ReferenceSet, Error> {
+    let mut diagnostics = Vec::new();
     let mut layers: BTreeMap<Layer, LayerReference> = BTreeMap::new();
     let mut corims = Vec::new();
     let mut loaded = 0_usize;
 
-    for (id, bytes) in documents {
-        match corim::parse_cose(&bytes, Some(&id)) {
+    for (id, bytes) in &acquired.documents {
+        match corim::parse_cose(bytes, Some(id)) {
             Ok(parsed) => {
                 loaded += 1;
                 let layer = layers.entry(parsed.layer).or_default();
@@ -282,13 +325,57 @@ pub fn load_references(
     });
 
     Ok(ReferenceSet {
-        mode,
-        source: label,
+        mode: acquired.mode.clone(),
+        source: acquired.source.clone(),
         verified: false,
-        tenant_id,
+        tenant_id: acquired.tenant_id.clone(),
         layers,
         corims,
         diagnostics,
+    })
+}
+
+/// Content digest of one reference document.
+///
+/// The digest identifies the document bytes, so the same document reached
+/// through a bundle, a directory or the online service maps to one identity.
+#[must_use]
+pub fn document_digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// Identity and comparable entry count of one raw reference document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSummary {
+    /// Content digest of the raw bytes.
+    pub digest: String,
+    /// Document identifier.
+    pub corim_id: String,
+    /// Layer the document belongs to, as its lowercase name.
+    pub layer: String,
+    /// Number of comparable entries, matching the reported document count.
+    pub entries: usize,
+}
+
+/// Summarises one raw document without keeping the whole reference set.
+///
+/// Returns `None` when the document cannot be parsed. The entry count follows
+/// the same rule as [`parse_documents`], so archived evidence reports the count
+/// the comparison actually used instead of a second, drifting definition.
+#[must_use]
+pub fn summarise_document(id: &str, bytes: &[u8]) -> Option<DocumentSummary> {
+    let parsed = corim::parse_cose(bytes, Some(id)).ok()?;
+    let entries = parsed
+        .entries
+        .iter()
+        .filter(|entry| !is_ear_absent_baseline(parsed.layer, entry))
+        .count();
+    Some(DocumentSummary {
+        digest: document_digest(bytes),
+        corim_id: parsed.corim_id,
+        layer: parsed.layer.as_str().to_string(),
+        entries,
     })
 }
 
@@ -693,6 +780,104 @@ mod tests {
         let layer = set.layer(Layer::Host).expect("host");
         assert_eq!(layer.entries.len(), 13);
         assert_eq!(set.corims[0].entries, 12);
+    }
+
+    #[test]
+    fn digest_identifies_document_bytes() {
+        let digest = document_digest(b"one");
+        assert_eq!(digest, document_digest(b"one"));
+        assert_ne!(digest, document_digest(b"two"));
+        assert_eq!(digest.len(), 64);
+        assert!(
+            digest
+                .chars()
+                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+        );
+    }
+
+    #[test]
+    fn acquired_documents_carry_their_source_metadata() {
+        let platform = signed_measurements(
+            "doc-meta",
+            vec![measurement("hypercvm", "mrtd", &[0xaa; 48])],
+        );
+        let path = bundle_with("doc-meta", &platform);
+        let acquired = acquire_documents(&ReferenceSource::Bundle { path: path.clone() }, &[])
+            .expect("acquire");
+        let _ = std::fs::remove_file(path);
+
+        assert_eq!(acquired.mode, "bundle");
+        assert!(acquired.source.contains("trace-recheck-"));
+        assert!(acquired.source.ends_with("doc-meta.tar.gz"));
+        assert_eq!(acquired.tenant_id, None);
+        assert_eq!(acquired.documents.len(), 1);
+        assert_eq!(acquired.documents[0].0, "doc-meta");
+        assert_eq!(acquired.documents[0].1, platform);
+    }
+
+    #[test]
+    fn parsing_archived_documents_needs_no_source() {
+        let platform = signed_measurements(
+            "doc-archived",
+            vec![
+                measurement("hypercvm", "mrtd", &[0xaa; 48]),
+                measurement("hypercvm", "hypercvm", &[0xbb; 48]),
+            ],
+        );
+        let path = bundle_with("doc-archived", &platform);
+        let acquired = acquire_documents(&ReferenceSource::Bundle { path: path.clone() }, &[])
+            .expect("acquire");
+        // The archive is gone before parsing: replay must not touch the source again.
+        let _ = std::fs::remove_file(path);
+
+        let set = parse_documents(&acquired).expect("parse");
+        assert_eq!(set.mode, "bundle");
+        assert_eq!(set.corims.len(), 1);
+        assert_eq!(set.corims[0].corim_id, "doc-archived");
+        assert_eq!(set.corims[0].entries, 1);
+        let layer = set.layer(Layer::Platform).expect("platform");
+        assert_eq!(layer.entries.len(), 2);
+    }
+
+    #[test]
+    fn parsing_reports_documents_that_fail_to_decode() {
+        let platform = signed_measurements(
+            "doc-partial",
+            vec![measurement("hypercvm", "mrtd", &[0xaa; 48])],
+        );
+        let acquired = AcquiredDocuments {
+            mode: "bundle".to_string(),
+            source: "test".to_string(),
+            tenant_id: None,
+            documents: vec![
+                ("doc-partial".to_string(), platform),
+                ("doc-broken".to_string(), b"not cose".to_vec()),
+            ],
+        };
+
+        let set = parse_documents(&acquired).expect("parse");
+        assert_eq!(set.corims.len(), 1);
+        assert!(
+            set.diagnostics
+                .iter()
+                .any(|item| item.code == "reference_document_skipped")
+        );
+    }
+
+    #[test]
+    fn parsing_rejects_a_set_without_usable_documents() {
+        let acquired = AcquiredDocuments {
+            mode: "bundle".to_string(),
+            source: "test".to_string(),
+            tenant_id: None,
+            documents: vec![("doc-broken".to_string(), b"not cose".to_vec())],
+        };
+
+        let error = parse_documents(&acquired).expect_err("no usable document");
+        assert!(
+            matches!(error, Error::InvalidCorim(_)),
+            "unexpected: {error}"
+        );
     }
 
     #[test]

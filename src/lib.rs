@@ -116,7 +116,15 @@ pub fn run() {
             commands::attestation::trace_begin,
             commands::attestation::trace_probe,
             commands::attestation::trace_report,
-            commands::attestation::trace_inspect_bundle
+            commands::attestation::trace_inspect_bundle,
+            commands::attestation_history::trace_history_list,
+            commands::attestation_history::trace_history_total,
+            commands::attestation_history::trace_history_latest,
+            commands::attestation_history::trace_history_get,
+            commands::attestation_history::trace_history_delete,
+            commands::attestation_history::trace_history_clear,
+            commands::attestation::trace_history_replay,
+            commands::attestation::trace_history_recheck
         ])
         .run(context)
         .expect("启动 Tauri 失败");

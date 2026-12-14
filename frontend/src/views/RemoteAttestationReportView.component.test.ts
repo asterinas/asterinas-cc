@@ -2,6 +2,9 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { Button, Tooltip } from "ant-design-vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
+import { useAttestationReport } from "../composables/useAttestationReport";
+import { formatTraceTime } from "../traceTime";
+import { resetModelDiscovery } from "../composables/useModelDiscovery";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
 import RemoteAttestationReportView from "./RemoteAttestationReportView.vue";
@@ -16,6 +19,16 @@ const api = vi.hoisted(() => ({
   traceProbe: vi.fn(),
   traceReport: vi.fn(),
   traceInspectBundle: vi.fn(),
+  discoverModels: vi.fn(),
+  flushSettingsCache: vi.fn(),
+  traceHistoryList: vi.fn(),
+  traceHistoryTotal: vi.fn(),
+  traceHistoryLatest: vi.fn(),
+  traceHistoryGet: vi.fn(),
+  traceHistoryDelete: vi.fn(),
+  traceHistoryClear: vi.fn(),
+  traceHistoryReplay: vi.fn(),
+  traceHistoryRecheck: vi.fn(),
 }));
 vi.mock("../tauri", () => api);
 
@@ -129,10 +142,36 @@ async function mountView() {
   return view;
 }
 
+/** 存档记录摘要：与后端 `trace_history_*` 返回结构一致。 */
+function summary(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 7,
+    started_at_epoch_ms: 1_766_000_000_000,
+    finished_at_epoch_ms: 1_766_000_003_000,
+    trigger: "manual" as const,
+    reference_mode: "bundle",
+    reference_source: "/tmp/bundle.tar.gz",
+    expected_hops: 1,
+    observed_hops: 1,
+    verdict: "pass" as const,
+    derived_from: null,
+    recheck_kind: null,
+    replayable: true,
+    ...overrides,
+  };
+}
+
 describe("远程证明报告", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     useTraceRecheckConfig().initializeTraceRecheck({ ...DEFAULT_TRACE_RECHECK });
+    // 最新对比是模块级状态：用例之间必须显式清空。
+    useAttestationReport().resetAttestationReport();
+    resetModelDiscovery();
+    api.discoverModels.mockResolvedValue(["qwen3-8-27b-fp8"]);
+    api.traceHistoryLatest.mockResolvedValue(null);
+    api.traceHistoryList.mockResolvedValue([]);
+    api.traceHistoryTotal.mockResolvedValue(0);
   });
 
   it("未配置时展示空态，且不展示七项固定基线", async () => {
@@ -146,8 +185,9 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("模型或凭据缺失时禁止发起对比，并给出可操作提示", async () => {
+  it("模型清单为空时禁止发起对比，并给出可操作提示", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.discoverModels.mockResolvedValue([]);
     const inference = useInferenceConfig();
     inference.replaceModelList([]);
     inference.initializeApiKey("business-key");
@@ -155,10 +195,58 @@ describe("远程证明报告", () => {
     await flushPromises();
 
     expect(view.get("[data-test=compare-now]").attributes("disabled")).toBeDefined();
-    expect(view.get("[data-test=compare-hint]").text()).toContain("密态推理调试");
+    expect(view.get("[data-test=compare-hint]").text()).toContain("未检测到密态模型");
+    expect(view.find("[data-test=retry-discovery]").exists()).toBe(true);
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
     expect(api.traceProbe).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("进入页面即完成模型发现，无需先访问推理页", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const inference = useInferenceConfig();
+    inference.replaceModelList([]);
+    inference.initializeApiKey("business-key");
+    const view = mount(RemoteAttestationReportView, { global });
+    await flushPromises();
+
+    expect(api.discoverModels).toHaveBeenCalled();
+    expect(inference.modelDiscoveryState.value).toBe("loaded-nonempty");
+    expect(inference.model.value).toBe("qwen3-8-27b-fp8");
+    expect(view.get("[data-test=compare-now]").attributes("disabled")).toBeUndefined();
+    view.unmount();
+  });
+
+  it("模型发现失败时给出重试入口，且不伪装成空清单", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.discoverModels.mockRejectedValue("入口不可达");
+    const view = mount(RemoteAttestationReportView, { global });
+    await flushPromises();
+
+    const hint = view.get("[data-test=compare-hint]").text();
+    expect(hint).toContain("模型清单加载失败");
+    expect(hint).not.toContain("未检测到密态模型");
+    const calls = api.discoverModels.mock.calls.length;
+    await view.get("[data-test=retry-discovery]").trigger("click");
+    await flushPromises();
+    expect(api.discoverModels.mock.calls.length).toBeGreaterThan(calls);
+    view.unmount();
+  });
+
+  it("报告页沿用推理页已选中的模型，不重置为清单首项", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.discoverModels.mockResolvedValue(["model-a", "model-b"]);
+    const inference = useInferenceConfig();
+    inference.replaceModelList(["model-a", "model-b"]);
+    inference.selectModel("model-b");
+    inference.initializeApiKey("business-key");
+    const view = mount(RemoteAttestationReportView, { global });
+    await flushPromises();
+
+    expect(inference.model.value).toBe("model-b");
+    // 发现状态只存在于 GUI 会话内存，绝不写设置缓存。
+    expect(api.flushSettingsCache).not.toHaveBeenCalled();
     view.unmount();
   });
 
@@ -382,6 +470,225 @@ describe("远程证明报告", () => {
     await view.get("[data-test=export-report]").trigger("click");
     await flushPromises();
     expect(api.exportRemoteAttestationReport).toHaveBeenCalledWith("/tmp/trace-report.json", built);
+    view.unmount();
+  });
+
+  it("切换页面后返回仍展示上次对比结果", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceHistoryLatest.mockResolvedValue(summary());
+    const view = await mountView();
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-test=headline]").text()).toBe("对比通过");
+    view.unmount();
+
+    const again = mount(RemoteAttestationReportView, { global });
+    await flushPromises();
+    expect(again.get("[data-test=headline]").text()).toBe("对比通过");
+    expect(again.text()).not.toContain("尚未发起对比");
+    expect(api.traceReport).toHaveBeenCalledTimes(1);
+    again.unmount();
+  });
+
+  it("启动后从历史恢复最新一条，不需要重新发起对比", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({ finished_at_epoch_ms: 1_766_000_123_000 });
+    api.traceHistoryLatest.mockResolvedValue(stored);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    const view = mount(RemoteAttestationReportView, { global });
+    await flushPromises();
+
+    expect(api.traceReport).not.toHaveBeenCalled();
+    expect(api.traceHistoryGet).toHaveBeenCalledWith(stored.id);
+    expect(view.get("[data-test=headline]").text()).toBe("对比通过");
+    // 展示的是记录保存时的完成时间，不是恢复时刻。
+    expect(view.get("[data-test=report-time]").text()).toContain(
+      `完成时间 ${formatTraceTime(stored.finished_at_epoch_ms)}`,
+    );
+    view.unmount();
+  });
+
+  it("最新对比展示完成时间与报告生成时间", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceHistoryLatest.mockResolvedValue(summary({ finished_at_epoch_ms: 1_766_000_123_000 }));
+    const view = await mountView();
+    api.traceReport.mockResolvedValue(report({ generated_at: "2026-12-14T02:03:04Z" }));
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    const text = view.get("[data-test=report-time]").text();
+    expect(text).toContain(`完成时间 ${formatTraceTime(1_766_000_123_000)}`);
+    expect(text).toContain(`报告生成时间 ${formatTraceTime(Date.parse("2026-12-14T02:03:04Z"))}`);
+    expect(text).not.toContain("—");
+    // 摘要区同样显示对比时间，不需要切到历史记录页。
+    expect(view.get("[data-test=verdict-time]").text()).toBe(formatTraceTime(1_766_000_123_000));
+    view.unmount();
+  });
+
+  it("没有结果时不显示时间占位", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    expect(view.find("[data-test=report-time]").exists()).toBe(false);
+    expect(view.text()).not.toContain("签发时间");
+    view.unmount();
+  });
+
+  async function openHistoryTab(view: ReturnType<typeof mount>) {
+    await view.get("[data-test=report-history]").trigger("click");
+    await flushPromises();
+  }
+
+  it("历史记录列出已保存的对比并显示中文结果", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceHistoryList.mockResolvedValue([
+      summary({ id: 9, finished_at_epoch_ms: 1_766_000_123_000, verdict: "fail" }),
+      summary({
+        id: 8,
+        finished_at_epoch_ms: 1_766_000_000_000,
+        recheck_kind: "replay",
+        derived_from: 5,
+      }),
+    ]);
+    api.traceHistoryTotal.mockResolvedValue(2);
+    const view = await mountView();
+    await openHistoryTab(view);
+
+    const rows = view.findAll("[data-test=history-row]");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain(formatTraceTime(1_766_000_123_000));
+    expect(rows[0].text()).toContain("手动");
+    expect(rows[0].text()).toContain("不一致");
+    expect(rows[1].text()).toContain("（重放 #5）");
+    view.unmount();
+  });
+
+  it("历史详情展示该次时间与完整报告，并可导出该记录", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({
+      id: 9,
+      started_at_epoch_ms: 1_766_000_000_000,
+      finished_at_epoch_ms: 1_766_000_003_000,
+    });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    api.pickRemoteAttestationReportPath.mockResolvedValue("/tmp/history.json");
+    const view = await mountView();
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+
+    expect(view.get("[data-test=detail-started]").text()).toBe(formatTraceTime(1_766_000_000_000));
+    expect(view.get("[data-test=detail-finished]").text()).toBe(formatTraceTime(1_766_000_003_000));
+    await view.get("[data-test=detail-export]").trigger("click");
+    await flushPromises();
+    expect(api.exportRemoteAttestationReport).toHaveBeenCalledWith("/tmp/history.json", report());
+    view.unmount();
+  });
+
+  it("详情里可重放存档证据，也可用当前基线复核", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({ id: 9 });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    api.traceHistoryReplay.mockResolvedValue(report());
+    api.traceHistoryRecheck.mockResolvedValue(report());
+    const view = await mountView();
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+
+    await view.get("[data-test=detail-replay]").trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryReplay).toHaveBeenCalledWith(9);
+    expect(view.get("[data-test=history-notice]").text()).toContain("重放");
+
+    await view.get("[data-test=detail-recheck]").trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryRecheck).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 9, referenceMode: "bundle", bundlePath: "/tmp/bundle.tar.gz" }),
+    );
+    view.unmount();
+  });
+
+  it("未留存原文的记录禁用重放并说明原因", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({ id: 9, replayable: false });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    const view = await mountView();
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+
+    expect(view.get("[data-test=detail-replay]").attributes("disabled")).toBeDefined();
+    expect(view.get("[data-test=detail-not-replayable]").text()).toContain("无法重放");
+    expect(view.get("[data-test=detail-recheck]").attributes("disabled")).toBeUndefined();
+    view.unmount();
+  });
+
+  it("删除与清空历史都需要二次确认", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceHistoryList.mockResolvedValue([summary({ id: 9 })]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryDelete.mockResolvedValue(undefined);
+    api.traceHistoryClear.mockResolvedValue(undefined);
+    const view = await mountView();
+    await openHistoryTab(view);
+
+    await view.get("[data-test=history-delete]").trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryDelete).not.toHaveBeenCalled();
+    const confirm = view
+      .findAll("button")
+      .find((button) => button.text().replace(/\s/g, "") === "确认");
+    expect(confirm).toBeDefined();
+    await confirm!.trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryDelete).toHaveBeenCalledWith(9);
+
+    await view.get("[data-test=history-clear]").trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryClear).not.toHaveBeenCalled();
+    await view
+      .findAll("button")
+      .find((button) => button.text().replace(/\s/g, "") === "确认")!
+      .trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryClear).toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("历史读取失败时显示错误而不是空态", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceHistoryList.mockRejectedValue("证明历史库已损坏");
+    const view = await mountView();
+    await openHistoryTab(view);
+
+    expect(view.get("[data-test=history-error]").text()).toContain("证明历史库已损坏");
+    expect(view.text()).not.toContain("暂无对比记录");
     view.unmount();
   });
 });

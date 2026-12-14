@@ -24,8 +24,8 @@ import {
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useIngressState } from "../composables/useIngressState";
 import { useTngConfig } from "../composables/useTngConfig";
+import { useModelDiscovery } from "../composables/useModelDiscovery";
 import {
-  discoverModels,
   proxyDiagnostics,
   proxyEndpoint,
   runAgentMessage,
@@ -48,9 +48,6 @@ const {
   modelIds,
   modelDiscoveryState,
   selectModel,
-  replaceModelList,
-  startModelDiscovery,
-  failModelDiscovery,
   runMode,
   selectRunMode,
   appendSessionMessage,
@@ -154,44 +151,21 @@ function nextId(prefix: "user" | "assistant" | "boundary"): string {
   return `${prefix}-${messageSequence}`;
 }
 
-/** 模型发现的重试间隔：远端模型可能比网关晚就绪，空清单不是终态。 */
-const MODEL_DISCOVERY_RETRY_MS = 10_000;
-let modelDiscoveryInFlight = false;
-let lastModelDiscoveryAt = 0;
+const { refreshModels: discoverModels, retryModelDiscovery } = useModelDiscovery();
 
 /**
  * 刷新模型清单。
  *
- * 直接问入口 origin，不经过反代：模型发现与 TNG 是否运行无关，因此不等反代端口。
- * `silent` 用于后台重试：不切到加载态、失败也不弹提示，避免服务端短暂不可用期间刷屏。
+ * 发现逻辑与报告页共用（同一份清单、选中模型与在途锁）；本页只负责失败提示：
+ * `silent` 用于后台重试，不切加载态也不弹提示，避免服务端短暂不可用期间刷屏。
  */
-async function refreshModels(silent = false): Promise<void> {
-  if (modelDiscoveryInFlight) return;
-  modelDiscoveryInFlight = true;
-  lastModelDiscoveryAt = Date.now();
-  if (!silent) startModelDiscovery();
-  try {
-    const ids = await discoverModels(serializeCurrent());
-    if (ids === null) {
-      // 还没有可用入口：这是配置状态，不是请求失败。
-      failModelDiscovery();
-    } else {
-      replaceModelList(ids);
-    }
-  } catch (error) {
-    failModelDiscovery();
-    if (!silent) message.error(`模型列表加载失败: ${String(error)}`);
-  } finally {
-    modelDiscoveryInFlight = false;
-  }
-}
-
-/** 清单为空或失败时按间隔重试：服务端恢复后无需用户手动刷新或重启页面。 */
-function retryModelDiscovery(): void {
-  if (modelDiscoveryInFlight) return;
-  if (modelDiscoveryState.value === "loaded-nonempty") return;
-  if (Date.now() - lastModelDiscoveryAt < MODEL_DISCOVERY_RETRY_MS) return;
-  void refreshModels(true);
+function refreshModels(silent = false): Promise<void> {
+  return discoverModels({
+    silent,
+    onError: (text) => {
+      if (!silent) message.error(`模型列表加载失败: ${text}`);
+    },
+  });
 }
 
 async function fetchProxy() {

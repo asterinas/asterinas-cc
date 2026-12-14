@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.6.2"
+version = "0.6.3"
 edition = "2024"
 # Lowest toolchain the workspace builds on: tauri-plugin-dialog 2.9 and tauri-plugin-fs
 # declare 1.94, and the code uses edition 2024 let-chains plus `slice::as_chunks`.
@@ -35,6 +35,8 @@ confidential-inference-chat = { path = "confidential-inference-chat" }
 confidential-inference-agent = { path = "confidential-inference-agent" }
 trace-recheck = { path = "trace-recheck" }
 tauri-plugin-dialog = "2"
+# 证明历史与证据原文的独立 SQLite 库；与调用日志保持同一版本。
+rusqlite = { version = "0.31", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = [
