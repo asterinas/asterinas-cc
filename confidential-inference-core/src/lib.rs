@@ -32,8 +32,5 @@ pub use config::{
 pub use log::BoundedLog;
 pub use models::{discover_models, parse_model_list};
 pub use process::{ManagedChild, TngSupervisor, kill_group, spawn_managed};
-pub use proxy::{
-    ProxyDiagnostics, ProxyDiagnosticsSnapshot, ProxyHandle, ProxyRoute, start_proxy,
-    start_proxy_with_log,
-};
+pub use proxy::{ProxyHandle, ProxyRoute, start_proxy, start_proxy_with_log};
 pub use status::{StatusReport, fetch_status};

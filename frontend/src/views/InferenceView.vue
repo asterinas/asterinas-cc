@@ -26,13 +26,11 @@ import { useIngressState } from "../composables/useIngressState";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useModelDiscovery } from "../composables/useModelDiscovery";
 import {
-  proxyDiagnostics,
   proxyEndpoint,
   runAgentMessage,
   sendInferenceStream,
   stopInferenceStream,
   type InferenceEvent,
-  type ProxyDiagnostics,
   type ToolStatus,
 } from "../tauri";
 import ArchitectureFlow from "../components/ArchitectureFlow.vue";
@@ -115,7 +113,6 @@ const sending = ref(false);
 const activeAssistantId = ref<string | undefined>(undefined);
 const transcriptEl = ref<HTMLElement | null>(null);
 const proxyPort = ref<number | null>(null);
-const diagnosticsSnapshot = ref<ProxyDiagnostics | null>(null);
 let proxyTimer: number | undefined;
 let scrollFrame: number | undefined;
 let messageSequence = 0;
@@ -175,11 +172,6 @@ async function fetchProxy() {
   } catch {
     proxyPort.value = null;
   }
-  try {
-    diagnosticsSnapshot.value = await proxyDiagnostics();
-  } catch {
-    diagnosticsSnapshot.value = null;
-  }
   retryModelDiscovery();
 }
 
@@ -216,34 +208,12 @@ const modelOptions = computed(() =>
   modelIds.value.map((modelId) => ({ value: modelId, label: modelId })),
 );
 
-/** 反代本地状态：只看当前会话句柄，不代表模型授权或远端健康。 */
-const proxyDiagnosticsState = computed(() => {
-  const snapshot = diagnosticsSnapshot.value;
-  if (!snapshot?.proxy_running) return "停止";
-  const hasFailure =
-    snapshot.identity_rejected_total > 0 ||
-    snapshot.payload_rejected_total > 0 ||
-    snapshot.discovery_failure_total > 0 ||
-    snapshot.upstream_failure_total > 0;
-  return hasFailure ? "错误" : "运行";
-});
+/** 反代运行状态：只看对外监听句柄是否存在，不代表模型授权或远端健康。 */
+const proxyRunning = computed(() => proxyPort.value !== null);
 
-const proxyDiagnosticsStateClass = computed(() => {
-  const state = proxyDiagnosticsState.value;
-  if (state === "错误") return "proxy-stats-error";
-  if (state === "运行") return "proxy-stats-running";
-  return "proxy-stats-stopped";
-});
-
-const proxyDiagnosticCounters = computed(() => [
-  { label: "身份通过", value: diagnosticsSnapshot.value?.identity_valid_total ?? 0 },
-  { label: "身份拒绝", value: diagnosticsSnapshot.value?.identity_rejected_total ?? 0 },
-  { label: "请求过大", value: diagnosticsSnapshot.value?.payload_rejected_total ?? 0 },
-  { label: "发现成功", value: diagnosticsSnapshot.value?.discovery_success_total ?? 0 },
-  { label: "发现失败", value: diagnosticsSnapshot.value?.discovery_failure_total ?? 0 },
-  { label: "被拒绝路由", value: diagnosticsSnapshot.value?.route_rejected_total ?? 0 },
-  { label: "上游失败", value: diagnosticsSnapshot.value?.upstream_failure_total ?? 0 },
-]);
+const proxyStateClass = computed(() =>
+  proxyRunning.value ? "proxy-stats-running" : "proxy-stats-stopped",
+);
 
 /** 搜索只用于过滤服务端返回的选项；任意输入文本永远不会成为模型 ID。 */
 const filterModelOption = (input: string, option: unknown): boolean => {
@@ -678,20 +648,16 @@ function assistantBubbleClass(status: RunStatus): string {
           <div
             v-if="activeTab !== 'security-demo'"
             class="proxy-stats"
-            aria-label="代理统计"
-            :title="'仅当前客户端反代会话的进程内观测，不外发 collector，不代表模型授权或远端健康。'"
+            aria-label="代理状态"
+            :title="'仅反映当前客户端反代会话的本地监听句柄，不代表模型授权或远端健康。'"
           >
             <span class="proxy-stats-title" aria-hidden="true">
               <span>代理</span>
               <span>状态</span>
             </span>
-            <span class="proxy-stats-state" :class="proxyDiagnosticsStateClass">
-              {{ proxyDiagnosticsState }}
+            <span class="proxy-stats-state" :class="proxyStateClass">
+              {{ proxyRunning ? "运行" : "停止" }}
             </span>
-            <template v-for="item in proxyDiagnosticCounters" :key="item.label">
-              <span class="proxy-stats-label">{{ item.label }}</span>
-              <span class="proxy-stats-value">{{ item.value }}</span>
-            </template>
           </div>
         </template>
 

@@ -49,7 +49,6 @@ vi.mock("ant-design-vue", async () => {
 
 const tauriMocks = vi.hoisted(() => ({
   proxyEndpoint: vi.fn(),
-  proxyDiagnostics: vi.fn(),
   discoverModels: vi.fn(),
   sendInferenceStream: vi.fn(),
   runAgentMessage: vi.fn(),
@@ -292,16 +291,6 @@ describe("InferenceView", () => {
     inference.newSession();
     inference.selectRunMode("chat");
     tauriMocks.proxyEndpoint.mockReset().mockResolvedValue([{ port: 18080 }]);
-    tauriMocks.proxyDiagnostics.mockReset().mockResolvedValue({
-      proxy_running: true,
-      identity_valid_total: 3,
-      identity_rejected_total: 1,
-      payload_rejected_total: 2,
-      discovery_success_total: 4,
-      discovery_failure_total: 1,
-      route_rejected_total: 5,
-      upstream_failure_total: 0,
-    });
     tauriMocks.discoverModels.mockReset().mockResolvedValue(["model-a"]);
     tauriMocks.sendInferenceStream.mockReset().mockResolvedValue("completed");
     tauriMocks.runAgentMessage.mockReset().mockResolvedValue({ stopped: false, messages: [] });
@@ -381,54 +370,53 @@ describe("InferenceView", () => {
     expect(messageMocks.error).toHaveBeenCalledWith(expect.stringContaining("gateway down"));
   });
 
-  it("renders read-only fixed proxy diagnostic categories and states", async () => {
+  it("renders only the two-state proxy status without diagnostic counters", async () => {
     const wrapper = await mountAndLoadModels(["model-a"]);
-    const section = wrapper.find('[aria-label="代理统计"]');
+    const section = wrapper.find('[aria-label="代理状态"]');
     expect(section.exists()).toBe(true);
-    expect(section.text()).toContain("错误");
-    expect(section.text()).toContain("身份拒绝");
-    expect(section.text()).toContain("被拒绝路由");
-    expect(section.text()).toContain("5");
-    expect(section.text()).toContain("4");
+    expect(section.text()).toContain("运行");
+    for (const counter of [
+      "身份通过",
+      "身份拒绝",
+      "请求过大",
+      "发现成功",
+      "发现失败",
+      "被拒绝路由",
+      "上游失败",
+      "错误",
+    ]) {
+      expect(section.text()).not.toContain(counter);
+    }
     expect(section.attributes("title")).toContain("模型授权");
     expect(section.text()).not.toContain("model-a");
   });
 
-  it("refreshes session diagnostics and resets them after restart polling", async () => {
+  it("refreshes the proxy status and reports stop after the listener disappears", async () => {
     vi.useFakeTimers({ now: 0 });
     const wrapper = mountView();
     await flushPromises();
-    expect(wrapper.find('[aria-label="代理统计"]').text()).toContain("错误");
+    expect(wrapper.find('[aria-label="代理状态"]').text()).toContain("运行");
 
-    tauriMocks.proxyDiagnostics.mockResolvedValueOnce({
-      proxy_running: false,
-      identity_valid_total: 0,
-      identity_rejected_total: 0,
-      payload_rejected_total: 0,
-      discovery_success_total: 0,
-      discovery_failure_total: 0,
-      route_rejected_total: 0,
-      upstream_failure_total: 0,
-    });
+    tauriMocks.proxyEndpoint.mockResolvedValueOnce([]);
     await vi.advanceTimersByTimeAsync(2000);
     await flushPromises();
     await nextTick();
 
-    const section = wrapper.find('[aria-label="代理统计"]');
+    const section = wrapper.find('[aria-label="代理状态"]');
     expect(section.text()).toContain("停止");
-    expect(section.text()).not.toContain("错误");
-    expect(tauriMocks.proxyDiagnostics.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(section.text()).not.toContain("运行");
+    expect(tauriMocks.proxyEndpoint.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
-  it("keeps model discovery independent when diagnostic polling fails", async () => {
-    tauriMocks.proxyDiagnostics.mockRejectedValue(new Error("diagnostics unavailable"));
+  it("keeps model discovery independent when the proxy endpoint lookup fails", async () => {
+    tauriMocks.proxyEndpoint.mockRejectedValue(new Error("endpoint unavailable"));
     const wrapper = await mountAndLoadModels(["model-a"]);
     const select = wrapper.findComponent(Select);
     expect(select.props("disabled")).toBe(false);
-    const section = wrapper.find('[aria-label="代理统计"]');
+    const section = wrapper.find('[aria-label="代理状态"]');
     expect(section.text()).toContain("停止");
     expect(messageMocks.error).not.toHaveBeenCalledWith(
-      expect.stringContaining("diagnostics unavailable"),
+      expect.stringContaining("endpoint unavailable"),
     );
   });
 

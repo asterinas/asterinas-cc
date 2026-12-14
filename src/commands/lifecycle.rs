@@ -7,8 +7,8 @@ use confidential_inference_core::certificates::CertificateStore;
 use confidential_inference_core::config::apply_entry_cas;
 use confidential_inference_core::proxy::start_proxy_with_log;
 use confidential_inference_core::{
-    ProxyDiagnostics, ProxyDiagnosticsSnapshot, StatusReport, fetch_status, pick_launch_ports,
-    prepare_launch, render_runtime_config, sanitize_user_config_for_tng,
+    StatusReport, fetch_status, pick_launch_ports, prepare_launch, render_runtime_config,
+    sanitize_user_config_for_tng,
 };
 
 use crate::resources::{BuildExpectation, compute_status};
@@ -156,18 +156,6 @@ pub(crate) async fn proxy_endpoint(state: State<'_, AppState>) -> Result<ProxyEn
         .as_ref()
         .map(|(_, eps)| eps.clone())
         .unwrap_or_default())
-}
-
-/// 当前反代会话本地诊断快照。未启动时返回保守零值，不读取外部服务。
-#[tauri::command]
-pub(crate) async fn proxy_diagnostics(
-    state: State<'_, AppState>,
-) -> Result<ProxyDiagnosticsSnapshot, String> {
-    let pguard = state.proxy.lock().await;
-    Ok(pguard
-        .as_ref()
-        .map(|(handle, _)| handle.diagnostics())
-        .unwrap_or_else(|| ProxyDiagnostics::conservative_snapshot(false)))
 }
 
 /// 轮询状态。尚未启动 tng 时返回不可达报告（前端显示红灯）。
