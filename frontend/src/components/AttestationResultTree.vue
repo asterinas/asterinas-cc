@@ -3,7 +3,7 @@
 // 只负责展示，分组与聚合口径全部来自 attestationGroups。
 import { computed, ref } from "vue";
 import { CheckCircleOutlined, ExclamationCircleOutlined } from "@ant-design/icons-vue";
-import type { TraceCheckRow, TraceCheckVerdict, TraceReport } from "../tauri";
+import type { TraceCheckRow, TraceCheckVerdict, TraceHistoryTrigger, TraceReport } from "../tauri";
 import { formatTraceTimestamp } from "../traceTime";
 import {
   buildHopViews,
@@ -19,7 +19,11 @@ const props = defineProps<{
   probeNonce?: string;
   /** 本次对比的完成时间，已按本地时区格式化；缺省表示没有可展示的时间。 */
   comparisonTime?: string;
+  /** 触发方式；缺省（例如没有存档记录）时不臆造，显示占位。 */
+  trigger?: TraceHistoryTrigger;
 }>();
+
+const triggerLabels: Record<TraceHistoryTrigger, string> = { manual: "手动", scheduled: "定期" };
 
 const hops = computed(() => buildHopViews(props.report));
 const overview = computed(() => overviewOf(props.report));
@@ -156,7 +160,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
         </div>
         <div>
           <dt>触发方式</dt>
-          <dd>按需探测</dd>
+          <dd data-test="verdict-trigger">{{ trigger ? triggerLabels[trigger] : "—" }}</dd>
         </div>
         <div>
           <dt>探测标识</dt>

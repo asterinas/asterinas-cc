@@ -81,7 +81,7 @@ pub(crate) struct StoredDocument {
 pub(crate) struct NewReport {
     pub started_at_epoch_ms: i64,
     pub finished_at_epoch_ms: i64,
-    /// `manual` for user-triggered comparisons; `scheduled` is reserved.
+    /// `manual` for user-triggered comparisons, `scheduled` for the periodic scheduler.
     pub trigger: String,
     pub nonce: String,
     pub reference_mode: String,
@@ -329,6 +329,17 @@ pub(crate) fn latest(conn: &Connection) -> Result<Option<ReportSummary>, String>
         .map_err(|error| format!("读取最新证明记录失败: {error}"))
 }
 
+/// 完成时间最近的一条定期触发记录摘要。
+pub(crate) fn latest_scheduled(conn: &Connection) -> Result<Option<ReportSummary>, String> {
+    let sql = format!(
+        "{SUMMARY_SELECT} WHERE r.trigger = 'scheduled' \
+         ORDER BY r.finished_at_epoch_ms DESC, r.id DESC LIMIT 1"
+    );
+    conn.query_row(&sql, [], summary_from_row)
+        .optional()
+        .map_err(|error| format!("读取最新定期证明记录失败: {error}"))
+}
+
 /// 一条记录的完整内容。
 pub(crate) fn get(conn: &Connection, id: i64) -> Result<Option<ReportDetail>, String> {
     conn.query_row(DETAIL_SELECT, params![id], |row| {
@@ -384,20 +395,6 @@ pub(crate) fn delete(conn: &mut Connection, id: i64) -> Result<(), String> {
     tx.execute("DELETE FROM trace_reports WHERE id = ?1", params![id])
         .map_err(|error| format!("删除证明记录失败: {error}"))?;
     recycle_unreferenced(&tx)?;
-    tx.commit()
-        .map_err(|error| format!("提交证明历史事务失败: {error}"))?;
-    Ok(())
-}
-
-/// 清空全部历史。
-pub(crate) fn clear(conn: &mut Connection) -> Result<(), String> {
-    let tx = conn
-        .transaction()
-        .map_err(|error| format!("开启证明历史事务失败: {error}"))?;
-    tx.execute("DELETE FROM trace_reports", [])
-        .map_err(|error| format!("清空证明历史失败: {error}"))?;
-    tx.execute("DELETE FROM corim_documents", [])
-        .map_err(|error| format!("回收参考值文档失败: {error}"))?;
     tx.commit()
         .map_err(|error| format!("提交证明历史事务失败: {error}"))?;
     Ok(())
@@ -472,6 +469,14 @@ pub(crate) async fn trace_history_latest(app: AppHandle) -> Result<Option<Report
     in_blocking_pool(app, |conn| latest(conn)).await
 }
 
+/// 最新一条定期触发的历史记录摘要；没有定期记录时返回空。
+#[tauri::command]
+pub(crate) async fn trace_history_latest_scheduled(
+    app: AppHandle,
+) -> Result<Option<ReportSummary>, String> {
+    in_blocking_pool(app, |conn| latest_scheduled(conn)).await
+}
+
 /// 一条历史记录的完整内容。
 #[tauri::command]
 pub(crate) async fn trace_history_get(
@@ -485,12 +490,6 @@ pub(crate) async fn trace_history_get(
 #[tauri::command]
 pub(crate) async fn trace_history_delete(app: AppHandle, id: i64) -> Result<(), String> {
     in_blocking_pool(app, move |conn| delete(conn, id)).await
-}
-
-/// 清空历史记录。
-#[tauri::command]
-pub(crate) async fn trace_history_clear(app: AppHandle) -> Result<(), String> {
-    in_blocking_pool(app, clear).await
 }
 
 #[cfg(test)]
@@ -679,6 +678,34 @@ mod tests {
     }
 
     #[test]
+    fn latest_scheduled_ignores_manual_records() {
+        let db = TempDatabase::new("latest-scheduled");
+        let mut conn = db.open();
+
+        assert!(
+            latest_scheduled(&conn).expect("empty").is_none(),
+            "没有定期记录时应返回空"
+        );
+
+        // 手动记录完成时间更晚，但不应被定期查询选中。
+        let mut manual = record(3_000, vec![]);
+        manual.trigger = "manual".to_string();
+        insert_report(&mut conn, &manual).expect("manual");
+
+        let mut older = record(1_000, vec![]);
+        older.trigger = "scheduled".to_string();
+        insert_report(&mut conn, &older).expect("older scheduled");
+
+        let mut newer = record(2_000, vec![]);
+        newer.trigger = "scheduled".to_string();
+        let newer_id = insert_report(&mut conn, &newer).expect("newer scheduled");
+
+        let latest = latest_scheduled(&conn).expect("latest").expect("record");
+        assert_eq!(latest.id, newer_id);
+        assert_eq!(latest.trigger, "scheduled");
+    }
+
+    #[test]
     fn deleting_one_record_keeps_the_others() {
         let db = TempDatabase::new("delete");
         let mut conn = db.open();
@@ -703,22 +730,6 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM corim_documents", [], |row| row.get(0))
             .expect("count");
         assert_eq!(documents, 1, "the evicted record's document is recycled");
-    }
-
-    #[test]
-    fn clearing_removes_everything() {
-        let db = TempDatabase::new("clear");
-        let mut conn = db.open();
-        insert_report(&mut conn, &record(1_000, vec![document("doc-a", 1, 0xaa)])).expect("insert");
-
-        clear(&mut conn).expect("clear");
-
-        assert_eq!(total(&conn).expect("total"), 0);
-        assert!(list(&conn, 0, 10).expect("list").is_empty());
-        let documents: i64 = conn
-            .query_row("SELECT COUNT(*) FROM corim_documents", [], |row| row.get(0))
-            .expect("count");
-        assert_eq!(documents, 0);
     }
 
     #[test]

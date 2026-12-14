@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { ArrowRightOutlined, ClockCircleOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import AttestationResultTree from "../components/AttestationResultTree.vue";
@@ -7,50 +7,53 @@ import RemoteReportExportAction from "../components/RemoteReportExportAction.vue
 import { hasServerAttestation } from "../ingressState";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
+import { useAttestationComparison } from "../composables/useAttestationComparison";
 import { useModelDiscovery } from "../composables/useModelDiscovery";
 import { formatTraceTime } from "../traceTime";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
+import { useAttestationSchedule } from "../composables/useAttestationSchedule";
+import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
+import { useTngConfig } from "../composables/useTngConfig";
 import { isTraceRecheckReady } from "../traceRecheckConfig";
 import {
+  MAX_INTERVAL_MINUTES,
+  MIN_INTERVAL_MINUTES,
+  INTERVAL_PRESETS,
+  type AttestationScheduleSettings,
+} from "../attestationSchedule";
+import { buildSettingsCacheSnapshot } from "../settingsCache";
+import {
+  flushSettingsCache,
   getStatus,
   pickImportPath,
   pickRemoteAttestationReportPath,
   exportRemoteAttestationReport,
-  proxyEndpoint,
-  traceBegin,
   traceInspectBundle,
-  traceHistoryClear,
   traceHistoryDelete,
   traceHistoryGet,
-  traceHistoryLatest,
   traceHistoryList,
   traceHistoryRecheck,
   traceHistoryReplay,
   traceHistoryTotal,
-  traceProbe,
-  traceReport,
   type TraceBundleInfo,
   type TraceHistoryDetail,
   type TraceHistorySummary,
   type TraceLayer,
 } from "../tauri";
 
-const { apiKey, model } = useInferenceConfig();
+const { apiKey, model, modelIds, selectModel } = useInferenceConfig();
 const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
-const { report, summary, nonce, setLatest, restoreLatest } = useAttestationReport();
+const { report, summary, nonce, restoreLatest } = useAttestationReport();
 
 type Panel = "schedule" | "baseline" | "import" | "snapshot";
 const activeTab = ref<"latest" | "history">("latest");
 const panel = ref<Panel>();
 const snapshot = ref<unknown>();
 const openedSnapshot = ref<unknown>();
-const scheduleMode = ref<"interval" | "daily">("interval");
-const scheduleInterval = ref("30");
 const loading = ref(false);
 const snapshotError = ref(false);
 
-const running = ref(false);
-const runError = ref<string>();
+const { running, runError, runComparison } = useAttestationComparison();
 const bundleInfo = ref<TraceBundleInfo>();
 const bundleError = ref<string>();
 const importing = ref(false);
@@ -77,6 +80,29 @@ const snapshotStatus = computed(() => {
 });
 
 const { modelDiscoveryState, refreshModels, retryModelDiscovery } = useModelDiscovery();
+
+/** 目标模型下拉与推理页共用同一份清单与选中模型；搜索只过滤选项，任意输入不会成为模型 ID。 */
+const modelOptions = computed(() =>
+  modelIds.value.map((modelId) => ({ value: modelId, label: modelId })),
+);
+const canSelectModel = computed(() => modelDiscoveryState.value === "loaded-nonempty");
+const modelStateMessage = computed(() => {
+  switch (modelDiscoveryState.value) {
+    case "loading":
+      return "正在获取模型列表…";
+    case "loaded-empty":
+      return "未检测到密态模型";
+    case "failed":
+      return "模型列表加载失败";
+    default:
+      return "";
+  }
+});
+
+function filterModelOption(input: string, option: unknown): boolean {
+  const label = (option as { label?: unknown } | undefined)?.label;
+  return typeof label === "string" && label.toLowerCase().includes(input.toLowerCase());
+}
 
 const traceReady = computed(() => isTraceRecheckReady(traceRecheck.value));
 /** 探针由业务层发出，必须已有可用模型与业务凭据，否则请求会被反代判为无效身份。 */
@@ -136,59 +162,13 @@ const reportTimeText = computed(() => {
   return parts.join(" · ");
 });
 
-function buildRequest(nonce: string) {
-  const settings = traceRecheck.value;
-  return {
-    nonce,
-    infravsUrl: settings.infravsUrl,
-    infravsApiKey: settings.infravsApiKey,
-    referenceMode: settings.referenceMode,
-    bundlePath: settings.bundlePath,
-    rvsUrl: settings.rvsUrl,
-    rvsApiKey: settings.rvsApiKey,
-    tenantId: settings.tenantId,
-    expectedHops: settings.expectedHops,
-    pollTimeoutSeconds: settings.pollTimeoutSeconds,
-    pollIntervalMs: settings.pollIntervalMs,
-    acceptAnyCert: settings.acceptAnyCert,
-  };
-}
-
-/** 探针必须由业务层发出：带真实推理请求与业务凭据，链路才会被完整遍历。 */
-async function runComparison() {
-  if (running.value) return;
+/** 手动对比入口：先确认前置条件，再交给手动与定期共用的执行入口。 */
+async function compareNow() {
   if (!canCompare.value) {
     runError.value = compareBlockedReason.value;
     return;
   }
-  running.value = true;
-  runError.value = undefined;
-  try {
-    const started = await traceBegin();
-    const port = (await proxyEndpoint())?.[0]?.port;
-    if (port === undefined) throw new Error("网关对外端口未就绪，无法发送探测请求");
-    await traceProbe({
-      port,
-      model: model.value,
-      apiKey: apiKey.value,
-      headerName: started.header_name,
-      headerValue: started.header_value,
-    });
-    const nextReport = await traceReport(buildRequest(started.nonce));
-    // 记录由后端在对比成功时写入；摘要只用于展示完成时间，读不到也不影响结果。
-    let record: TraceHistorySummary | undefined;
-    try {
-      record = (await traceHistoryLatest()) ?? undefined;
-    } catch {
-      record = undefined;
-    }
-    setLatest({ report: nextReport, summary: record, nonce: started.nonce });
-  } catch (error) {
-    runError.value =
-      typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
-  } finally {
-    running.value = false;
-  }
+  await runComparison("manual");
 }
 
 async function importBundle() {
@@ -229,7 +209,7 @@ const historyDetail = ref<TraceHistoryDetail>();
 const historyDetailOpen = ref(false);
 const historyDetailError = ref<string>();
 const historyDetailLoading = ref(false);
-const pendingRemoval = ref<number | "all">();
+const pendingRemoval = ref<number>();
 const rechecking = ref(false);
 
 const verdictLabels: Record<string, string> = {
@@ -246,6 +226,92 @@ const recheckKindLabels: Record<string, string> = {
 
 function errorText(error: unknown): string {
   return typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+}
+
+// 定期对比：配置改动即时生效并立即落盘，落盘失败只提示、不回滚内存配置。
+const scheduleApi = useAttestationSchedule();
+const { schedule, nextDueAt, lastOutcome, lastSkipReason, lastError, frequencyText } = scheduleApi;
+const scheduleDraft = ref<AttestationScheduleSettings>({ ...schedule.value });
+const scheduleIntervalChoice = ref(String(schedule.value.intervalMinutes));
+// number 输入框的 v-model 会给出数字，因此这里同时接受字符串与数字。
+const scheduleCustomInterval = ref<string | number>("");
+const scheduleSaving = ref(false);
+const scheduleError = ref<string>();
+
+const scheduleNextText = computed(() =>
+  nextDueAt.value === undefined ? "—" : formatTraceTime(nextDueAt.value),
+);
+const scheduleLastText = computed(() => {
+  if (!lastOutcome.value) return "尚未执行";
+  const label = verdictLabels[lastOutcome.value.verdict] ?? lastOutcome.value.verdict;
+  return `${label}（${formatTraceTime(lastOutcome.value.finishedAtEpochMs)}）`;
+});
+/** 未通过或不完整只做视觉标注，不弹窗、不发系统通知。 */
+const scheduleLastWarn = computed(
+  () => lastOutcome.value !== undefined && lastOutcome.value.verdict !== "pass",
+);
+const scheduleNotice = computed(() => lastError.value ?? lastSkipReason.value);
+
+function openSchedulePanel() {
+  scheduleDraft.value = { ...schedule.value };
+  if (INTERVAL_PRESETS.includes(schedule.value.intervalMinutes)) {
+    scheduleIntervalChoice.value = String(schedule.value.intervalMinutes);
+    scheduleCustomInterval.value = "";
+  } else {
+    scheduleIntervalChoice.value = "custom";
+    scheduleCustomInterval.value = String(schedule.value.intervalMinutes);
+  }
+  scheduleError.value = undefined;
+  panel.value = "schedule";
+}
+
+/** 自定义间隔只接受区间内的整数分钟；非法输入不保存。 */
+function resolvedIntervalMinutes(): number | undefined {
+  if (scheduleIntervalChoice.value !== "custom") {
+    return Number.parseInt(scheduleIntervalChoice.value, 10);
+  }
+  const raw = scheduleCustomInterval.value;
+  const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw).trim(), 10);
+  if (!Number.isInteger(parsed) || parsed < MIN_INTERVAL_MINUTES || parsed > MAX_INTERVAL_MINUTES) {
+    return undefined;
+  }
+  return parsed;
+}
+
+async function flushScheduleCache(): Promise<void> {
+  const { serializeCurrent, currentRvsUrl, currentRvsApiKey } = useTngConfig();
+  const { cacheSaltSnapshot } = useCacheSaltConfig();
+  await flushSettingsCache(
+    buildSettingsCacheSnapshot(
+      serializeCurrent(),
+      apiKey.value,
+      currentRvsUrl(),
+      currentRvsApiKey(),
+      cacheSaltSnapshot(),
+      traceRecheck.value,
+      schedule.value,
+    ),
+  );
+}
+
+async function saveSchedule() {
+  if (scheduleSaving.value) return;
+  const minutes = resolvedIntervalMinutes();
+  if (minutes === undefined) {
+    scheduleError.value = `间隔需为 ${MIN_INTERVAL_MINUTES}–${MAX_INTERVAL_MINUTES} 之间的整数分钟`;
+    return;
+  }
+  // 即时生效：先应用并重排，再落盘；落盘失败不回滚内存配置。
+  scheduleApi.apply({ ...scheduleDraft.value, intervalMinutes: minutes });
+  scheduleSaving.value = true;
+  try {
+    await flushScheduleCache();
+    closePanel();
+  } catch (error) {
+    scheduleError.value = `保存设置失败: ${errorText(error)}`;
+  } finally {
+    scheduleSaving.value = false;
+  }
 }
 
 function selectTab(tab: "latest" | "history") {
@@ -348,9 +414,8 @@ async function confirmRemoval() {
   pendingRemoval.value = undefined;
   if (target === undefined) return;
   try {
-    if (target === "all") await traceHistoryClear();
-    else await traceHistoryDelete(target);
-    if (target === "all" || historyDetail.value?.id === target) closeHistoryDetail();
+    await traceHistoryDelete(target);
+    if (historyDetail.value?.id === target) closeHistoryDetail();
     await loadHistory(0);
   } catch (error) {
     historyError.value = errorText(error);
@@ -381,9 +446,13 @@ function viewSnapshot() {
 function closePanel() {
   panel.value = undefined;
   openedSnapshot.value = undefined;
-  scheduleMode.value = "interval";
-  scheduleInterval.value = "30";
+  scheduleError.value = undefined;
 }
+
+// 每次对比完成（手动或定期）都自动刷新历史，不再提供手动刷新按钮。
+watch(report, () => {
+  if (activeTab.value === "history") void loadHistory(0);
+});
 
 onMounted(() => {
   // 进入本页即完成模型发现，与推理页共用同一份清单与选中模型。
@@ -413,7 +482,7 @@ onBeforeUnmount(() => {
           :disabled="!canCompare || running"
           :loading="running"
           data-test="compare-now"
-          @click="runComparison"
+          @click="compareNow"
         >
           <template #icon><ReloadOutlined aria-hidden="true" /></template>
           立即对比
@@ -434,21 +503,58 @@ onBeforeUnmount(() => {
       </button>
     </p>
 
-    <section class="report-workspace" aria-label="远程证明报告工作区">
-      <section class="settings-row" aria-label="执行设置">
-        <span class="schedule-status"
-          ><ClockCircleOutlined aria-hidden="true" /> 定期对比未开启</span
+    <section class="settings-row" aria-label="执行设置">
+      <span class="schedule-status" data-test="schedule-status"
+        ><ClockCircleOutlined aria-hidden="true" />
+        {{ schedule.enabled ? "定期对比已开启" : "定期对比未开启" }}</span
+      >
+      <span data-test="schedule-frequency"
+        >执行频率 {{ schedule.enabled ? frequencyText : "—" }}</span
+      >
+      <span data-test="schedule-next"
+        >下次执行 {{ schedule.enabled ? scheduleNextText : "—" }}</span
+      >
+      <span class="schedule-divider" aria-hidden="true"></span>
+      <label class="schedule-target" data-test="schedule-target">
+        <span>目标模型</span>
+        <a-select
+          :value="model"
+          :options="modelOptions"
+          :disabled="!canSelectModel"
+          :placeholder="modelStateMessage"
+          :allow-clear="false"
+          show-search
+          :filter-option="filterModelOption"
+          size="small"
+          aria-label="选择对比模型"
+          data-test="schedule-model-select"
+          @update:value="selectModel"
+        />
+      </label>
+      <span
+        v-if="schedule.enabled"
+        class="schedule-outcome"
+        :class="{ 'schedule-outcome-warn': scheduleLastWarn }"
+        data-test="schedule-last"
+        >上次定期对比 {{ scheduleLastText }}</span
+      >
+      <div class="report-actions">
+        <button
+          class="report-link"
+          type="button"
+          data-test="open-schedule"
+          @click="openSchedulePanel"
         >
-        <span>执行频率 —</span>
-        <span>下次执行 —</span>
-        <span class="schedule-divider" aria-hidden="true"></span>
-        <span>目标环境 —</span>
-        <div class="report-actions">
-          <button class="report-link" type="button" @click="panel = 'schedule'">对比设置</button>
-          <button class="report-link" type="button" @click="panel = 'baseline'">基线管理</button>
-        </div>
-      </section>
+          对比设置
+        </button>
+        <button class="report-link" type="button" @click="panel = 'baseline'">基线管理</button>
+      </div>
+    </section>
+    <p v-if="schedule.enabled && scheduleNotice" class="compare-hint" data-test="schedule-notice">
+      {{ scheduleNotice }}
+    </p>
 
+    <section class="report-workspace" aria-label="远程证明报告工作区">
       <section class="baseline-card" aria-labelledby="active-baseline-title">
         <div class="baseline-heading">
           <h2 id="active-baseline-title">当前启用基线</h2>
@@ -494,13 +600,14 @@ onBeforeUnmount(() => {
         </p>
         <div v-if="runError" class="run-error" data-test="run-error">
           <span>{{ runError }}</span>
-          <a-button size="small" data-test="retry-run" @click="runComparison">重试</a-button>
+          <a-button size="small" data-test="retry-run" @click="compareNow">重试</a-button>
         </div>
 
         <attestation-result-tree
           :report="report"
           :probe-nonce="nonce"
           :comparison-time="latestComparisonTime"
+          :trigger="summary?.trigger"
         />
 
         <div class="report-sources">
@@ -547,26 +654,6 @@ onBeforeUnmount(() => {
       </section>
 
       <section v-else class="report-history" aria-label="历史记录">
-        <div class="history-heading">
-          <h2>对比记录</h2>
-          <div class="history-actions">
-            <a-button
-              size="small"
-              :loading="historyLoading"
-              data-test="history-refresh"
-              @click="loadHistory(historyOffset)"
-              >刷新</a-button
-            >
-            <a-button
-              size="small"
-              danger
-              :disabled="historyTotal === 0"
-              data-test="history-clear"
-              @click="pendingRemoval = 'all'"
-              >清空历史</a-button
-            >
-          </div>
-        </div>
         <p v-if="historyNotice" class="result-note" data-test="history-notice">
           {{ historyNotice }}
         </p>
@@ -658,44 +745,58 @@ onBeforeUnmount(() => {
         <pre class="snapshot-text" data-test="snapshot-text" tabindex="0">{{ snapshotText }}</pre>
       </template>
       <template v-else-if="panel === 'schedule'">
-        <label class="form-check"><input type="checkbox" disabled /> 启用定期对比</label>
+        <label class="form-check"
+          ><input v-model="scheduleDraft.enabled" type="checkbox" data-test="schedule-enabled" />
+          启用定期对比</label
+        >
         <label class="form-field">
           执行方式
-          <select v-model="scheduleMode">
+          <select v-model="scheduleDraft.mode" data-test="schedule-mode">
             <option value="interval">按时间间隔</option>
             <option value="daily">每天固定时间一次</option>
           </select>
         </label>
-        <template v-if="scheduleMode === 'interval'">
+        <template v-if="scheduleDraft.mode === 'interval'">
           <label class="form-field">
             对比频率
-            <select v-model="scheduleInterval">
+            <select v-model="scheduleIntervalChoice" data-test="schedule-interval">
               <option value="15">每 15 分钟</option>
               <option value="30">每 30 分钟</option>
               <option value="60">每 1 小时</option>
               <option value="custom">自定义</option>
             </select>
           </label>
-          <label v-if="scheduleInterval === 'custom'" class="form-field">
+          <label v-if="scheduleIntervalChoice === 'custom'" class="form-field">
             间隔（分钟）
-            <input type="number" min="1" disabled />
+            <input
+              v-model="scheduleCustomInterval"
+              type="number"
+              :min="MIN_INTERVAL_MINUTES"
+              :max="MAX_INTERVAL_MINUTES"
+              data-test="schedule-custom-interval"
+            />
           </label>
         </template>
         <label v-else class="form-field">
           每天执行时间
-          <input type="time" disabled />
+          <input v-model="scheduleDraft.dailyTime" type="time" data-test="schedule-daily-time" />
         </label>
         <dl class="schedule-context">
           <div>
             <dt>核验模式</dt>
-            <dd>—</dd>
+            <dd>
+              {{ traceRecheck.referenceMode === "bundle" ? "本地参考值容器" : "在线参考值服务" }}
+            </dd>
           </div>
           <div>
             <dt>启用基线</dt>
-            <dd>尚未启用基线</dd>
+            <dd>{{ referenceSourceText }}</dd>
           </div>
         </dl>
-        <p class="panel-note">定期对比待接入。</p>
+        <p v-if="scheduleError" class="run-error" data-test="schedule-error">{{ scheduleError }}</p>
+        <p class="panel-note">
+          定期对比只在客户端运行期间生效：关闭客户端后不再执行，重新启动后按配置重新排期，不补跑已错过的时点。
+        </p>
       </template>
       <template v-else-if="panel === 'baseline'">
         <div class="baseline-management">
@@ -744,8 +845,14 @@ onBeforeUnmount(() => {
             <a-button @click="closePanel">关闭</a-button>
           </template>
           <template v-else-if="panel === 'schedule'">
-            <a-button @click="closePanel">取消</a-button>
-            <a-button disabled type="primary">保存设置</a-button>
+            <a-button data-test="schedule-cancel" @click="closePanel">取消</a-button>
+            <a-button
+              type="primary"
+              :loading="scheduleSaving"
+              data-test="schedule-save"
+              @click="saveSchedule"
+              >保存设置</a-button
+            >
           </template>
           <template v-else-if="panel === 'baseline'">
             <a-button @click="closePanel">关闭</a-button>
@@ -832,13 +939,14 @@ onBeforeUnmount(() => {
           :report="historyDetail.report"
           :probe-nonce="historyDetail.nonce"
           :comparison-time="formatTraceTime(historyDetail.finished_at_epoch_ms)"
+          :trigger="historyDetail.trigger"
         />
       </template>
     </a-modal>
 
     <a-modal
       :open="pendingRemoval !== undefined"
-      :title="pendingRemoval === 'all' ? '清空历史记录' : '删除对比记录'"
+      title="删除对比记录"
       :get-container="false"
       :width="420"
       ok-text="确认"
@@ -847,13 +955,7 @@ onBeforeUnmount(() => {
       @ok="confirmRemoval"
       @cancel="pendingRemoval = undefined"
     >
-      <p data-test="history-confirm-text">
-        {{
-          pendingRemoval === "all"
-            ? "将删除全部对比记录与不再被引用的参考值原文，且无法恢复。"
-            : "该记录与其独有的参考值原文将被删除，且无法恢复。"
-        }}
-      </p>
+      <p data-test="history-confirm-text">该记录与其独有的参考值原文将被删除，且无法恢复。</p>
     </a-modal>
   </div>
 </template>
@@ -928,12 +1030,26 @@ onBeforeUnmount(() => {
 .settings-row {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 12px;
   flex-wrap: wrap;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--report-border);
+  margin-bottom: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--report-border);
+  border-radius: 10px;
+  background: #fff;
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 13px;
+}
+
+.schedule-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+}
+
+.schedule-target :deep(.ant-select) {
+  min-width: 200px;
 }
 
 .schedule-status {
@@ -941,6 +1057,15 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   color: #786b54;
+}
+
+.schedule-outcome {
+  color: var(--report-muted);
+}
+
+.schedule-outcome-warn {
+  color: #b45309;
+  font-weight: 500;
 }
 
 .schedule-divider {
@@ -1002,26 +1127,10 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.baseline-fields {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-  margin: 0;
-}
-
-.baseline-fields dt,
 .report-source small,
 .snapshot-row p {
   color: var(--report-muted);
   font-size: 11px;
-}
-
-.baseline-fields dd {
-  margin: 3px 0 0;
-  color: #335777;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.6;
 }
 
 .report-tabs {
@@ -1115,36 +1224,8 @@ onBeforeUnmount(() => {
   margin: 3px 0 0;
 }
 
-.neutral-status {
-  display: inline-block;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #f4f1ea;
-  color: #75684f;
-  font-size: 10px;
-  line-height: 17px;
-}
-
 .report-history {
   padding-top: 16px;
-}
-
-.report-history h2 {
-  margin: 0 0 9px;
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.history-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.history-actions {
-  display: flex;
-  gap: 8px;
 }
 
 .history-ops {
@@ -1225,8 +1306,7 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-.report-view :deep(.ant-btn),
-.import-tabs button {
+.report-view :deep(.ant-btn) {
   padding: 6px 11px;
   height: auto;
   border: 1px solid #d7e3f1;
@@ -1425,49 +1505,12 @@ onBeforeUnmount(() => {
   margin-bottom: 16px;
 }
 
-.import-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-bottom: 10px;
-  padding: 0 0 10px;
-  border-bottom: 1px solid #e0eaf6;
-}
-
-.import-tabs button {
-  border-color: transparent;
-  background: transparent;
-  cursor: pointer;
-}
-
-.import-tabs button[aria-pressed="true"] {
-  border-color: #cfe2ff;
-  background: #edf5ff;
-  color: var(--report-blue);
-}
-
-@media (max-width: 900px) {
-  .baseline-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 650px) {
   .report-view {
     padding: 9px;
   }
   .report-workspace {
     padding: 0 11px 13px;
-  }
-  .result-summary {
-    flex-wrap: wrap;
-  }
-  .result-meta {
-    display: flex;
-    width: 100%;
-    margin-left: 0;
-    gap: 9px;
-    flex-wrap: wrap;
   }
 }
 

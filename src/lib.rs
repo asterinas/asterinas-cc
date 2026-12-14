@@ -120,9 +120,9 @@ pub fn run() {
             commands::attestation_history::trace_history_list,
             commands::attestation_history::trace_history_total,
             commands::attestation_history::trace_history_latest,
+            commands::attestation_history::trace_history_latest_scheduled,
             commands::attestation_history::trace_history_get,
             commands::attestation_history::trace_history_delete,
-            commands::attestation_history::trace_history_clear,
             commands::attestation::trace_history_replay,
             commands::attestation::trace_history_recheck
         ])

@@ -107,6 +107,19 @@ describe("AttestationResultTree 概览", () => {
     expect(view.get("[data-test=overview-checks]").text()).toContain("3 项");
   });
 
+  it("概览标明触发方式，缺省时显示占位", () => {
+    const withTrigger = (trigger: "manual" | "scheduled") =>
+      mount(AttestationResultTree, {
+        props: { report: report(), trigger },
+        global: { components: { "a-tooltip": Tooltip } },
+      });
+
+    expect(withTrigger("scheduled").get("[data-test=verdict-trigger]").text()).toBe("定期");
+    expect(withTrigger("manual").get("[data-test=verdict-trigger]").text()).toBe("手动");
+    // 没有存档记录时不能臆造触发方式。
+    expect(mountTree(report()).get("[data-test=verdict-trigger]").text()).toBe("—");
+  });
+
   it("缺失核验项单独列出，不并进一致计数", () => {
     const view = mountTree(
       report({

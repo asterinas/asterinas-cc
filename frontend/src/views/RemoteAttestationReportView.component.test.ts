@@ -1,11 +1,13 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { Button, Tooltip } from "ant-design-vue";
+import { Button, Select, Tooltip } from "ant-design-vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
 import { formatTraceTime } from "../traceTime";
 import { resetModelDiscovery } from "../composables/useModelDiscovery";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
+import { useAttestationSchedule } from "../composables/useAttestationSchedule";
+import { DEFAULT_ATTESTATION_SCHEDULE } from "../attestationSchedule";
 import { DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
 import RemoteAttestationReportView from "./RemoteAttestationReportView.vue";
 
@@ -26,13 +28,12 @@ const api = vi.hoisted(() => ({
   traceHistoryLatest: vi.fn(),
   traceHistoryGet: vi.fn(),
   traceHistoryDelete: vi.fn(),
-  traceHistoryClear: vi.fn(),
   traceHistoryReplay: vi.fn(),
   traceHistoryRecheck: vi.fn(),
 }));
 vi.mock("../tauri", () => api);
 
-const global = { components: { "a-button": Button, "a-tooltip": Tooltip } };
+const global = { components: { "a-button": Button, "a-tooltip": Tooltip, "a-select": Select } };
 
 const readySettings = {
   ...DEFAULT_TRACE_RECHECK,
@@ -167,6 +168,7 @@ describe("远程证明报告", () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...DEFAULT_TRACE_RECHECK });
     // 最新对比是模块级状态：用例之间必须显式清空。
     useAttestationReport().resetAttestationReport();
+    useAttestationSchedule().resetAttestationSchedule();
     resetModelDiscovery();
     api.discoverModels.mockResolvedValue(["qwen3-8-27b-fp8"]);
     api.traceHistoryLatest.mockResolvedValue(null);
@@ -303,6 +305,16 @@ describe("远程证明报告", () => {
     expect(api.traceReport).toHaveBeenCalledWith(
       expect.objectContaining({ nonce: "ab".repeat(32), referenceMode: "bundle" }),
     );
+    view.unmount();
+  });
+
+  it("手动对比在采集请求里标明触发方式", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    expect(api.traceReport).toHaveBeenCalledWith(expect.objectContaining({ trigger: "manual" }));
     view.unmount();
   });
 
@@ -649,14 +661,16 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("删除与清空历史都需要二次确认", async () => {
+  it("删除单条记录需要二次确认，且不提供清空与刷新入口", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
     api.traceHistoryList.mockResolvedValue([summary({ id: 9 })]);
     api.traceHistoryTotal.mockResolvedValue(1);
     api.traceHistoryDelete.mockResolvedValue(undefined);
-    api.traceHistoryClear.mockResolvedValue(undefined);
     const view = await mountView();
     await openHistoryTab(view);
+
+    expect(view.find("[data-test=history-clear]").exists()).toBe(false);
+    expect(view.find("[data-test=history-refresh]").exists()).toBe(false);
 
     await view.get("[data-test=history-delete]").trigger("click");
     await flushPromises();
@@ -668,16 +682,23 @@ describe("远程证明报告", () => {
     await confirm!.trigger("click");
     await flushPromises();
     expect(api.traceHistoryDelete).toHaveBeenCalledWith(9);
+    view.unmount();
+  });
 
-    await view.get("[data-test=history-clear]").trigger("click");
+  it("对比完成后历史列表自动刷新", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceHistoryList.mockResolvedValue([summary({ id: 9 })]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    const view = await mountView();
+    await openHistoryTab(view);
+    const callsBefore = api.traceHistoryList.mock.calls.length;
+
+    // 手动对比完成：不需要点任何刷新按钮，历史就应重新读取。
+    await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
-    expect(api.traceHistoryClear).not.toHaveBeenCalled();
-    await view
-      .findAll("button")
-      .find((button) => button.text().replace(/\s/g, "") === "确认")!
-      .trigger("click");
-    await flushPromises();
-    expect(api.traceHistoryClear).toHaveBeenCalled();
+
+    expect(api.traceHistoryList.mock.calls.length).toBeGreaterThan(callsBefore);
+    expect(api.traceHistoryList.mock.calls.at(-1)?.[0]).toBe(0);
     view.unmount();
   });
 
@@ -690,5 +711,124 @@ describe("远程证明报告", () => {
     expect(view.get("[data-test=history-error]").text()).toContain("证明历史库已损坏");
     expect(view.text()).not.toContain("暂无对比记录");
     view.unmount();
+  });
+
+  it("目标模型是可独立选择的下拉，与推理页共用选中模型", async () => {
+    api.discoverModels.mockResolvedValue(["qwen3-8-27b-fp8", "glm-4-9b"]);
+    const view = await mountView();
+    const inference = useInferenceConfig();
+
+    expect(view.find("[data-test=schedule-model-select]").exists()).toBe(true);
+    const select = view.findComponent(Select);
+    expect(select.props("value")).toBe("qwen3-8-27b-fp8");
+    expect(select.props("options")).toEqual([
+      { value: "qwen3-8-27b-fp8", label: "qwen3-8-27b-fp8" },
+      { value: "glm-4-9b", label: "glm-4-9b" },
+    ]);
+
+    select.vm.$emit("update:value", "glm-4-9b");
+    await flushPromises();
+    expect(inference.model.value).toBe("glm-4-9b");
+    view.unmount();
+  });
+
+  it("未启用定期对比时状态栏显示未开启与占位", async () => {
+    const view = await mountView();
+
+    expect(view.get("[data-test=schedule-status]").text()).toContain("定期对比未开启");
+    expect(view.get("[data-test=schedule-frequency]").text()).toContain("—");
+    expect(view.get("[data-test=schedule-next]").text()).toContain("—");
+    expect(view.find("[data-test=schedule-last]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("保存定期对比设置后立即生效并落盘", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+    await view.get("[data-test=schedule-enabled]").setValue(true);
+    await view.get("[data-test=schedule-interval]").setValue("15");
+    await view.get("[data-test=schedule-save]").trigger("click");
+    await flushPromises();
+
+    expect(useAttestationSchedule().schedule.value).toEqual({
+      enabled: true,
+      mode: "interval",
+      intervalMinutes: 15,
+      dailyTime: "09:00",
+    });
+    expect(api.flushSettingsCache).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tng: expect.objectContaining({
+          attestationSchedule: expect.objectContaining({ enabled: true, intervalMinutes: 15 }),
+        }),
+      }),
+    );
+    expect(view.get("[data-test=schedule-status]").text()).toContain("定期对比已开启");
+    view.unmount();
+    useAttestationSchedule().stop();
+  });
+
+  it("自定义间隔非法输入不保存", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+    await view.get("[data-test=schedule-enabled]").setValue(true);
+    await view.get("[data-test=schedule-interval]").setValue("custom");
+    await view.get("[data-test=schedule-custom-interval]").setValue("0");
+    await view.get("[data-test=schedule-save]").trigger("click");
+    await flushPromises();
+
+    expect(view.get("[data-test=schedule-error]").text()).toContain("间隔需为");
+    expect(api.flushSettingsCache).not.toHaveBeenCalled();
+    expect(useAttestationSchedule().schedule.value).toEqual(DEFAULT_ATTESTATION_SCHEDULE);
+    view.unmount();
+  });
+
+  it("取消不改变定期对比配置", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+    await view.get("[data-test=schedule-enabled]").setValue(true);
+    await view.get("[data-test=schedule-cancel]").trigger("click");
+    await flushPromises();
+
+    expect(useAttestationSchedule().schedule.value).toEqual(DEFAULT_ATTESTATION_SCHEDULE);
+    expect(api.flushSettingsCache).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("启用后状态栏显示频率、下次执行与上次定期结论", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 14, 8, 0, 0, 0));
+    const schedule = useAttestationSchedule();
+    schedule.apply({ enabled: true, mode: "interval", intervalMinutes: 30, dailyTime: "09:00" });
+    schedule.start();
+    schedule.lastOutcome.value = { verdict: "pass", finishedAtEpochMs: Date.now() };
+
+    const view = await mountView();
+    expect(view.get("[data-test=schedule-status]").text()).toContain("定期对比已开启");
+    expect(view.get("[data-test=schedule-frequency]").text()).toContain("每 30 分钟");
+    expect(view.get("[data-test=schedule-next]").text()).toContain("08:30:00");
+    expect(view.get("[data-test=schedule-last]").text()).toContain("通过");
+
+    // 非通过结论只做视觉标注，不弹窗。
+    schedule.lastOutcome.value = { verdict: "fail", finishedAtEpochMs: Date.now() };
+    await flushPromises();
+    const last = view.get("[data-test=schedule-last]");
+    expect(last.text()).toContain("不一致");
+    expect(last.classes()).toContain("schedule-outcome-warn");
+
+    view.unmount();
+    schedule.stop();
+    vi.useRealTimers();
+  });
+
+  it("跳过原因显示在状态栏下方", async () => {
+    const schedule = useAttestationSchedule();
+    schedule.apply({ enabled: true, mode: "interval", intervalMinutes: 30, dailyTime: "09:00" });
+    schedule.lastSkipReason.value = "网关未运行";
+
+    const view = await mountView();
+    expect(view.get("[data-test=schedule-notice]").text()).toContain("网关未运行");
+    view.unmount();
+    schedule.stop();
   });
 });

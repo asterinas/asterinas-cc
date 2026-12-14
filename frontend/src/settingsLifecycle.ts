@@ -1,6 +1,7 @@
 // Testable entry points for the App lifecycle: restore settings on startup and one
 // unified commit (flush + optional tng restart).
 import type { ConfigModel } from "./formspec";
+import type { AttestationScheduleSettings } from "./attestationSchedule";
 import type { CacheSaltSettings } from "./cacheSaltConfig";
 import type { TraceRecheckSettings } from "./traceRecheckConfig";
 import { buildSettingsCacheSnapshot, parseSettingsCache } from "./settingsCache";
@@ -17,6 +18,8 @@ export interface SettingsRestoreTarget {
   initializeCacheSalt(cacheSalt: CacheSaltSettings): void | Promise<void>;
   /** 恢复全链路远程证明对比配置；同样与 TNG 配置的 dirty 基线无关。 */
   initializeTraceRecheck(traceRecheck: TraceRecheckSettings): void | Promise<void>;
+  /** 恢复定期对比配置；只影响客户端调度，与 TNG 配置的 dirty 基线无关。 */
+  initializeAttestationSchedule(schedule: AttestationScheduleSettings): void | Promise<void>;
 }
 
 export async function bootstrapSettings(
@@ -32,6 +35,7 @@ export async function bootstrapSettings(
     target.initializeRvsApiKey(restored.rvsApiKey);
     await target.initializeCacheSalt(restored.cacheSalt);
     await target.initializeTraceRecheck(restored.traceRecheck);
+    await target.initializeAttestationSchedule(restored.attestationSchedule);
   } catch (error) {
     console.error("读取设置缓存失败", error);
     const fallback = parseSettingsCache({});
@@ -41,6 +45,7 @@ export async function bootstrapSettings(
     target.initializeRvsApiKey(fallback.rvsApiKey);
     await target.initializeCacheSalt(fallback.cacheSalt);
     await target.initializeTraceRecheck(fallback.traceRecheck);
+    await target.initializeAttestationSchedule(fallback.attestationSchedule);
   }
 }
 
@@ -58,6 +63,8 @@ export interface CommitDependencies {
   cacheSaltSnapshot(): CacheSaltSettings;
   /** 全链路远程证明配置：只随快照持久化，不影响重启决策。 */
   traceRecheckSnapshot(): TraceRecheckSettings;
+  /** 定期对比配置：只随快照持久化，不影响重启决策。 */
+  attestationScheduleSnapshot(): AttestationScheduleSettings;
   markSaved(): void;
   flushCache(payload: SettingsCachePayload): Promise<void>;
   getStatus(): Promise<{ reachable: boolean }>;
@@ -94,6 +101,7 @@ export function createSettingsCommitter(deps: CommitDependencies): SettingsCommi
       deps.currentRvsApiKey(),
       deps.cacheSaltSnapshot(),
       deps.traceRecheckSnapshot(),
+      deps.attestationScheduleSnapshot(),
     );
     try {
       await deps.flushCache(snapshot);

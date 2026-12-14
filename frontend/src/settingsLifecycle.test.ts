@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { bootstrapSettings, createSettingsCommitter } from "./settingsLifecycle";
 import type { CommitDependencies } from "./settingsLifecycle";
+import { DEFAULT_ATTESTATION_SCHEDULE } from "./attestationSchedule";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
 import { DEFAULT_TRACE_RECHECK } from "./traceRecheckConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
@@ -16,6 +17,7 @@ describe("settings bootstrap", () => {
     initializeRvsApiKey: vi.fn(),
     initializeCacheSalt: vi.fn(),
     initializeTraceRecheck: vi.fn(),
+    initializeAttestationSchedule: vi.fn(),
   });
 
   it("restores cached settings without exposing or calling a launch path", async () => {
@@ -132,6 +134,7 @@ describe("settings commit", () => {
     apiKey: () => "",
     cacheSaltSnapshot: () => DEFAULT_CACHE_SALT,
     traceRecheckSnapshot: () => DEFAULT_TRACE_RECHECK,
+    attestationScheduleSnapshot: () => DEFAULT_ATTESTATION_SCHEDULE,
     markSaved: vi.fn(),
     flushCache: vi.fn().mockResolvedValue(undefined),
     getStatus: vi.fn().mockResolvedValue({ reachable: true }),

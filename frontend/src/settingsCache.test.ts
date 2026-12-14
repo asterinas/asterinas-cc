@@ -5,6 +5,7 @@ import {
   parseSettingsCache,
 } from "./settingsCache";
 import { parse, serialize } from "./configmodel";
+import { DEFAULT_ATTESTATION_SCHEDULE } from "./attestationSchedule";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
 import { DEFAULT_TRACE_RECHECK } from "./traceRecheckConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
@@ -141,6 +142,7 @@ describe("settings cache parsing", () => {
         rvsApiKey: "adm-rvs-key",
         cacheSalt: DEFAULT_CACHE_SALT,
         traceRecheck: DEFAULT_TRACE_RECHECK,
+        attestationSchedule: DEFAULT_ATTESTATION_SCHEDULE,
       },
     });
     expect(Object.keys(snapshot.tng)).toEqual([
@@ -150,6 +152,7 @@ describe("settings cache parsing", () => {
       "rvsApiKey",
       "cacheSalt",
       "traceRecheck",
+      "attestationSchedule",
     ]);
     expect(JSON.stringify(snapshot)).not.toContain("prompt");
     expect(JSON.stringify(snapshot)).not.toContain('"model"');
@@ -306,5 +309,55 @@ describe("缓存盐配置的缓存恢复", () => {
       });
       expect(state.cacheSalt.countThreshold).toBe(DEFAULT_CACHE_SALT.countThreshold);
     }
+  });
+});
+
+describe("定期对比配置的缓存恢复", () => {
+  const schedule = {
+    enabled: true,
+    mode: "daily" as const,
+    intervalMinutes: 15,
+    dailyTime: "21:30",
+  };
+
+  it("快照写入后原样恢复", () => {
+    const snapshot = buildSettingsCacheSnapshot(
+      validConfig,
+      "key",
+      DEFAULT_RVS_URL,
+      "",
+      DEFAULT_CACHE_SALT,
+      DEFAULT_TRACE_RECHECK,
+      schedule,
+    );
+    expect(snapshot.tng.attestationSchedule).toEqual(schedule);
+    expect(parseSettingsCache(snapshot).attestationSchedule).toEqual(schedule);
+  });
+
+  it("旧缓存没有该字段时保持停用", () => {
+    const state = parseSettingsCache({ schemaVersion: 1, tng: { configJson: validConfig } });
+    expect(state.attestationSchedule).toEqual(DEFAULT_ATTESTATION_SCHEDULE);
+    expect(state.attestationSchedule.enabled).toBe(false);
+  });
+
+  it("非法字段逐项回落，合法字段保留", () => {
+    const state = parseSettingsCache({
+      schemaVersion: 1,
+      tng: {
+        configJson: validConfig,
+        attestationSchedule: {
+          enabled: true,
+          mode: "cron",
+          intervalMinutes: 0,
+          dailyTime: "25:00",
+        },
+      },
+    });
+    expect(state.attestationSchedule).toEqual({
+      enabled: true,
+      mode: "interval",
+      intervalMinutes: DEFAULT_ATTESTATION_SCHEDULE.intervalMinutes,
+      dailyTime: DEFAULT_ATTESTATION_SCHEDULE.dailyTime,
+    });
   });
 });
