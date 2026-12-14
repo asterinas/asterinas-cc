@@ -300,6 +300,22 @@ export async function pickImportPath(): Promise<string | null> {
   return p ? (p as string) : null;
 }
 
+/**
+ * 原生"打开文件"对话框，选择参考值容器（gzip tar，内含 corims/*.cose）。
+ *
+ * 容器文件名形如 `bundle.tar.gz`，其扩展名是 `gz`，因此过滤列表必须包含
+ * `gz`；只写 `tar.gz` 会让系统认为没有文件匹配而全部置灰。
+ */
+export async function pickTraceBundlePath(): Promise<string | null> {
+  const p = await withDialogGuard(() =>
+    openDialog({
+      multiple: false,
+      filters: [{ name: "参考值容器", extensions: ["gz", "tgz", "tar", "cose", "corim"] }],
+    }),
+  );
+  return p ? (p as string) : null;
+}
+
 /** 原生"另存为"对话框，返回所选路径或 null（取消）。 */
 export async function pickExportPath(): Promise<string | null> {
   const p = await withDialogGuard(() =>

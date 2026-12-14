@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 const saveDialogMock = vi.hoisted(() => vi.fn());
+const openDialogMock = vi.hoisted(() => vi.fn());
 
 // Channel 以最小测试替身提供（真实实现依赖 window.__TAURI_INTERNALS__）。
 vi.mock("@tauri-apps/api/core", () => ({
@@ -11,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({
-  open: vi.fn(),
+  open: openDialogMock,
   save: saveDialogMock,
 }));
 
@@ -19,6 +20,7 @@ const {
   exportRemoteAttestationReport,
   launchTng,
   pickRemoteAttestationReportPath,
+  pickTraceBundlePath,
   runAgentMessage,
   sendInferenceStream,
   stopInferenceStream,
@@ -66,6 +68,16 @@ describe("remote attestation report Tauri wrappers", () => {
     saveDialogMock.mockResolvedValue(undefined);
 
     await expect(pickRemoteAttestationReportPath()).resolves.toBeNull();
+  });
+
+  it("allows a .tar.gz bundle by filtering on the gz extension", async () => {
+    openDialogMock.mockResolvedValue("/tmp/reference-baseline-demo.tar.gz");
+
+    await expect(pickTraceBundlePath()).resolves.toBe("/tmp/reference-baseline-demo.tar.gz");
+    expect(openDialogMock).toHaveBeenCalledWith({
+      multiple: false,
+      filters: [{ name: "参考值容器", extensions: ["gz", "tgz", "tar", "cose", "corim"] }],
+    });
   });
 
   it("writes the report as pretty JSON through export_config", async () => {

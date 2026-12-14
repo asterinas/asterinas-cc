@@ -33,7 +33,8 @@ export interface TraceRecheckSettings {
 export const DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000002";
 
 export const DEFAULT_TRACE_RECHECK: TraceRecheckSettings = {
-  enabled: false,
+  // 配置已并入远程证明报告页，不再提供启用开关，因此恒为启用。
+  enabled: true,
   infravsUrl: "",
   infravsApiKey: "",
   referenceMode: "bundle",
@@ -41,8 +42,10 @@ export const DEFAULT_TRACE_RECHECK: TraceRecheckSettings = {
   rvsUrl: "",
   rvsApiKey: "",
   tenantId: DEFAULT_TENANT_ID,
-  acceptAnyCert: false,
-  expectedHops: null,
+  // 部署环境普遍使用自签证书，界面不再提供证书校验开关，固定放行任何证书。
+  acceptAnyCert: true,
+  // 默认按 2 跳判定完整性；留空仍表示不判完整性。
+  expectedHops: 2,
   pollTimeoutSeconds: 10,
   pollIntervalMs: 500,
 };
@@ -91,7 +94,8 @@ export function restoredTraceRecheck(value: unknown): TraceRecheckSettings {
     : DEFAULT_TRACE_RECHECK.referenceMode;
   const tenantId = restoredString(raw.tenantId, DEFAULT_TRACE_RECHECK.tenantId).trim();
   return {
-    enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_TRACE_RECHECK.enabled,
+    // 旧缓存里的 enabled: false 一并忽略：界面已没有该开关，功能恒为启用。
+    enabled: true,
     infravsUrl: restoredString(raw.infravsUrl, DEFAULT_TRACE_RECHECK.infravsUrl),
     infravsApiKey: restoredString(raw.infravsApiKey, DEFAULT_TRACE_RECHECK.infravsApiKey),
     referenceMode: mode,
@@ -103,7 +107,8 @@ export function restoredTraceRecheck(value: unknown): TraceRecheckSettings {
       typeof raw.acceptAnyCert === "boolean"
         ? raw.acceptAnyCert
         : DEFAULT_TRACE_RECHECK.acceptAnyCert,
-    expectedHops: normalizeExpectedHops(raw.expectedHops),
+    // 期望跳数固定 2 跳，界面不再提供调整入口；旧缓存里的其它取值一律按 2 处理。
+    expectedHops: DEFAULT_TRACE_RECHECK.expectedHops,
     pollTimeoutSeconds: normalizePollTimeoutSeconds(raw.pollTimeoutSeconds),
     pollIntervalMs: normalizePollIntervalMs(raw.pollIntervalMs),
   };
@@ -111,7 +116,7 @@ export function restoredTraceRecheck(value: unknown): TraceRecheckSettings {
 
 /** 判断当前来源是否已具备执行对比的最小配置。 */
 export function isTraceRecheckReady(settings: TraceRecheckSettings): boolean {
-  if (!settings.enabled || settings.infravsUrl.trim() === "") return false;
+  if (settings.infravsUrl.trim() === "") return false;
   if (settings.referenceMode === "bundle") return settings.bundlePath.trim() !== "";
   return settings.rvsUrl.trim() !== "";
 }

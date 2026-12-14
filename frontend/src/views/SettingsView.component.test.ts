@@ -63,6 +63,7 @@ const tauriMocks = vi.hoisted(() => ({
   pickExportPath: vi.fn(),
   pickImportPath: vi.fn(),
   pickLogPath: vi.fn(),
+  pickTraceBundlePath: vi.fn(),
   traceBegin: vi.fn(),
   traceProbe: vi.fn(),
   traceReport: vi.fn(),
@@ -470,11 +471,25 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     await wrapper.get('[aria-label="远程证明"]').trigger("click");
     await nextTick();
 
-    expect(wrapper.text()).not.toContain("远程证明服务配置");
+    expect(wrapper.text()).not.toContain("参考值服务配置");
     expect(wrapper.find('input[placeholder="请输入 RVS API Key"]').exists()).toBe(false);
     // Turning RA off only affects rendering: committed values are kept so they can be
     // restored when RA is turned on again.
     expect(rvsApiKey.value).toBe("adm-kept");
+    wrapper.unmount();
+  });
+
+  it("TNG 配置与参考值服务配置是两个独立分区", async () => {
+    const wrapper = await mountView();
+    const tngBlock = wrapper.get('[data-test="tng-config-block"]');
+    const rvsBlock = wrapper.get('[data-test="rvs-config-block"]');
+
+    expect(tngBlock.text()).toContain("TNG 配置");
+    expect(rvsBlock.text()).toContain("参考值服务配置");
+    // 说明 RVS 配置不只服务 TNG。
+    expect(rvsBlock.text()).toContain("远程证明报告页");
+    // RVS 配置不能嵌在 TNG 配置框内部。
+    expect(tngBlock.find('[data-test="rvs-config-block"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -763,114 +778,26 @@ describe("密态推理缓存盐配置", () => {
   });
 });
 
-describe("全链路远程证明设置卡", () => {
-  function cardOrder(wrapper: ReturnType<typeof mount>) {
-    return wrapper.findAll(".feature-card").map((card) => card.attributes("data-test"));
-  }
-
-  it("功能卡位于密态推理卡上方", async () => {
+describe("设置页不再承载全链路远程证明配置", () => {
+  it("功能配置区只剩密态推理功能卡", async () => {
     const wrapper = await mountView();
-    const order = cardOrder(wrapper);
-    expect(order).toEqual(["trace-recheck-card", "inference-card"]);
-    wrapper.unmount();
-  });
-
-  it("默认关闭且只显示本地参考值容器参数", async () => {
-    const wrapper = await mountView();
-    expect(wrapper.find('button[data-test="trace-enabled"]').classes()).not.toContain(
-      "ant-switch-checked",
-    );
-    expect(wrapper.find('[data-test="trace-bundle-path"]').exists()).toBe(true);
+    const order = wrapper.findAll(".feature-card").map((card) => card.attributes("data-test"));
+    expect(order).toEqual(["inference-card"]);
+    expect(wrapper.find('[data-test="trace-recheck-card"]').exists()).toBe(false);
+    expect(wrapper.find('[data-test="trace-enabled"]').exists()).toBe(false);
     expect(wrapper.find('[data-test="trace-rvs-url"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="trace-tenant"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
-  it("切换到在线参考值服务后只显示在线参数", async () => {
+  it("已启用功能计数不再包含全链路远程证明", async () => {
     const wrapper = await mountView();
-    const radios = wrapper
-      .find('[data-test="trace-reference-mode"]')
-      .findAll('input[type="radio"]');
-    const rvs = radios.find((item) => (item.element as HTMLInputElement).value === "rvs");
-    expect(rvs).toBeDefined();
-    await rvs!.setValue();
-    await flushPromises();
-
-    expect(wrapper.find('[data-test="trace-rvs-url"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="trace-rvs-key"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="trace-tenant"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="trace-bundle-path"]').exists()).toBe(false);
-    expect(traceRecheck.value.referenceMode).toBe("rvs");
-    wrapper.unmount();
-  });
-
-  it("高级参数默认折叠，展开后出现采集窗口与轮询间隔", async () => {
-    const wrapper = await mountView();
-    expect(wrapper.find('[data-test="trace-poll-timeout"]').exists()).toBe(false);
-    expect(wrapper.find('[data-test="trace-poll-interval"]').exists()).toBe(false);
-
-    const toggle = buttonByText(wrapper, "展开高级参数");
-    expect(toggle).toBeDefined();
-    await toggle!.trigger("click");
-    await flushPromises();
-
-    expect(wrapper.find('[data-test="trace-poll-timeout"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="trace-poll-interval"]').exists()).toBe(true);
-    expect(wrapper.find('[data-test="trace-expected-hops"]').exists()).toBe(true);
-    wrapper.unmount();
-  });
-
-  it("默认校验证书，勾选后才接受任何证书", async () => {
-    const wrapper = await mountView();
-    await buttonByText(wrapper, "展开高级参数")!.trigger("click");
-    await flushPromises();
-
-    const checkbox = wrapper.get('[data-test="trace-accept-any-cert"]');
-    expect((checkbox.element as HTMLInputElement).checked).toBe(false);
-    expect(traceRecheck.value.acceptAnyCert).toBe(false);
-
-    await checkbox.setValue(true);
-    await flushPromises();
-    expect(traceRecheck.value.acceptAnyCert).toBe(true);
-    wrapper.unmount();
-  });
-
-  it("导入参考值容器成功后显示文档数量并记下路径", async () => {
-    tauriMocks.pickImportPath.mockResolvedValue("/tmp/bundle.tar.gz");
-    tauriMocks.traceInspectBundle.mockResolvedValue({
-      corims: [{ corimId: "a", layer: "platform", entries: 3 }],
-      verified: false,
-    });
-    const wrapper = await mountView();
-
-    await wrapper.find('[data-test="trace-bundle-import"]').trigger("click");
-    await flushPromises();
-
-    const summary = wrapper.find('[data-test="trace-bundle-summary"]');
-    expect(summary.exists()).toBe(true);
-    expect(summary.text()).toContain("1 个参考值文档");
-    expect(traceRecheck.value.bundlePath).toBe("/tmp/bundle.tar.gz");
-    wrapper.unmount();
-  });
-
-  it("导入失败时展示失败原因且不记路径", async () => {
-    tauriMocks.pickImportPath.mockResolvedValue("/tmp/bad.tar.gz");
-    tauriMocks.traceInspectBundle.mockRejectedValue("不是合法的参考值容器");
-    const wrapper = await mountView();
-
-    await wrapper.find('[data-test="trace-bundle-import"]').trigger("click");
-    await flushPromises();
-
-    expect(wrapper.text()).toContain("不是合法的参考值容器");
-    expect(wrapper.find('[data-test="trace-bundle-summary"]').exists()).toBe(false);
-    expect(traceRecheck.value.bundlePath).toBe("");
+    expect(wrapper.find('[data-test="enabled-feature-count"]').text()).toContain("已启用 1 个功能");
     wrapper.unmount();
   });
 
   it("远程证明凭据不进入配置导出", async () => {
     traceRecheck.value = {
       ...DEFAULT_TRACE_RECHECK,
-      enabled: true,
       referenceMode: "rvs",
       infravsApiKey: "sentinel-infravs-key",
       rvsApiKey: "sentinel-rvs-key",
@@ -888,21 +815,6 @@ describe("全链路远程证明设置卡", () => {
     expect(exportedJson).not.toContain("sentinel-rvs-key");
     expect(exportedJson).not.toContain("sentinel-tenant");
     expect(exportedJson).not.toContain("traceRecheck");
-    wrapper.unmount();
-  });
-
-  it("启用后已启用功能计数随之更新", async () => {
-    const wrapper = await mountView();
-    expect(wrapper.find('[data-test="enabled-feature-count"]').text()).toContain("已启用 1 个功能");
-
-    await wrapper.find('button[data-test="trace-enabled"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find('[data-test="enabled-feature-count"]').text()).toContain("已启用 2 个功能");
-    expect(traceRecheck.value.enabled).toBe(true);
-
-    await wrapper.find('button[data-test="trace-enabled"]').trigger("click");
-    await flushPromises();
-    expect(wrapper.find('[data-test="enabled-feature-count"]').text()).toContain("已启用 1 个功能");
     wrapper.unmount();
   });
 });

@@ -1208,6 +1208,11 @@ textarea {
   margin-bottom: 12px;
   border-color: rgba(22, 119, 255, 0.18);
 }
+/* 设置页的两个独立分区：TNG 配置与参考值服务配置各占一个框。 */
+.settings-block {
+  margin-top: 20px;
+  margin-bottom: 12px;
+}
 .feature-card .ant-card-head {
   min-height: 66px;
 }

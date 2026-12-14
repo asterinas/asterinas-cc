@@ -21,7 +21,9 @@ describe("RemoteAttestationServiceConfig", () => {
       props: { ...baseProps, value: "https://private-rvs.example.com:8443" },
       global: globalComponents,
     });
-    expect(visible.text()).toContain("远程证明服务配置");
+    expect(visible.text()).toContain("参考值服务配置");
+    // 说明这份配置同时被 TNG 与远程证明报告页使用。
+    expect(visible.text()).toContain("远程证明报告页");
     expect(visible.text()).toContain("参考值服务地址");
     expect(visible.text()).not.toContain("RVS 地址");
     expect(visible.text()).not.toContain("RATS_TEE_VERIFIER_URL");
@@ -37,7 +39,7 @@ describe("RemoteAttestationServiceConfig", () => {
       props: { ...baseProps, visible: false, value: "https://private-rvs.example.com:8443" },
       global: globalComponents,
     });
-    expect(hidden.text()).not.toContain("远程证明服务配置");
+    expect(hidden.text()).not.toContain("参考值服务配置");
     expect(hidden.find("input").exists()).toBe(false);
   });
 
