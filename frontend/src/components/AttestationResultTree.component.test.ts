@@ -317,7 +317,7 @@ describe("AttestationResultTree GPU 层", () => {
 });
 
 describe("AttestationResultTree 跳折叠", () => {
-  it("点击跳标号收起整跳明细，再点恢复", async () => {
+  it("点击三角箭头收起整跳明细，再点恢复", async () => {
     const view = mountTree(report());
     expect(view.findAll("[data-test=layer]")).toHaveLength(1);
 
@@ -345,6 +345,11 @@ describe("AttestationResultTree 跳折叠", () => {
     );
     const toggles = view.findAll("[data-test=hop-toggle]");
     expect(toggles).toHaveLength(2);
+    // 前两跳按链路角色给固定标题，应用名跟在后面。
+    const titles = view.findAll(".hop-head h3").map((node) => node.text());
+    expect(titles).toEqual(["网关 TEE：gateway", "引擎 TEE：engine"]);
+    // 折叠开关是三角箭头，不再显示跳标号数字。
+    expect(toggles[0].text()).toBe("▶");
 
     await toggles[0].trigger("click");
     const layers = view.findAll("[data-test=layer]");

@@ -92,7 +92,15 @@ function verdictTone(row: TraceCheckRow): GroupTone {
 
 const collapsedHops = ref<ReadonlySet<number>>(new Set());
 
-/** 跳标号即折叠开关：默认展开，点击收起该跳的整块明细。 */
+/** 前两跳按链路角色给固定标题，其余跳直接显示应用名。 */
+const HOP_ROLE_TITLES = ["网关 TEE", "引擎 TEE"];
+
+function hopTitle(hopIndex: number, appName: string): string {
+  const role = HOP_ROLE_TITLES[hopIndex];
+  return role === undefined ? appName : `${role}：${appName}`;
+}
+
+/** 三角箭头即折叠开关：默认展开，点击收起该跳的整块明细。 */
 function isHopOpen(hopIndex: number): boolean {
   return !collapsedHops.value.has(hopIndex);
 }
@@ -212,15 +220,15 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
       <header class="hop-head">
         <button
           type="button"
-          class="hop-index"
+          class="hop-toggle"
           :aria-expanded="isHopOpen(hopIndex)"
           :title="isHopOpen(hopIndex) ? '折叠该跳' : '展开该跳'"
           data-test="hop-toggle"
           @click="toggleHop(hopIndex)"
         >
-          {{ hopIndex + 1 }}
+          <span class="caret" aria-hidden="true">▶</span>
         </button>
-        <h3 :title="hop.appName">{{ hop.appName }}</h3>
+        <h3 :title="hopTitle(hopIndex, hop.appName)">{{ hopTitle(hopIndex, hop.appName) }}</h3>
         <!-- 表格外的标识一律完整展示，不截断；采集时间按本地时区展示。 -->
         <span class="hop-sub" data-test="hop-id"
           >{{ formatTraceTimestamp(hop.createdAt) }} · 记录 {{ hop.attestationId }}</span
@@ -480,30 +488,24 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   border-bottom: 1px solid var(--border);
 }
 
-.hop-index {
+/* 跳的折叠开关与分组一致：同一个三角箭头，展开时朝下。 */
+.hop-toggle {
   display: grid;
   place-items: center;
-  width: 22px;
+  width: 16px;
   height: 22px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: #edf5ff;
-  color: #1677ff;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 600;
+  border: 0;
+  background: transparent;
   cursor: pointer;
 }
 
-.hop-index:hover {
-  border-color: #91bbf5;
-  background: #e2efff;
+.hop-toggle:hover .caret {
+  color: #1677ff;
 }
 
-.hop-index[aria-expanded="false"] {
-  background: #f4f7fb;
-  color: #8aa6c6;
+.hop-toggle[aria-expanded="true"] .caret {
+  transform: rotate(90deg);
 }
 
 .hop-head h3 {

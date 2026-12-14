@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { Button, Select, Tooltip } from "ant-design-vue";
+import { Button, Modal, Select, Tooltip } from "ant-design-vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   pickRemoteAttestationReportPath: vi.fn(),
   exportRemoteAttestationReport: vi.fn(),
   pickImportPath: vi.fn(),
+  pickTraceBundlePath: vi.fn(),
   proxyEndpoint: vi.fn(),
   traceBegin: vi.fn(),
   traceProbe: vi.fn(),
@@ -141,6 +142,14 @@ async function mountView() {
   const view = mount(RemoteAttestationReportView, { global });
   await flushPromises();
   return view;
+}
+
+/** 关闭配置弹窗（等价于点 X、遮罩或按 Esc），触发关闭即保存。 */
+async function closeSchedulePanel(view: Awaited<ReturnType<typeof mountView>>) {
+  const modal = view.findAllComponents(Modal).find((item) => item.props("title") === "对比设置");
+  if (!modal) throw new Error("未找到对比设置弹窗");
+  modal.vm.$emit("cancel");
+  await flushPromises();
 }
 
 /** 存档记录摘要：与后端 `trace_history_*` 返回结构一致。 */
@@ -318,20 +327,16 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("默认校验证书，只有配置放行时才跳过校验", async () => {
+  it("证书校验固定放行任何证书，界面不再提供开关与采集参数", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
     const view = await mountView();
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
-    expect(api.traceReport.mock.calls[0][0].acceptAnyCert).toBe(false);
 
-    useTraceRecheckConfig().initializeTraceRecheck({
-      ...readySettings,
-      acceptAnyCert: true,
-    });
-    await view.get("[data-test=compare-now]").trigger("click");
-    await flushPromises();
-    expect(api.traceReport.mock.calls[1][0].acceptAnyCert).toBe(true);
+    expect(api.traceReport.mock.calls[0][0].acceptAnyCert).toBe(true);
+    expect(view.find("[data-test=trace-accept-any-cert]").exists()).toBe(false);
+    expect(view.find("[data-test=trace-poll-timeout]").exists()).toBe(false);
+    expect(view.find("[data-test=trace-poll-interval]").exists()).toBe(false);
     view.unmount();
   });
 
@@ -418,9 +423,14 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("基线管理展示实际参考值文档，导入成功后刷新文档清单", async () => {
-    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
-    api.pickImportPath.mockResolvedValue("/tmp/other.tar.gz");
+  it("当前启用基线展示实际参考值文档，导入成功后切换来源并刷新文档清单", async () => {
+    const config = useTraceRecheckConfig();
+    config.initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "rvs",
+      rvsUrl: "http://rvs.test",
+    });
+    api.pickTraceBundlePath.mockResolvedValue("/tmp/other.tar.gz");
     api.traceInspectBundle.mockResolvedValue({
       verified: false,
       corims: [
@@ -430,16 +440,20 @@ describe("远程证明报告", () => {
     });
     const view = await mountView();
 
-    await view
-      .findAll("button")
-      .find((b) => b.text() === "基线管理")!
-      .trigger("click");
-    await view.get("[data-test=open-import]").trigger("click");
-    await view.get("[data-test=bundle-import]").trigger("click");
+    // 导入入口只在参考值配置的本地容器选项卡里，点击后直接打开系统文件选择。
+    await view.get("[data-test=reference-tab-bundle]").trigger("click");
+    expect(view.findAll("[data-test=trace-bundle-import]")).toHaveLength(1);
+    await view.get("[data-test=trace-bundle-import]").trigger("click");
     await flushPromises();
 
+    expect(api.pickTraceBundlePath).toHaveBeenCalledTimes(1);
     expect(api.traceInspectBundle).toHaveBeenCalledWith("/tmp/other.tar.gz");
-    expect(view.get("[data-test=import-success]").text()).toContain("2 个参考值文档");
+    // 成功提示不再单独一行，由来源文本与清单刷新体现。
+    expect(view.find("[data-test=import-success]").exists()).toBe(false);
+    // 导入即切换来源，下一次对比才会真正读取本地容器而不是 RVS。
+    expect(config.traceRecheck.value.referenceMode).toBe("bundle");
+    expect(config.traceRecheck.value.bundlePath).toBe("/tmp/other.tar.gz");
+    expect(view.get("[data-test=baseline-source]").text()).toContain("/tmp/other.tar.gz");
     const corims = view
       .findAll("[data-test=baseline-corim]")
       .map((node) => node.findAll("td").map((c) => c.text()));
@@ -450,21 +464,17 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("导入失败时显示失败原因且不伪造基线", async () => {
+  it("导入失败时在基线卡片内显示失败原因且不伪造基线", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
-    api.pickImportPath.mockResolvedValue("/tmp/broken.tar.gz");
+    api.pickTraceBundlePath.mockResolvedValue("/tmp/broken.tar.gz");
     api.traceInspectBundle.mockRejectedValue("参考值容器中没有可解析的 CoRIM");
     const view = await mountView();
 
-    await view
-      .findAll("button")
-      .find((b) => b.text() === "基线管理")!
-      .trigger("click");
-    await view.get("[data-test=open-import]").trigger("click");
-    await view.get("[data-test=bundle-import]").trigger("click");
+    await view.get("[data-test=trace-bundle-import]").trigger("click");
     await flushPromises();
 
-    expect(view.get("[data-test=bundle-error]").text()).toContain("没有可解析的 CoRIM");
+    const config = view.get('[aria-label="参考值配置"]');
+    expect(config.get("[data-test=bundle-error]").text()).toContain("没有可解析的 CoRIM");
     expect(view.find("[data-test=import-success]").exists()).toBe(false);
     view.unmount();
   });
@@ -522,6 +532,67 @@ describe("远程证明报告", () => {
     expect(view.get("[data-test=report-time]").text()).toContain(
       `完成时间 ${formatTraceTime(stored.finished_at_epoch_ms)}`,
     );
+    view.unmount();
+  });
+
+  it("打开页面即解析本地容器并列出清单", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceInspectBundle.mockResolvedValue({
+      verified: false,
+      corims: [{ corim_id: "corim-cached", layer: "platform", entries: 4 }],
+    });
+    const view = await mountView();
+
+    expect(api.traceInspectBundle).toHaveBeenCalledWith("/tmp/bundle.tar.gz");
+    expect(view.get("[data-test=baseline-corim]").text()).toContain("corim-cached");
+    view.unmount();
+  });
+
+  it("本地容器文件不存在时显示不存在", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceInspectBundle.mockRejectedValue("No such file or directory (os error 2)");
+    const view = await mountView();
+
+    expect(view.get("[data-test=bundle-error]").text()).toContain("参考值容器不存在");
+    expect(view.find("[data-test=baseline-corim]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("本地容器解析失败但文件存在时原样报出原因", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceInspectBundle.mockRejectedValue("参考值容器中没有可解析的 CoRIM");
+    const view = await mountView();
+
+    expect(view.get("[data-test=bundle-error]").text()).toContain("没有可解析的 CoRIM");
+    view.unmount();
+  });
+
+  it("RVS 基线不跨进程恢复，重启后仍显示尚未拉取", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "rvs",
+      rvsUrl: "https://rvs.test",
+    });
+    const stored = summary({ reference_mode: "rvs", reference_source: "https://rvs.test" });
+    api.traceHistoryLatest.mockResolvedValue(stored);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report({
+        references: {
+          mode: "rvs",
+          source: "https://rvs.test",
+          verified: true,
+          corims: [{ corim_id: "corim-old", layer: "platform", entries: 9 }],
+        },
+      }),
+    });
+    const view = mount(RemoteAttestationReportView, { global });
+    await flushPromises();
+
+    expect(view.find("[data-test=baseline-pending]").exists()).toBe(true);
+    expect(view.find("[data-test=baseline-corim]").exists()).toBe(false);
     view.unmount();
   });
 
@@ -732,66 +803,120 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("未启用定期对比时状态栏显示未开启与占位", async () => {
+  it("未启用定期对比时开关未勾选，频率与下次执行显示占位", async () => {
     const view = await mountView();
 
-    expect(view.get("[data-test=schedule-status]").text()).toContain("定期对比未开启");
+    const toggle = view.get("[data-test=schedule-enabled]");
+    expect((toggle.element as HTMLInputElement).checked).toBe(false);
     expect(view.get("[data-test=schedule-frequency]").text()).toContain("—");
     expect(view.get("[data-test=schedule-next]").text()).toContain("—");
     expect(view.find("[data-test=schedule-last]").exists()).toBe(false);
     view.unmount();
   });
 
-  it("保存定期对比设置后立即生效并落盘", async () => {
+  it("勾选启用定期对比后立即生效并落盘", async () => {
     const view = await mountView();
-    await view.get("[data-test=open-schedule]").trigger("click");
     await view.get("[data-test=schedule-enabled]").setValue(true);
-    await view.get("[data-test=schedule-interval]").setValue("15");
-    await view.get("[data-test=schedule-save]").trigger("click");
     await flushPromises();
 
     expect(useAttestationSchedule().schedule.value).toEqual({
       enabled: true,
       mode: "interval",
-      intervalMinutes: 15,
+      intervalMinutes: 30,
       dailyTime: "09:00",
     });
     expect(api.flushSettingsCache).toHaveBeenCalledWith(
       expect.objectContaining({
         tng: expect.objectContaining({
-          attestationSchedule: expect.objectContaining({ enabled: true, intervalMinutes: 15 }),
+          attestationSchedule: expect.objectContaining({ enabled: true, intervalMinutes: 30 }),
         }),
       }),
     );
-    expect(view.get("[data-test=schedule-status]").text()).toContain("定期对比已开启");
+    expect((view.get("[data-test=schedule-enabled]").element as HTMLInputElement).checked).toBe(
+      true,
+    );
     view.unmount();
     useAttestationSchedule().stop();
   });
 
-  it("自定义间隔非法输入不保存", async () => {
+  it("启用开关落盘失败时回滚勾选并提示", async () => {
     const view = await mountView();
-    await view.get("[data-test=open-schedule]").trigger("click");
+    api.flushSettingsCache.mockRejectedValue("磁盘只读");
+
     await view.get("[data-test=schedule-enabled]").setValue(true);
-    await view.get("[data-test=schedule-interval]").setValue("custom");
-    await view.get("[data-test=schedule-custom-interval]").setValue("0");
-    await view.get("[data-test=schedule-save]").trigger("click");
     await flushPromises();
 
-    expect(view.get("[data-test=schedule-error]").text()).toContain("间隔需为");
+    expect(useAttestationSchedule().schedule.value.enabled).toBe(false);
+    expect((view.get("[data-test=schedule-enabled]").element as HTMLInputElement).checked).toBe(
+      false,
+    );
+    expect(view.get("[data-test=schedule-toggle-error]").text()).toContain("磁盘只读");
+    view.unmount();
+  });
+
+  it("关闭配置弹窗即保存参数", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+    await view.get("[data-test=schedule-custom-interval]").setValue("45");
+    await closeSchedulePanel(view);
+
+    expect(useAttestationSchedule().schedule.value).toEqual({
+      enabled: false,
+      mode: "interval",
+      intervalMinutes: 45,
+      dailyTime: "09:00",
+    });
+    expect(api.flushSettingsCache).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tng: expect.objectContaining({
+          attestationSchedule: expect.objectContaining({ intervalMinutes: 45 }),
+        }),
+      }),
+    );
+    // 配置参数不改变启用状态。
+    expect(useAttestationSchedule().schedule.value.enabled).toBe(false);
+    view.unmount();
+  });
+
+  it("周期非法时拦住不关弹窗且不保存", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+    await view.get("[data-test=schedule-custom-interval]").setValue("0");
+    await closeSchedulePanel(view);
+
+    expect(view.get("[data-test=schedule-error]").text()).toContain("周期需为");
+    const modal = view.findAllComponents(Modal).find((item) => item.props("title") === "对比设置");
+    expect(modal?.props("open")).toBe(true);
     expect(api.flushSettingsCache).not.toHaveBeenCalled();
     expect(useAttestationSchedule().schedule.value).toEqual(DEFAULT_ATTESTATION_SCHEDULE);
     view.unmount();
   });
 
-  it("取消不改变定期对比配置", async () => {
+  it("关闭时落盘失败保持弹窗打开", async () => {
     const view = await mountView();
     await view.get("[data-test=open-schedule]").trigger("click");
-    await view.get("[data-test=schedule-enabled]").setValue(true);
-    await view.get("[data-test=schedule-cancel]").trigger("click");
-    await flushPromises();
+    api.flushSettingsCache.mockRejectedValue("磁盘只读");
+    await closeSchedulePanel(view);
 
-    expect(useAttestationSchedule().schedule.value).toEqual(DEFAULT_ATTESTATION_SCHEDULE);
-    expect(api.flushSettingsCache).not.toHaveBeenCalled();
+    const modal = view.findAllComponents(Modal).find((item) => item.props("title") === "对比设置");
+    expect(modal?.props("open")).toBe(true);
+    expect(view.get("[data-test=schedule-error]").text()).toContain("磁盘只读");
+    view.unmount();
+  });
+
+  it("配置弹窗不含启用开关与预设频率，只提供分钟输入", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+
+    const modal = view.findAllComponents(Modal).find((item) => item.props("title") === "对比设置");
+    expect(modal?.props("open")).toBe(true);
+    // 启用状态只由执行设置行的开关决定。
+    expect(modal?.findAll("[data-test=schedule-enabled]")).toHaveLength(0);
+    expect(modal?.find("[data-test=schedule-interval]").exists()).toBe(false);
+    const minutes = modal?.get("[data-test=schedule-custom-interval]");
+    expect(minutes?.attributes("min")).toBe("1");
+    expect(minutes?.attributes("max")).toBe("1440");
+    expect(modal?.text()).not.toContain("核验模式");
     view.unmount();
   });
 
@@ -804,7 +929,9 @@ describe("远程证明报告", () => {
     schedule.lastOutcome.value = { verdict: "pass", finishedAtEpochMs: Date.now() };
 
     const view = await mountView();
-    expect(view.get("[data-test=schedule-status]").text()).toContain("定期对比已开启");
+    expect((view.get("[data-test=schedule-enabled]").element as HTMLInputElement).checked).toBe(
+      true,
+    );
     expect(view.get("[data-test=schedule-frequency]").text()).toContain("每 30 分钟");
     expect(view.get("[data-test=schedule-next]").text()).toContain("08:30:00");
     expect(view.get("[data-test=schedule-last]").text()).toContain("通过");
@@ -830,5 +957,126 @@ describe("远程证明报告", () => {
     expect(view.get("[data-test=schedule-notice]").text()).toContain("网关未运行");
     view.unmount();
     schedule.stop();
+  });
+
+  it("三块配置区按证明服务、参考值、执行排列且都不带标题", async () => {
+    const view = await mountView();
+
+    const labels = view
+      .findAll(".config-card")
+      .map((node) => node.attributes("aria-label"))
+      .filter((label) => label !== undefined);
+    expect(labels).toEqual(["证明服务配置", "参考值配置", "执行配置"]);
+    for (const label of labels) {
+      // 卡片本身不带标题；参考值配置里嵌的基线子块有自己的小标题，不算卡片标题。
+      const directHeadings = Array.from(
+        view.get(`[aria-label="${label}"]`).element.children,
+      ).filter((child) => child.tagName === "H2");
+      expect(directHeadings).toHaveLength(0);
+    }
+    view.unmount();
+  });
+
+  it("证明服务配置区绑定地址与凭据，并支持切换明文", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+
+    const url = view.get("[data-test=trace-infravs-url]");
+    await url.setValue("http://infravs.new:3893");
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://infravs.new:3893");
+    await url.trigger("change");
+    await flushPromises();
+    expect(api.flushSettingsCache).toHaveBeenCalled();
+
+    const key = view.get("[data-test=trace-infravs-key]");
+    expect(key.attributes("type")).toBe("password");
+    await view.get("[data-test=trace-infravs-key-toggle]").trigger("click");
+    expect(key.attributes("type")).toBe("text");
+    view.unmount();
+  });
+
+  it("在线参考值服务只给一行指向设置页的提示，不再提供输入", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+
+    expect(view.find("[data-test=trace-bundle-path]").exists()).toBe(true);
+    expect(view.find("[data-test=rvs-config-hint]").exists()).toBe(false);
+
+    await view.get("[data-test=reference-tab-rvs]").trigger("click");
+    await flushPromises();
+
+    expect(config.traceRecheck.value.referenceMode).toBe("rvs");
+    expect(view.get("[data-test=rvs-config-hint]").text()).toContain("设置");
+    // 报告页不再重复提供 RVS 配置输入：地址与凭据只有设置页那一份。
+    expect(view.find("[data-test=trace-rvs-url]").exists()).toBe(false);
+    expect(view.find("[data-test=trace-rvs-key]").exists()).toBe(false);
+    expect(view.find("[data-test=trace-tenant]").exists()).toBe(false);
+
+    await view.get("[data-test=reference-tab-bundle]").trigger("click");
+    expect(view.find("[data-test=trace-bundle-path]").exists()).toBe(true);
+    expect(view.find("[data-test=rvs-config-hint]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("执行配置行按模型、定期对比排列，跳数不再提供输入", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+
+    const row = view.get('[aria-label="执行配置"]');
+    const order = row.findAll("[data-test]").map((node) => node.attributes("data-test"));
+    expect(order.indexOf("schedule-model-select")).toBeLessThan(order.indexOf("schedule-enabled"));
+    // 期望跳数固定 2 跳，界面不再提供调整入口。
+    expect(view.find("[data-test=trace-expected-hops]").exists()).toBe(false);
+    expect(config.traceRecheck.value.expectedHops).toBe(2);
+    view.unmount();
+  });
+
+  it("基线清单跟随来源，在线来源对比前显示尚未拉取", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "rvs",
+      rvsUrl: "https://rvs.test",
+    });
+    const view = await mountView();
+
+    expect(view.find("[data-test=baseline-pending]").exists()).toBe(true);
+    expect(view.findAll("[data-test=baseline-corim]")).toHaveLength(0);
+
+    api.traceReport.mockResolvedValue(
+      report({
+        references: {
+          mode: "rvs",
+          source: "https://rvs.test",
+          verified: true,
+          corims: [{ corim_id: "corim-rvs", layer: "platform", entries: 5 }],
+        },
+      }),
+    );
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+    expect(view.find("[data-test=baseline-pending]").exists()).toBe(false);
+    expect(view.get("[data-test=baseline-corim]").text()).toContain("corim-rvs");
+
+    // 切回本地再切回在线，重新回到未拉取。
+    await view.get("[data-test=reference-tab-bundle]").trigger("click");
+    await view.get("[data-test=reference-tab-rvs]").trigger("click");
+    await flushPromises();
+    expect(view.find("[data-test=baseline-pending]").exists()).toBe(true);
+    view.unmount();
+  });
+
+  it("配置弹窗底部只保留一行说明", async () => {
+    const view = await mountView();
+    await view.get("[data-test=open-schedule]").trigger("click");
+
+    const modal = view.findAllComponents(Modal).find((item) => item.props("title") === "对比设置");
+    const notes = modal?.findAll(".panel-note") ?? [];
+    expect(notes).toHaveLength(1);
+    expect(notes[0].text()).toContain("关闭即保存");
+    expect(notes[0].text()).toContain("不补跑");
+    view.unmount();
   });
 });

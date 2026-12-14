@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
-import { ArrowRightOutlined, ClockCircleOutlined, ReloadOutlined } from "@ant-design/icons-vue";
+import { ArrowRightOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import AttestationResultTree from "../components/AttestationResultTree.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
+import SecretInput from "../components/SecretInput.vue";
 import { hasServerAttestation } from "../ingressState";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
@@ -14,19 +15,18 @@ import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { useTngConfig } from "../composables/useTngConfig";
-import { isTraceRecheckReady } from "../traceRecheckConfig";
+import { isTraceRecheckReady, type TraceReferenceMode } from "../traceRecheckConfig";
 import {
   MAX_INTERVAL_MINUTES,
   MIN_INTERVAL_MINUTES,
-  INTERVAL_PRESETS,
   type AttestationScheduleSettings,
 } from "../attestationSchedule";
 import { buildSettingsCacheSnapshot } from "../settingsCache";
 import {
   flushSettingsCache,
   getStatus,
-  pickImportPath,
   pickRemoteAttestationReportPath,
+  pickTraceBundlePath,
   exportRemoteAttestationReport,
   traceInspectBundle,
   traceHistoryDelete,
@@ -43,9 +43,10 @@ import {
 
 const { apiKey, model, modelIds, selectModel } = useInferenceConfig();
 const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
-const { report, summary, nonce, restoreLatest } = useAttestationReport();
+const { report, summary, nonce, rvsBaseline, clearRvsBaseline, restoreLatest } =
+  useAttestationReport();
 
-type Panel = "schedule" | "baseline" | "import" | "snapshot";
+type Panel = "schedule" | "snapshot";
 const activeTab = ref<"latest" | "history">("latest");
 const panel = ref<Panel>();
 const snapshot = ref<unknown>();
@@ -66,12 +67,6 @@ const layerLabels: Record<TraceLayer, string> = {
 };
 
 const snapshotText = computed(() => JSON.stringify(openedSnapshot.value, null, 2));
-const panelTitle = computed(() => {
-  if (panel.value === "schedule") return "对比设置";
-  if (panel.value === "baseline") return "基线管理";
-  if (panel.value === "import") return "导入新基线";
-  return "TNG 证明快照";
-});
 const snapshotStatus = computed(() => {
   if (loading.value) return "正在读取 TNG 证明快照…";
   if (snapshotError.value) return "无法读取 TNG 证明快照";
@@ -132,9 +127,54 @@ async function discoverModels() {
 }
 
 let discoveryTimer: number | undefined;
-const corims = computed(() => report.value?.references.corims ?? bundleInfo.value?.corims ?? []);
+const corims = computed(() => {
+  if (traceRecheck.value.referenceMode === "rvs") {
+    return rvsBaseline.value ?? [];
+  }
+  return bundleInfo.value?.corims ?? [];
+});
+
+/** 在线来源尚未拉取：不展示任何上一来源的清单，只给占位。 */
+const baselinePending = computed(
+  () => traceRecheck.value.referenceMode === "rvs" && rvsBaseline.value === undefined,
+);
+
+/** 文件真的不存在时给固定说法，其余解析失败原样报出。 */
+function describeBundleError(error: unknown): string {
+  const text = errorText(error);
+  return /no such file|not found|os error 2|不存在/i.test(text) ? "参考值容器不存在" : text;
+}
+
+/**
+ * 解析一次当前配置里的本地容器。
+ *
+ * 打开页面与切回本地来源时都会跑一次：文件还在就照常列出清单，只有读不到时才显示不存在。
+ */
+async function refreshBundleBaseline(): Promise<void> {
+  if (traceRecheck.value.referenceMode !== "bundle") return;
+  const path = traceRecheck.value.bundlePath.trim();
+  bundleError.value = undefined;
+  if (path === "") {
+    bundleInfo.value = undefined;
+    return;
+  }
+  try {
+    bundleInfo.value = await traceInspectBundle(path);
+  } catch (error) {
+    bundleInfo.value = undefined;
+    bundleError.value = describeBundleError(error);
+  }
+}
 
 const referenceSourceText = computed(() => {
+  // 先反映当前配置：导入本地容器后立即显示新来源，不必等下一次对比。
+  const settings = traceRecheck.value;
+  if (settings.referenceMode === "bundle" && settings.bundlePath.trim() !== "") {
+    return `bundle · ${settings.bundlePath.trim()}`;
+  }
+  if (settings.referenceMode === "rvs" && settings.rvsUrl.trim() !== "") {
+    return `rvs · ${settings.rvsUrl.trim()}`;
+  }
   const references = report.value?.references;
   if (!references) return "尚未加载参考值";
   return `${references.mode} · ${references.source}`;
@@ -176,11 +216,12 @@ async function importBundle() {
   importing.value = true;
   bundleError.value = undefined;
   try {
-    const path = await pickImportPath();
+    const path = await pickTraceBundlePath();
     if (!path) return;
     const info = await traceInspectBundle(path);
     bundleInfo.value = info;
-    patchTraceRecheck({ bundlePath: path });
+    // 导入本地容器即切换参考值来源；否则下一次对比仍会用上一次的 RVS 配置。
+    patchTraceRecheck({ referenceMode: "bundle", bundlePath: path });
   } catch (error) {
     bundleInfo.value = undefined;
     bundleError.value =
@@ -188,6 +229,23 @@ async function importBundle() {
   } finally {
     importing.value = false;
   }
+}
+
+// 配置区字段：输入即改内存，失焦（change）才落盘，避免逐键写缓存。
+function updateInfravsUrl(value: string) {
+  patchTraceRecheck({ infravsUrl: value });
+}
+
+function updateInfravsApiKey(value: string) {
+  patchTraceRecheck({ infravsApiKey: value });
+}
+
+/** 切换参考值来源：切换即落盘；进入在线来源时基线回到未拉取，回到本地则重新解析容器。 */
+function selectReferenceMode(mode: TraceReferenceMode) {
+  patchTraceRecheck({ referenceMode: mode });
+  if (mode === "rvs") clearRvsBaseline();
+  else void refreshBundleBaseline();
+  void persistReportSettings();
 }
 
 async function exportReport() {
@@ -228,15 +286,18 @@ function errorText(error: unknown): string {
   return typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
 }
 
-// 定期对比：配置改动即时生效并立即落盘，落盘失败只提示、不回滚内存配置。
+// 定期对比：启用开关即时生效，参数在配置弹窗关闭时保存。
 const scheduleApi = useAttestationSchedule();
 const { schedule, nextDueAt, lastOutcome, lastSkipReason, lastError, frequencyText } = scheduleApi;
 const scheduleDraft = ref<AttestationScheduleSettings>({ ...schedule.value });
-const scheduleIntervalChoice = ref(String(schedule.value.intervalMinutes));
 // number 输入框的 v-model 会给出数字，因此这里同时接受字符串与数字。
-const scheduleCustomInterval = ref<string | number>("");
+const scheduleIntervalInput = ref<string | number>(schedule.value.intervalMinutes);
 const scheduleSaving = ref(false);
 const scheduleError = ref<string>();
+const scheduleToggleError = ref<string>();
+
+/** 每天固定时间一次只接受 `HH:mm`；其余输入不保存。 */
+const DAILY_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
 const scheduleNextText = computed(() =>
   nextDueAt.value === undefined ? "—" : formatTraceTime(nextDueAt.value),
@@ -254,23 +315,14 @@ const scheduleNotice = computed(() => lastError.value ?? lastSkipReason.value);
 
 function openSchedulePanel() {
   scheduleDraft.value = { ...schedule.value };
-  if (INTERVAL_PRESETS.includes(schedule.value.intervalMinutes)) {
-    scheduleIntervalChoice.value = String(schedule.value.intervalMinutes);
-    scheduleCustomInterval.value = "";
-  } else {
-    scheduleIntervalChoice.value = "custom";
-    scheduleCustomInterval.value = String(schedule.value.intervalMinutes);
-  }
+  scheduleIntervalInput.value = schedule.value.intervalMinutes;
   scheduleError.value = undefined;
   panel.value = "schedule";
 }
 
-/** 自定义间隔只接受区间内的整数分钟；非法输入不保存。 */
+/** 周期只接受区间内的整数分钟；非法输入不保存。 */
 function resolvedIntervalMinutes(): number | undefined {
-  if (scheduleIntervalChoice.value !== "custom") {
-    return Number.parseInt(scheduleIntervalChoice.value, 10);
-  }
-  const raw = scheduleCustomInterval.value;
+  const raw = scheduleIntervalInput.value;
   const parsed = typeof raw === "number" ? raw : Number.parseInt(String(raw).trim(), 10);
   if (!Number.isInteger(parsed) || parsed < MIN_INTERVAL_MINUTES || parsed > MAX_INTERVAL_MINUTES) {
     return undefined;
@@ -278,7 +330,7 @@ function resolvedIntervalMinutes(): number | undefined {
   return parsed;
 }
 
-async function flushScheduleCache(): Promise<void> {
+async function persistReportSettings(): Promise<void> {
   const { serializeCurrent, currentRvsUrl, currentRvsApiKey } = useTngConfig();
   const { cacheSaltSnapshot } = useCacheSaltConfig();
   await flushSettingsCache(
@@ -294,19 +346,43 @@ async function flushScheduleCache(): Promise<void> {
   );
 }
 
-async function saveSchedule() {
+/** 启用开关：先应用再落盘；落盘失败只回滚开关，已保存的参数保持不变。 */
+async function toggleScheduleEnabled(checked: boolean) {
+  const previous = schedule.value.enabled;
+  if (previous === checked) return;
+  scheduleToggleError.value = undefined;
+  scheduleApi.apply({ ...schedule.value, enabled: checked });
+  try {
+    await persistReportSettings();
+  } catch (error) {
+    scheduleApi.apply({ ...schedule.value, enabled: previous });
+    scheduleToggleError.value = `保存设置失败: ${errorText(error)}`;
+  }
+}
+
+/** 关闭配置弹窗即保存：参数非法或落盘失败都保持弹窗打开。 */
+async function saveScheduleOnClose() {
   if (scheduleSaving.value) return;
-  const minutes = resolvedIntervalMinutes();
-  if (minutes === undefined) {
-    scheduleError.value = `间隔需为 ${MIN_INTERVAL_MINUTES}–${MAX_INTERVAL_MINUTES} 之间的整数分钟`;
+  const draft = scheduleDraft.value;
+  let minutes = schedule.value.intervalMinutes;
+  if (draft.mode === "interval") {
+    const resolved = resolvedIntervalMinutes();
+    if (resolved === undefined) {
+      scheduleError.value = `周期需为 ${MIN_INTERVAL_MINUTES}–${MAX_INTERVAL_MINUTES} 之间的整数分钟`;
+      return;
+    }
+    minutes = resolved;
+  } else if (!DAILY_TIME_PATTERN.test(draft.dailyTime)) {
+    scheduleError.value = "执行时间需为 HH:mm 格式的本地时刻";
     return;
   }
-  // 即时生效：先应用并重排，再落盘；落盘失败不回滚内存配置。
-  scheduleApi.apply({ ...scheduleDraft.value, intervalMinutes: minutes });
+  scheduleError.value = undefined;
+  // 即时生效：先应用并重排，再落盘；落盘失败不回滚内存配置，但弹窗保持打开。
+  scheduleApi.apply({ ...draft, enabled: schedule.value.enabled, intervalMinutes: minutes });
   scheduleSaving.value = true;
   try {
-    await flushScheduleCache();
-    closePanel();
+    await persistReportSettings();
+    panel.value = undefined;
   } catch (error) {
     scheduleError.value = `保存设置失败: ${errorText(error)}`;
   } finally {
@@ -443,10 +519,14 @@ function viewSnapshot() {
   panel.value = "snapshot";
 }
 
-function closePanel() {
+/** 配置弹窗没有保存按钮：关闭即保存，非法参数或落盘失败时拒绝关闭。 */
+async function closePanel() {
+  if (panel.value === "schedule") {
+    await saveScheduleOnClose();
+    return;
+  }
   panel.value = undefined;
   openedSnapshot.value = undefined;
-  scheduleError.value = undefined;
 }
 
 // 每次对比完成（手动或定期）都自动刷新历史，不再提供手动刷新按钮。
@@ -461,6 +541,8 @@ onMounted(() => {
   discoveryTimer = window.setInterval(retryModelDiscovery, 2_000);
   // 有存档时恢复最新一条；内存里已有结果则保持不动（切页不丢）。
   void restoreLatest();
+  // 本地容器来源：打开页面就把缓存里的容器解析一次，只有读不到时才显示不存在。
+  void refreshBundleBaseline();
   void refreshSnapshot();
 });
 
@@ -503,64 +585,95 @@ onBeforeUnmount(() => {
       </button>
     </p>
 
-    <section class="settings-row" aria-label="执行设置">
-      <span class="schedule-status" data-test="schedule-status"
-        ><ClockCircleOutlined aria-hidden="true" />
-        {{ schedule.enabled ? "定期对比已开启" : "定期对比未开启" }}</span
-      >
-      <span data-test="schedule-frequency"
-        >执行频率 {{ schedule.enabled ? frequencyText : "—" }}</span
-      >
-      <span data-test="schedule-next"
-        >下次执行 {{ schedule.enabled ? scheduleNextText : "—" }}</span
-      >
-      <span class="schedule-divider" aria-hidden="true"></span>
-      <label class="schedule-target" data-test="schedule-target">
-        <span>目标模型</span>
-        <a-select
-          :value="model"
-          :options="modelOptions"
-          :disabled="!canSelectModel"
-          :placeholder="modelStateMessage"
-          :allow-clear="false"
-          show-search
-          :filter-option="filterModelOption"
-          size="small"
-          aria-label="选择对比模型"
-          data-test="schedule-model-select"
-          @update:value="selectModel"
-        />
-      </label>
-      <span
-        v-if="schedule.enabled"
-        class="schedule-outcome"
-        :class="{ 'schedule-outcome-warn': scheduleLastWarn }"
-        data-test="schedule-last"
-        >上次定期对比 {{ scheduleLastText }}</span
-      >
-      <div class="report-actions">
-        <button
-          class="report-link"
-          type="button"
-          data-test="open-schedule"
-          @click="openSchedulePanel"
-        >
-          对比设置
-        </button>
-        <button class="report-link" type="button" @click="panel = 'baseline'">基线管理</button>
+    <section class="config-card" aria-label="证明服务配置">
+      <div class="config-row">
+        <label class="config-field">
+          <span>服务地址</span>
+          <input
+            type="text"
+            :value="traceRecheck.infravsUrl"
+            placeholder="http://attestation-service.example:3893"
+            data-test="trace-infravs-url"
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            @input="updateInfravsUrl(($event.target as HTMLInputElement).value)"
+            @change="persistReportSettings"
+          />
+        </label>
+        <label class="config-field">
+          <span>服务凭据</span>
+          <secret-input
+            :value="traceRecheck.infravsApiKey"
+            placeholder="Bearer 凭据"
+            testid="trace-infravs-key"
+            @update:value="updateInfravsApiKey"
+            @change="persistReportSettings"
+          />
+        </label>
       </div>
     </section>
-    <p v-if="schedule.enabled && scheduleNotice" class="compare-hint" data-test="schedule-notice">
-      {{ scheduleNotice }}
-    </p>
 
-    <section class="report-workspace" aria-label="远程证明报告工作区">
-      <section class="baseline-card" aria-labelledby="active-baseline-title">
+    <section class="config-card" aria-label="参考值配置">
+      <div class="config-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          data-test="reference-tab-bundle"
+          :aria-selected="traceRecheck.referenceMode === 'bundle'"
+          @click="selectReferenceMode('bundle')"
+        >
+          本地参考值容器
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-test="reference-tab-rvs"
+          :aria-selected="traceRecheck.referenceMode === 'rvs'"
+          @click="selectReferenceMode('rvs')"
+        >
+          在线参考值服务
+        </button>
+      </div>
+
+      <div v-if="traceRecheck.referenceMode === 'bundle'" class="config-stack">
+        <label class="config-field">
+          <span>参考值容器</span>
+          <span class="config-inline">
+            <input
+              type="text"
+              readonly
+              :value="traceRecheck.bundlePath"
+              placeholder="尚未导入"
+              data-test="trace-bundle-path"
+            />
+            <a-button
+              size="small"
+              :loading="importing"
+              data-test="trace-bundle-import"
+              @click="importBundle"
+              >导入容器</a-button
+            >
+          </span>
+        </label>
+        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
+      </div>
+
+      <!-- 在线来源不在本页重复配置：地址与凭据只有「设置」页那一份。 -->
+      <p v-else class="config-hint" data-test="rvs-config-hint">
+        使用「设置」页「参考值服务配置」里的地址与凭据。
+      </p>
+
+      <div class="baseline-sub">
         <div class="baseline-heading">
           <h2 id="active-baseline-title">当前启用基线</h2>
           <span data-test="baseline-source">{{ referenceSourceText }}</span>
         </div>
-        <table v-if="corims.length > 0" class="report-table" aria-label="参考值文档">
+        <p v-if="baselinePending" class="result-note" data-test="baseline-pending">
+          尚未拉取。下一次对比后显示来自参考值服务的基线。
+        </p>
+        <table v-else-if="corims.length > 0" class="report-table" aria-label="参考值文档">
           <thead>
             <tr>
               <th scope="col">参考值文档</th>
@@ -577,9 +690,67 @@ onBeforeUnmount(() => {
           </tbody>
         </table>
         <p v-else class="result-note" data-test="baseline-empty">尚未加载参考值文档。</p>
-        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
-      </section>
+      </div>
+    </section>
 
+    <section class="config-card settings-row" aria-label="执行配置">
+      <label class="schedule-target" data-test="schedule-target">
+        <span>目标模型</span>
+        <a-select
+          :value="model"
+          :options="modelOptions"
+          :disabled="!canSelectModel"
+          :placeholder="modelStateMessage"
+          :allow-clear="false"
+          show-search
+          :filter-option="filterModelOption"
+          size="small"
+          aria-label="选择对比模型"
+          data-test="schedule-model-select"
+          @update:value="selectModel"
+        />
+      </label>
+      <span class="schedule-divider" aria-hidden="true"></span>
+      <span class="schedule-toggle">
+        <input
+          id="schedule-enabled-toggle"
+          type="checkbox"
+          :checked="schedule.enabled"
+          data-test="schedule-enabled"
+          @change="toggleScheduleEnabled(($event.target as HTMLInputElement).checked)"
+        />
+        <label for="schedule-enabled-toggle">启用</label>
+        <button
+          class="report-link"
+          type="button"
+          data-test="open-schedule"
+          @click="openSchedulePanel"
+        >
+          定期对比
+        </button>
+      </span>
+      <span data-test="schedule-frequency"
+        >执行频率 {{ schedule.enabled ? frequencyText : "—" }}</span
+      >
+      <span data-test="schedule-next"
+        >下次执行 {{ schedule.enabled ? scheduleNextText : "—" }}</span
+      >
+      <span
+        v-if="schedule.enabled"
+        class="schedule-outcome"
+        :class="{ 'schedule-outcome-warn': scheduleLastWarn }"
+        data-test="schedule-last"
+        >上次定期对比 {{ scheduleLastText }}</span
+      >
+    </section>
+    <p v-if="scheduleToggleError" class="compare-hint" data-test="schedule-toggle-error">
+      {{ scheduleToggleError }}
+    </p>
+    <p v-if="schedule.enabled && scheduleNotice" class="compare-hint" data-test="schedule-notice">
+      {{ scheduleNotice }}
+    </p>
+
+    <section class="report-workspace" aria-label="远程证明报告工作区">
       <div class="report-tabs" role="group" aria-label="对比记录">
         <button type="button" :aria-pressed="activeTab === 'latest'" @click="selectTab('latest')">
           最新对比
@@ -733,137 +904,55 @@ onBeforeUnmount(() => {
     </section>
 
     <a-modal
-      :open="panel !== undefined"
-      :title="panelTitle"
+      :open="panel === 'schedule'"
+      title="对比设置"
       :get-container="false"
-      :width="panel === 'snapshot' ? 940 : 570"
+      :width="570"
+      :footer="null"
       wrap-class-name="report-modal"
       @cancel="closePanel"
     >
-      <template v-if="panel === 'snapshot'">
-        <p class="panel-note">本机 TNG 缓存的原始 JSON。</p>
-        <pre class="snapshot-text" data-test="snapshot-text" tabindex="0">{{ snapshotText }}</pre>
-      </template>
-      <template v-else-if="panel === 'schedule'">
-        <label class="form-check"
-          ><input v-model="scheduleDraft.enabled" type="checkbox" data-test="schedule-enabled" />
-          启用定期对比</label
-        >
-        <label class="form-field">
-          执行方式
-          <select v-model="scheduleDraft.mode" data-test="schedule-mode">
-            <option value="interval">按时间间隔</option>
-            <option value="daily">每天固定时间一次</option>
-          </select>
-        </label>
-        <template v-if="scheduleDraft.mode === 'interval'">
-          <label class="form-field">
-            对比频率
-            <select v-model="scheduleIntervalChoice" data-test="schedule-interval">
-              <option value="15">每 15 分钟</option>
-              <option value="30">每 30 分钟</option>
-              <option value="60">每 1 小时</option>
-              <option value="custom">自定义</option>
-            </select>
-          </label>
-          <label v-if="scheduleIntervalChoice === 'custom'" class="form-field">
-            间隔（分钟）
-            <input
-              v-model="scheduleCustomInterval"
-              type="number"
-              :min="MIN_INTERVAL_MINUTES"
-              :max="MAX_INTERVAL_MINUTES"
-              data-test="schedule-custom-interval"
-            />
-          </label>
-        </template>
-        <label v-else class="form-field">
-          每天执行时间
-          <input v-model="scheduleDraft.dailyTime" type="time" data-test="schedule-daily-time" />
-        </label>
-        <dl class="schedule-context">
-          <div>
-            <dt>核验模式</dt>
-            <dd>
-              {{ traceRecheck.referenceMode === "bundle" ? "本地参考值容器" : "在线参考值服务" }}
-            </dd>
-          </div>
-          <div>
-            <dt>启用基线</dt>
-            <dd>{{ referenceSourceText }}</dd>
-          </div>
-        </dl>
-        <p v-if="scheduleError" class="run-error" data-test="schedule-error">{{ scheduleError }}</p>
-        <p class="panel-note">
-          定期对比只在客户端运行期间生效：关闭客户端后不再执行，重新启动后按配置重新排期，不补跑已错过的时点。
-        </p>
-      </template>
-      <template v-else-if="panel === 'baseline'">
-        <div class="baseline-management">
-          <h3>当前启用基线</h3>
-          <p data-test="baseline-mode">{{ referenceSourceText }}</p>
-        </div>
-        <table v-if="corims.length > 0" class="report-table" aria-label="参考值文档">
-          <thead>
-            <tr>
-              <th scope="col">参考值文档</th>
-              <th scope="col">层</th>
-              <th scope="col">条目数</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="corim in corims" :key="corim.corim_id" data-test="baseline-corim">
-              <td>{{ corim.corim_id }}</td>
-              <td>{{ layerLabels[corim.layer as TraceLayer] ?? corim.layer }}</td>
-              <td>{{ corim.entries }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <p v-else class="history-empty" data-test="baseline-empty">尚未加载参考值文档</p>
-        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
-        <a-button data-test="open-import" @click="panel = 'import'">导入新基线</a-button>
-      </template>
-      <template v-else-if="panel === 'import'">
-        <p class="panel-note">
-          选择一个 CoRIM 参考值容器，导入后会列出其中实际包含的文档、层与条目数。
-        </p>
-        <a-button :loading="importing" data-test="bundle-import" @click="importBundle"
-          >选择参考值容器</a-button
-        >
-        <p v-if="traceRecheck.bundlePath" class="panel-note" data-test="bundle-path">
-          当前容器：{{ traceRecheck.bundlePath }}
-        </p>
-        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
-        <p v-if="bundleInfo" class="panel-note" data-test="import-success">
-          导入成功：{{ bundleInfo.corims.length }} 个参考值文档
-        </p>
-      </template>
+      <label class="form-field">
+        执行方式
+        <select v-model="scheduleDraft.mode" data-test="schedule-mode">
+          <option value="interval">按时间间隔</option>
+          <option value="daily">每天固定时间一次</option>
+        </select>
+      </label>
+      <label v-if="scheduleDraft.mode === 'interval'" class="form-field">
+        周期（分钟）
+        <input
+          v-model="scheduleIntervalInput"
+          type="number"
+          :min="MIN_INTERVAL_MINUTES"
+          :max="MAX_INTERVAL_MINUTES"
+          data-test="schedule-custom-interval"
+        />
+      </label>
+      <label v-else class="form-field">
+        每天执行时间
+        <input v-model="scheduleDraft.dailyTime" type="time" data-test="schedule-daily-time" />
+      </label>
+      <p v-if="scheduleError" class="run-error" data-test="schedule-error">{{ scheduleError }}</p>
+      <p class="panel-note" data-test="schedule-note">
+        关闭即保存；仅客户端运行期间生效，重启后重新排期，不补跑。
+      </p>
+    </a-modal>
+
+    <a-modal
+      :open="panel === 'snapshot'"
+      title="TNG 证明快照"
+      :get-container="false"
+      :width="940"
+      wrap-class-name="report-modal"
+      @cancel="closePanel"
+    >
+      <p class="panel-note">本机 TNG 缓存的原始 JSON。</p>
+      <pre class="snapshot-text" data-test="snapshot-text" tabindex="0">{{ snapshotText }}</pre>
       <template #footer>
         <div class="panel-footer">
-          <template v-if="panel === 'snapshot'">
-            <remote-report-export-action :report="openedSnapshot" label="导出快照" />
-            <a-button @click="closePanel">关闭</a-button>
-          </template>
-          <template v-else-if="panel === 'schedule'">
-            <a-button data-test="schedule-cancel" @click="closePanel">取消</a-button>
-            <a-button
-              type="primary"
-              :loading="scheduleSaving"
-              data-test="schedule-save"
-              @click="saveSchedule"
-              >保存设置</a-button
-            >
-          </template>
-          <template v-else-if="panel === 'baseline'">
-            <a-button @click="closePanel">关闭</a-button>
-            <a-button type="primary" @click="panel = 'import'">导入新基线</a-button>
-          </template>
-          <template v-else-if="panel === 'import'">
-            <a-button @click="panel = 'baseline'">返回</a-button>
-            <a-button type="primary" :loading="importing" @click="importBundle"
-              >选择参考值容器</a-button
-            >
-          </template>
+          <remote-report-export-action :report="openedSnapshot" label="导出快照" />
+          <a-button @click="closePanel">关闭</a-button>
         </div>
       </template>
     </a-modal>
@@ -1041,6 +1130,97 @@ onBeforeUnmount(() => {
   font-size: 13px;
 }
 
+/* 三块配置区都不带标题，只靠卡片与间距分组。 */
+.config-card {
+  margin-bottom: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--report-border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.config-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.config-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.config-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: #4b6687;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* 只有横向并排时才按 320px 起分栏；纵向堆叠时 flex-basis 会变成高度，不能带过来。 */
+.config-row .config-field {
+  flex: 1 1 320px;
+}
+
+.config-field input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #d7e3f1;
+  border-radius: 6px;
+  background: #fff;
+  color: #4b6687;
+  font: inherit;
+}
+
+.config-field input[readonly] {
+  background: #f6f9fd;
+}
+
+.config-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.config-hint {
+  margin: 0;
+  color: var(--report-muted);
+  font-size: 12px;
+}
+
+.config-inline input {
+  flex: 1;
+  min-width: 0;
+}
+
+.config-tabs {
+  display: flex;
+  gap: 20px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--report-border);
+}
+
+.config-tabs button {
+  padding: 8px 0 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--report-muted);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.config-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--report-blue);
+  color: var(--report-blue);
+}
+
 .schedule-target {
   display: inline-flex;
   align-items: center;
@@ -1052,11 +1232,15 @@ onBeforeUnmount(() => {
   min-width: 200px;
 }
 
-.schedule-status {
+.schedule-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   color: #786b54;
+}
+
+.schedule-toggle input {
+  margin: 0;
 }
 
 .schedule-outcome {
@@ -1082,11 +1266,6 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.settings-row .report-actions {
-  gap: 13px;
-  margin-left: auto;
-}
-
 .report-link {
   padding: 2px 0;
   border: 0;
@@ -1106,9 +1285,9 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 
-.baseline-card {
-  margin-top: 15px;
-  padding: 15px 16px;
+.baseline-sub {
+  margin-top: 14px;
+  padding: 12px 14px;
   border: 1px solid #dce7f4;
   border-radius: 8px;
   background: #f8fbff;
@@ -1186,16 +1365,14 @@ onBeforeUnmount(() => {
   font-size: 11px;
 }
 
-.report-source h3,
-.baseline-management h3 {
+.report-source h3 {
   margin: 0;
   color: #567ca7;
   font-size: 11px;
   font-weight: 400;
 }
 
-.report-source p,
-.baseline-management p {
+.report-source p {
   margin: 5px 0;
   color: #3f648f;
   font-weight: 500;
@@ -1228,10 +1405,13 @@ onBeforeUnmount(() => {
   padding-top: 16px;
 }
 
+/* 不能给 td 设 display: flex：那会让它脱离表格布局，下边框按内容高度画，换行时与同排其他列错位。 */
 .history-ops {
-  display: flex;
-  gap: 10px;
   white-space: nowrap;
+}
+
+.history-ops .report-link + .report-link {
+  margin-left: 10px;
 }
 
 .history-pager {
@@ -1280,6 +1460,7 @@ onBeforeUnmount(() => {
   padding: 12px 11px;
   border-bottom: 1px solid #edf1f7;
   text-align: left;
+  vertical-align: middle;
   overflow-wrap: anywhere;
 }
 
@@ -1446,9 +1627,9 @@ onBeforeUnmount(() => {
   outline-offset: 1px;
 }
 
-.form-check,
 .form-field {
   display: flex;
+  flex-direction: column;
   gap: 6px;
   margin-bottom: 17px;
   color: #4b6687;
@@ -1456,21 +1637,15 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-.form-check {
-  align-items: center;
-}
-
-.form-field {
-  flex-direction: column;
-}
-
+/* 同一层级的文本控件统一 32px 高，select 与 number input 不再一高一低。 */
 .form-field select,
 .form-field input {
+  box-sizing: border-box;
   min-width: 0;
-  min-height: 34px;
-  padding: 4px 8px;
+  height: 32px;
+  padding: 4px 10px;
   border: 1px solid #d7e3f1;
-  border-radius: 5px;
+  border-radius: 6px;
   background: #fff;
   color: #4b6687;
   font: inherit;
@@ -1478,31 +1653,6 @@ onBeforeUnmount(() => {
 
 .form-field input:disabled {
   background: #f6f9fd;
-}
-
-.schedule-context {
-  margin: 0;
-  font-size: 12px;
-}
-
-.schedule-context div {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 12px;
-  padding: 9px 0;
-  border-bottom: 1px solid #edf2f8;
-}
-
-.schedule-context dt {
-  color: var(--report-muted);
-}
-
-.schedule-context dd {
-  margin: 0;
-}
-
-.baseline-management {
-  margin-bottom: 16px;
 }
 
 @media (max-width: 650px) {

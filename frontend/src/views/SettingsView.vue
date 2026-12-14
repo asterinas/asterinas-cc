@@ -6,7 +6,6 @@ import {
   ExperimentOutlined,
   ImportOutlined,
   ExportOutlined,
-  SafetyCertificateOutlined,
 } from "@ant-design/icons-vue";
 import { isRemoteAttestationEnabled } from "../formspec";
 import { parse } from "../configmodel";
@@ -23,10 +22,8 @@ import {
   saveCallLogCleanupSettings,
   tngBinaryStatus,
   selectTngBinary,
-  traceInspectBundle,
   type CallLogCleanupSettings,
   type TngBinaryStatus,
-  type TraceBundleInfo,
 } from "../tauri";
 import EntryEditor from "../components/EntryEditor.vue";
 import RemoteAttestationServiceConfig from "../components/RemoteAttestationServiceConfig.vue";
@@ -36,13 +33,6 @@ import { useIngressState } from "../composables/useIngressState";
 import { deriveGatewayStateViews } from "../ingressStateViews";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
-import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
-import {
-  normalizeExpectedHops,
-  normalizePollIntervalMs,
-  normalizePollTimeoutSeconds,
-  type TraceRecheckSettings,
-} from "../traceRecheckConfig";
 import {
   MAX_COUNT_THRESHOLD,
   MAX_REFRESH_MINUTES,
@@ -57,79 +47,8 @@ import {
 const { model, rvsApiKey, serializeCurrent } = useTngConfig();
 const { apiKey } = useInferenceConfig();
 const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = useCacheSaltConfig();
-const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
-
-// 全链路远程证明功能卡：与密态推理并列，改动只进设置缓存，不重启 tng。
-const traceAdvancedOpen = ref(false);
-const traceBundleInfo = ref<TraceBundleInfo | null>(null);
-const traceBundleError = ref("");
-
-const traceEnabled = computed({
-  get: () => traceRecheck.value.enabled,
-  set: (enabled: boolean) => patchTraceRecheck({ enabled }),
-});
-const traceInfravsUrl = computed({
-  get: () => traceRecheck.value.infravsUrl,
-  set: (value: string) => patchTraceRecheck({ infravsUrl: value }),
-});
-const traceInfravsApiKey = computed({
-  get: () => traceRecheck.value.infravsApiKey,
-  set: (value: string) => patchTraceRecheck({ infravsApiKey: value }),
-});
-const traceReferenceMode = computed({
-  get: () => traceRecheck.value.referenceMode,
-  set: (value: TraceRecheckSettings["referenceMode"]) =>
-    patchTraceRecheck({ referenceMode: value }),
-});
-const traceBundlePath = computed({
-  get: () => traceRecheck.value.bundlePath,
-  set: (value: string) => patchTraceRecheck({ bundlePath: value }),
-});
-const traceRvsUrl = computed({
-  get: () => traceRecheck.value.rvsUrl,
-  set: (value: string) => patchTraceRecheck({ rvsUrl: value }),
-});
-const traceRvsApiKey = computed({
-  get: () => traceRecheck.value.rvsApiKey,
-  set: (value: string) => patchTraceRecheck({ rvsApiKey: value }),
-});
-const traceTenantId = computed({
-  get: () => traceRecheck.value.tenantId,
-  set: (value: string) => patchTraceRecheck({ tenantId: value }),
-});
-const traceAcceptAnyCert = computed({
-  get: () => traceRecheck.value.acceptAnyCert,
-  set: (acceptAnyCert: boolean) => patchTraceRecheck({ acceptAnyCert }),
-});
-const traceExpectedHops = computed({
-  get: () => traceRecheck.value.expectedHops,
-  set: (value: number | null) => patchTraceRecheck({ expectedHops: normalizeExpectedHops(value) }),
-});
-const tracePollTimeout = computed({
-  get: () => traceRecheck.value.pollTimeoutSeconds,
-  set: (value: number | null) =>
-    patchTraceRecheck({ pollTimeoutSeconds: normalizePollTimeoutSeconds(value) }),
-});
-const tracePollInterval = computed({
-  get: () => traceRecheck.value.pollIntervalMs,
-  set: (value: number | null) =>
-    patchTraceRecheck({ pollIntervalMs: normalizePollIntervalMs(value) }),
-});
-const enabledFeatureCount = computed(() => (traceRecheck.value.enabled ? 2 : 1));
-
-async function onImportTraceBundle() {
-  try {
-    const path = await pickImportPath();
-    if (!path) return;
-    const info = await traceInspectBundle(path);
-    traceBundleInfo.value = info;
-    traceBundleError.value = "";
-    patchTraceRecheck({ bundlePath: path });
-  } catch (error) {
-    traceBundleInfo.value = null;
-    traceBundleError.value = String(error);
-  }
-}
+// 设置页只剩密态推理一张功能卡，计数口径不再包含已移出的全链路远程证明。
+const enabledFeatureCount = 1;
 
 // 盐配置改动即时下发反代：不进 TNG dirty，不触发保存或重启；只把定时与定量记录重置。
 function commitCacheSalt(patch: Partial<CacheSaltSettings>) {
@@ -505,163 +424,6 @@ watch(
       >
     </div>
 
-    <!-- 全链路远程证明功能配置 -->
-    <a-card class="feature-card" data-test="trace-recheck-card">
-      <template #title>
-        <div style="display: flex; align-items: center; gap: 12px">
-          <div class="feature-icon"><SafetyCertificateOutlined /></div>
-          <div>
-            <div style="font-weight: 600">全链路远程证明</div>
-            <div class="small-text" style="color: var(--text-secondary)">
-              采集链路上每个 TEE 节点的证明并与本地参考值对比
-            </div>
-          </div>
-        </div>
-      </template>
-      <template #extra>
-        <a-switch v-model:checked="traceEnabled" data-test="trace-enabled" />
-      </template>
-      <a-form layout="vertical">
-        <a-form-item label="证明记录服务地址">
-          <a-input
-            v-model:value="traceInfravsUrl"
-            data-test="trace-infravs-url"
-            placeholder="http://attestation-service.example:3893"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-          />
-        </a-form-item>
-        <a-form-item label="证明记录服务凭据">
-          <a-input-password
-            v-model:value="traceInfravsApiKey"
-            data-test="trace-infravs-key"
-            placeholder="Bearer 凭据"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-          >
-            <template #prefix><ApiOutlined /></template>
-          </a-input-password>
-        </a-form-item>
-
-        <div
-          style="height: 1px; background: var(--border-subtle, #f0f0f0); margin: 2px 0 16px"
-        ></div>
-
-        <a-form-item label="参考值来源">
-          <a-radio-group
-            v-model:value="traceReferenceMode"
-            button-style="solid"
-            data-test="trace-reference-mode"
-          >
-            <a-radio-button value="bundle">本地参考值容器</a-radio-button>
-            <a-radio-button value="rvs">在线参考值服务</a-radio-button>
-          </a-radio-group>
-        </a-form-item>
-
-        <template v-if="traceReferenceMode === 'bundle'">
-          <a-form-item label="参考值容器">
-            <a-input-group compact>
-              <a-input
-                v-model:value="traceBundlePath"
-                data-test="trace-bundle-path"
-                placeholder="尚未导入"
-                style="width: 320px"
-                readonly
-              />
-              <a-button data-test="trace-bundle-import" @click="onImportTraceBundle">导入</a-button>
-            </a-input-group>
-          </a-form-item>
-          <p v-if="traceBundleError" class="small-text" style="color: #c0392b">
-            {{ traceBundleError }}
-          </p>
-          <p
-            v-else-if="traceBundleInfo"
-            class="small-text"
-            data-test="trace-bundle-summary"
-            style="color: var(--text-secondary)"
-          >
-            已读取 {{ traceBundleInfo.corims.length }} 个参考值文档{{
-              traceBundleInfo.verified ? "（已验签）" : "（未验签）"
-            }}
-          </p>
-        </template>
-
-        <template v-else>
-          <a-form-item label="参考值服务地址">
-            <a-input
-              v-model:value="traceRvsUrl"
-              data-test="trace-rvs-url"
-              placeholder="https://rvs.example.com"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            />
-          </a-form-item>
-          <a-form-item label="参考值服务凭据">
-            <a-input-password
-              v-model:value="traceRvsApiKey"
-              data-test="trace-rvs-key"
-              placeholder="Bearer 凭据"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            >
-              <template #prefix><ApiOutlined /></template>
-            </a-input-password>
-          </a-form-item>
-          <a-form-item label="租户标识">
-            <a-input
-              v-model:value="traceTenantId"
-              data-test="trace-tenant"
-              autocapitalize="off"
-              autocorrect="off"
-              spellcheck="false"
-            />
-          </a-form-item>
-        </template>
-
-        <a-button type="link" size="small" @click="traceAdvancedOpen = !traceAdvancedOpen">
-          {{ traceAdvancedOpen ? "收起高级参数" : "展开高级参数" }}
-        </a-button>
-        <template v-if="traceAdvancedOpen">
-          <a-form-item label="采集窗口（秒）">
-            <a-input-number
-              v-model:value="tracePollTimeout"
-              :min="1"
-              :max="120"
-              data-test="trace-poll-timeout"
-            />
-          </a-form-item>
-          <a-form-item label="轮询间隔（毫秒）">
-            <a-input-number
-              v-model:value="tracePollInterval"
-              :min="100"
-              :max="5000"
-              data-test="trace-poll-interval"
-            />
-          </a-form-item>
-          <a-form-item label="期望 hop 数（留空表示不判完整性）">
-            <a-input-number
-              v-model:value="traceExpectedHops"
-              :min="1"
-              :max="16"
-              data-test="trace-expected-hops"
-            />
-          </a-form-item>
-          <a-form-item label="证书校验">
-            <a-checkbox v-model:checked="traceAcceptAnyCert" data-test="trace-accept-any-cert">
-              接受任何证书
-            </a-checkbox>
-            <div class="small-text" style="color: var(--text-secondary)">
-              仅用于自签证书环境。开启后连接仍然加密，但不再验证服务端身份。
-            </div>
-          </a-form-item>
-        </template>
-      </a-form>
-    </a-card>
-
     <!-- 密态推理功能配置 -->
     <a-card class="feature-card" data-test="inference-card">
       <template #title>
@@ -779,53 +541,57 @@ watch(
       </a-form>
     </a-card>
 
-    <!-- TNG 配置 -->
-    <div class="settings-section-heading" style="margin-top: 20px">
-      <div>
-        <h4 style="margin: 0 0 3px; font-size: 16px; font-weight: 600">TNG 配置</h4>
-        <span style="color: var(--text-secondary)"
-          >结构化编辑客户端 ingress（锁定 OHTTP 形态）；本机不承载 egress。</span
-        >
-      </div>
-      <span style="display: flex; gap: 14px; align-items: center">
-        <span style="display: flex; gap: 8px; align-items: center">
-          <a-switch v-model:checked="configLocked" aria-label="锁定 TNG 配置" />
-          <span style="color: var(--text-secondary); font-size: 13px; white-space: nowrap"
-            >配置锁定</span
-          >
-        </span>
-        <a-button @click="onImport"><ImportOutlined /> 导入 JSON</a-button>
-        <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
-      </span>
-    </div>
-
-    <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
-      <a-tab-pane key="form" tab="结构化">
-        <a-form layout="vertical">
-          <EntryEditor :entry="model.ingress" :disabled="configLocked" />
-        </a-form>
-      </a-tab-pane>
-      <a-tab-pane key="raw" tab="原始 JSON" force-render>
-        <a-space style="margin-bottom: 8px">
-          <a-button type="primary" :disabled="configLocked" @click="applyRaw"
-            >应用回填表单</a-button
-          >
+    <!-- TNG 配置：与参考值服务配置分成两个独立分区，后者不只服务 TNG。 -->
+    <a-card class="settings-block" data-test="tng-config-block">
+      <template #title>
+        <div>
+          <div style="font-size: 16px; font-weight: 600">TNG 配置</div>
           <span style="color: var(--text-secondary)"
-            >编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp
-            会被丢弃并由锁定值替代。</span
+            >结构化编辑客户端 ingress（锁定 OHTTP 形态）；本机不承载 egress。</span
           >
-        </a-space>
-        <a-textarea
-          v-model:value="rawEditing"
-          :disabled="configLocked"
-          :rows="18"
-          class="json-editor"
-          autocapitalize="off"
-          autocorrect="off"
-          spellcheck="false"
-        />
-      </a-tab-pane>
-    </a-tabs>
+        </div>
+      </template>
+      <template #extra>
+        <span style="display: flex; gap: 14px; align-items: center">
+          <span style="display: flex; gap: 8px; align-items: center">
+            <a-switch v-model:checked="configLocked" aria-label="锁定 TNG 配置" />
+            <span style="color: var(--text-secondary); font-size: 13px; white-space: nowrap"
+              >配置锁定</span
+            >
+          </span>
+          <a-button @click="onImport"><ImportOutlined /> 导入 JSON</a-button>
+          <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
+        </span>
+      </template>
+
+      <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
+        <a-tab-pane key="form" tab="结构化">
+          <a-form layout="vertical">
+            <EntryEditor :entry="model.ingress" :disabled="configLocked" />
+          </a-form>
+        </a-tab-pane>
+        <a-tab-pane key="raw" tab="原始 JSON" force-render>
+          <a-space style="margin-bottom: 8px">
+            <a-button type="primary" :disabled="configLocked" @click="applyRaw"
+              >应用回填表单</a-button
+            >
+            <span style="color: var(--text-secondary)"
+              >编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp
+              会被丢弃并由锁定值替代。</span
+            >
+          </a-space>
+          <a-textarea
+            v-model:value="rawEditing"
+            :disabled="configLocked"
+            :rows="18"
+            class="json-editor"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+          />
+        </a-tab-pane>
+      </a-tabs>
+    </a-card>
 
     <RemoteAttestationServiceConfig
       v-model:value="model.rvsUrl"

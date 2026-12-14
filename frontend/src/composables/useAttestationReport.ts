@@ -21,11 +21,26 @@ const summary: Ref<TraceHistorySummary | undefined> = ref();
 const nonce: Ref<string | undefined> = ref();
 const restoring = ref(false);
 
+/**
+ * 本次进程内用在线参考值服务完成对比时取回的那份基线。
+ *
+ * 只由本进程的对比写入，恢复历史不会填充它——因此重开客户端后一定从「尚未拉取」开始。
+ */
+const rvsBaseline: Ref<TraceReport["references"]["corims"] | undefined> = ref();
+
 /** 记录一次刚完成的对比。 */
 function setLatest(next: LatestAttestation): void {
   report.value = next.report;
   summary.value = next.summary;
   nonce.value = next.nonce;
+  if (next.report.references.mode === "rvs") {
+    rvsBaseline.value = next.report.references.corims;
+  }
+}
+
+/** 切回在线来源时重新变成「尚未拉取」。 */
+function clearRvsBaseline(): void {
+  rvsBaseline.value = undefined;
 }
 
 /** 清空内存态；仅用于进程内重置与测试。 */
@@ -33,6 +48,7 @@ function resetAttestationReport(): void {
   report.value = undefined;
   summary.value = undefined;
   nonce.value = undefined;
+  rvsBaseline.value = undefined;
   restoring.value = false;
 }
 
@@ -65,7 +81,9 @@ export function useAttestationReport() {
     summary,
     nonce,
     restoring,
+    rvsBaseline,
     setLatest,
+    clearRvsBaseline,
     restoreLatest,
     resetAttestationReport,
   };

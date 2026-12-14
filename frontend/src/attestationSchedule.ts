@@ -24,8 +24,6 @@ export const DEFAULT_ATTESTATION_SCHEDULE: AttestationScheduleSettings = {
 
 export const MIN_INTERVAL_MINUTES = 1;
 export const MAX_INTERVAL_MINUTES = 1440;
-/** 界面提供的常用间隔；自定义值仍走同一套规整。 */
-export const INTERVAL_PRESETS: readonly number[] = [15, 30, 60];
 
 const MODES: readonly AttestationScheduleMode[] = ["interval", "daily"];
 const DAILY_TIME_PATTERN = /^([01]\d|2[0-3]):([0-5]\d)$/;

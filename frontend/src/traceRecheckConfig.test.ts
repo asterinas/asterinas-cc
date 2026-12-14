@@ -11,10 +11,11 @@ import {
 } from "./traceRecheckConfig";
 
 describe("trace recheck defaults", () => {
-  it("keeps the feature disabled and completeness undeclared by default", () => {
-    expect(DEFAULT_TRACE_RECHECK.enabled).toBe(false);
+  it("enables the feature, trusts any certificate and expects two hops by default", () => {
+    expect(DEFAULT_TRACE_RECHECK.enabled).toBe(true);
     expect(DEFAULT_TRACE_RECHECK.referenceMode).toBe("bundle");
-    expect(DEFAULT_TRACE_RECHECK.expectedHops).toBeNull();
+    expect(DEFAULT_TRACE_RECHECK.acceptAnyCert).toBe(true);
+    expect(DEFAULT_TRACE_RECHECK.expectedHops).toBe(2);
     expect(DEFAULT_TRACE_RECHECK.tenantId).toBe(DEFAULT_TENANT_ID);
   });
 });
@@ -62,9 +63,20 @@ describe("restoredTraceRecheck", () => {
     expect(restoredTraceRecheck(cached)).toEqual(cached);
   });
 
-  it("defaults to verifying certificates when the cached flag is missing or invalid", () => {
-    expect(restoredTraceRecheck({}).acceptAnyCert).toBe(false);
-    expect(restoredTraceRecheck({ acceptAnyCert: "yes" }).acceptAnyCert).toBe(false);
+  it("defaults to accepting any certificate when the cached flag is missing or invalid", () => {
+    expect(restoredTraceRecheck({}).acceptAnyCert).toBe(true);
+    expect(restoredTraceRecheck({ acceptAnyCert: "yes" }).acceptAnyCert).toBe(true);
+    expect(restoredTraceRecheck({ acceptAnyCert: false }).acceptAnyCert).toBe(false);
+  });
+
+  it("ignores a cached disabled flag because the switch no longer exists", () => {
+    expect(restoredTraceRecheck({ enabled: false }).enabled).toBe(true);
+  });
+
+  it("fixes the hop count at two regardless of the cached value", () => {
+    expect(restoredTraceRecheck({}).expectedHops).toBe(2);
+    expect(restoredTraceRecheck({ expectedHops: null }).expectedHops).toBe(2);
+    expect(restoredTraceRecheck({ expectedHops: 3 }).expectedHops).toBe(2);
   });
 
   it("restores the default tenant when the cached value is blank", () => {
@@ -90,8 +102,8 @@ describe("isTraceRecheckReady", () => {
     infravsUrl: "http://infravs:3893",
   };
 
-  it("requires the feature to be enabled", () => {
-    expect(isTraceRecheckReady({ ...base, enabled: false, bundlePath: "/b" })).toBe(false);
+  it("ignores the legacy enabled flag", () => {
+    expect(isTraceRecheckReady({ ...base, enabled: false, bundlePath: "/b" })).toBe(true);
   });
 
   it("requires the record service address", () => {
