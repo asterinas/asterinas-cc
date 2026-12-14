@@ -1,0 +1,86 @@
+Cargo.toml
+  s_a89511d657c2f3::t_2e1c5e19848f1a 13
+docs/confidential-inference-doc-boundaries.md
+  s_a89511d657c2f3::t_e9b6907c55f60c 30
+  s_a89511d657c2f3::t_4559ac551fe46e 29
+  s_a89511d657c2f3::t_ea8e76e2bacf8c 19
+frontend/src/views/InferenceView.vue
+  s_a89511d657c2f3::t_6b7090bde25f87 651-652,658-659
+  s_a89511d657c2f3::t_b1af4c6f2c659c 211-212,214-216
+src/commands/lifecycle.rs
+  s_a89511d657c2f3::t_729b33f261cb0e 10-11
+frontend/src/assets/theme.css
+  s_a89511d657c2f3::t_4ddd9b9089e788 1508
+frontend/package.json
+  s_a89511d657c2f3::t_2e1c5e19848f1a 4
+frontend/src/views/InferenceView.component.test.ts
+  s_a89511d657c2f3::t_bc0e872b48de22 394,398-400,405,407-408
+  s_a89511d657c2f3::t_d3d90b2ac176a7 411-412,416,419
+  s_a89511d657c2f3::t_a855bc21868d2b 373,375,377-389
+README.md
+  s_a89511d657c2f3::t_b192740db18214 13
+  s_a89511d657c2f3::t_bf2b364742f05b 16
+confidential-inference-core/src/lib.rs
+  s_a89511d657c2f3::t_5b0d9e0d20d9f9 35
+openspec/specs/gui-shell/spec.md
+  s_a89511d657c2f3::t_506e97cdb84af9 1419,1421,1423,1425-1426,1428,1430-1431,1433,1436
+  s_a89511d657c2f3::t_e7c6feeb439c53 882
+  s_a89511d657c2f3::t_5da12c25a3961a 1722,1724,1731,1733-1734
+docs/confidential-inference-ui-guide.md
+  s_a89511d657c2f3::t_c75fd5e9fdb6d7 273
+pre-tng-proxy/src/lib.rs
+  s_a89511d657c2f3::t_865b7dc69feda2 26
+pre-tng-proxy/Cargo.toml
+  s_a89511d657c2f3::t_08f9c55079e765 12-18
+  s_a89511d657c2f3::t_bdd025dc95ecfc 33-34
+pre-tng-proxy/src/proxy.rs
+  s_a89511d657c2f3::t_3489fcda548a82 488
+  s_a89511d657c2f3::t_dbf6f3a23011ae 2438
+  s_a89511d657c2f3::t_cddc8662d40524 1658
+  s_a89511d657c2f3::t_6c52092b0f4c8f 1677-1680
+  s_a89511d657c2f3::t_358d91c1fccf32 2439-2442
+  s_a89511d657c2f3::t_b2fc0921102d69 2408
+  s_a89511d657c2f3::t_cb2f31e86b5015 218
+  s_a89511d657c2f3::t_630222bcfad35f 1786,1788
+  s_a89511d657c2f3::t_2f01560c4c4ecd 168,178
+  s_a89511d657c2f3::t_b7301ce5556f15 519
+  s_a89511d657c2f3::t_7038783845d93f 1841-1845,2433-2437
+  s_a89511d657c2f3::t_4b53bd192cd90e 1840,1846-1847,1852
+  s_a89511d657c2f3::t_8c6b007006677c 1978-1979
+Cargo.lock
+  s_a89511d657c2f3::t_a56697ce643f5c 503,594,608,617,639,3133,3173,3175
+frontend/package-lock.json
+  s_a89511d657c2f3::t_899f10a0211537 3,9
+openspec/changes/archive/2026-12-14-remove-proxy-diagnostics-counters/.openspec.yaml
+  s_a89511d657c2f3::t_94376929aaab96 1-2
+openspec/changes/archive/2026-12-14-remove-proxy-diagnostics-counters/design.md
+  s_a89511d657c2f3::t_34abef483df7f0 1-64
+openspec/changes/archive/2026-12-14-remove-proxy-diagnostics-counters/proposal.md
+  s_a89511d657c2f3::t_ca8a12485d72a6 1-42
+openspec/changes/archive/2026-12-14-remove-proxy-diagnostics-counters/specs/gui-shell/spec.md
+  s_a89511d657c2f3::t_d22f4a4332441f 1-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c129ed8cd4352d17b84767b2dfbe5088a6391454",
+  "prompts": {},
+  "sessions": {
+    "s_a89511d657c2f3": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "f96ada6b-9a93-4bde-9914-2d9074581347",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_07478e0093b401": 5,
+    "t_2e1c5e19848f1a": 3,
+    "t_506e97cdb84af9": 5,
+    "t_5da12c25a3961a": 5,
+    "t_7038783845d93f": 3,
+    "t_e7c6feeb439c53": 5
+  }
+}
