@@ -496,8 +496,7 @@ describe("AttestationResultTree 应用层", () => {
                   layer: "application",
                   source: {
                     corim_id: "c1",
-                    class_id:
-                      "engine/registry.example:9443/team/tng:00000000//usr/local/bin/tng",
+                    class_id: "engine/registry.example:9443/team/tng:00000000//usr/local/bin/tng",
                   },
                 }),
               ]),
