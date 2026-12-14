@@ -199,6 +199,77 @@ describe("buildHopView", () => {
     expect(groups[0].members).toContain("/usr/local/bin/tng");
   });
 
+  it("参考值文档按分组归属", () => {
+    const view = buildHopView({
+      attestation_id: "a1",
+      app_name: "engine",
+      created_at: "t",
+      verdict: "pass",
+      counts: {
+        total: 3,
+        passed: 3,
+        failed: 0,
+        reference_mismatch: 0,
+        self_inconsistent: 0,
+        missing_claim: 0,
+        unsupported: 0,
+      },
+      layers: [
+        layer("application", [
+          row({
+            name: "image_digest",
+            layer: "application",
+            source: {
+              corim_id: "doc-tng",
+              class_id: "engine/registry.example:9443/team/tng:00000000",
+            },
+          }),
+          row({
+            name: "/usr/local/bin/tng",
+            layer: "application",
+            source: {
+              corim_id: "doc-tng",
+              class_id: "engine/registry.example:9443/team/tng:00000000//usr/local/bin/tng",
+            },
+          }),
+          row({
+            name: "image_digest",
+            layer: "application",
+            source: {
+              corim_id: "doc-vllm",
+              class_id: "engine/registry.example:9443/vllm/vllm-openai:v0.35.0",
+            },
+          }),
+        ]),
+      ],
+    });
+    const groups = view.layers[0].groups;
+    expect(groups.find((group) => group.label === "tng:00000000")?.corimIds).toEqual(["doc-tng"]);
+    expect(groups.find((group) => group.label === "vllm-openai:v0.35.0")?.corimIds).toEqual([
+      "doc-vllm",
+    ]);
+  });
+
+  it("组内没有逐项来源时回退层文档标识", () => {
+    const view = buildHopView({
+      attestation_id: "a1",
+      app_name: "engine",
+      created_at: "t",
+      verdict: "pass",
+      counts: {
+        total: 1,
+        passed: 1,
+        failed: 0,
+        reference_mismatch: 0,
+        self_inconsistent: 0,
+        missing_claim: 0,
+        unsupported: 0,
+      },
+      layers: [layer("platform", [row({ name: "debug_disabled", layer: "platform" })])],
+    });
+    expect(view.layers[0].groups[0].corimIds).toEqual(["corim-1"]);
+  });
+
   it("GPU 层按型号分组并列出每台设备", () => {
     const view = buildHopView({
       attestation_id: "a1",
@@ -238,7 +309,8 @@ describe("buildHopView", () => {
     const groups = view.layers[0].groups;
     expect(groups).toHaveLength(1);
     expect(groups[0].label).toBe("NVIDIA H20");
-    expect(groups[0].members).toBe("2 张 · 驱动 570.133.20");
+    // 项数由成员摘要统一给出，GPU 摘要只保留驱动版本。
+    expect(groups[0].members).toBe("驱动 570.133.20");
     expect(groups[0].rows).toHaveLength(2);
   });
 
@@ -296,6 +368,22 @@ describe("rowValues", () => {
     );
     expect(values.merged).toBe(true);
     expect(values.mergedText).toBe("SHA384:AABB");
+  });
+
+  it("版本行三列都是 tag 时合并为单列", () => {
+    const values = rowValues(
+      row({
+        name: "tng:00000000",
+        layer: "application",
+        rule: "version_eq",
+        claim_value: "00000000",
+        cluster_expected: "00000000",
+        local_expected: "00000000",
+      }),
+    );
+    expect(values.merged).toBe(true);
+    expect(values.mergedText).toBe("00000000");
+    expect(values.mergedText).not.toMatch(/^[0-9a-f]{32,}$/);
   });
 
   it("不一致时拆开并给出差异片段", () => {

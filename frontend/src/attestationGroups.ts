@@ -23,6 +23,8 @@ export interface CheckGroup {
   label: string;
   /** 组内成员摘要。 */
   members: string;
+  /** 组内度量项来源的参考值文档标识；组内无来源时回退该层标识。 */
+  corimIds: string[];
   rows: TraceCheckRow[];
   tone: GroupTone;
   /** 聚合结果文案。 */
@@ -193,11 +195,22 @@ function gpuDriver(row: TraceCheckRow): string | undefined {
   return driver?.trim() || undefined;
 }
 
+/** 组内度量项来源的参考值文档；组内没有逐项来源时回退该层文档。 */
+function groupCorimIds(rows: readonly TraceCheckRow[], fallback: readonly string[]): string[] {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    const id = row.source?.corim_id;
+    if (typeof id === "string" && id !== "") ids.add(id);
+  }
+  return ids.size > 0 ? [...ids].sort() : [...fallback];
+}
+
 function groupBy(
   rows: readonly TraceCheckRow[],
   keyOf: (row: TraceCheckRow) => string,
   labelOf: (key: string) => string,
   membersOf: (key: string, rows: TraceCheckRow[]) => string,
+  fallbackCorimIds: readonly string[] = [],
 ): CheckGroup[] {
   const buckets = new Map<string, TraceCheckRow[]>();
   for (const row of rows) {
@@ -212,6 +225,7 @@ function groupBy(
       id: key,
       label: labelOf(key),
       members: membersOf(key, bucket),
+      corimIds: groupCorimIds(bucket, fallbackCorimIds),
       rows: bucket,
       tone: aggregate.tone,
       result: aggregate.result,
@@ -227,19 +241,27 @@ function joinNames(rows: readonly TraceCheckRow[]): string {
 function groupLayer(layer: TraceLayerReport): LayerGroups {
   let groups: CheckGroup[];
   if (layer.layer === "application") {
-    groups = groupBy(layer.checks, containerKey, shortImage, (_key, rows) => {
-      const files = rows.filter((row) => row.name !== "image_digest").map((row) => row.name);
-      return files.length === 0 ? "镜像摘要" : `镜像信息 · ${files.join(" · ")}`;
-    });
+    groups = groupBy(
+      layer.checks,
+      containerKey,
+      shortImage,
+      (_key, rows) => {
+        const files = rows.filter((row) => row.name !== "image_digest").map((row) => row.name);
+        return files.length === 0 ? "镜像摘要" : `镜像信息 · ${files.join(" · ")}`;
+      },
+      layer.corim_ids,
+    );
   } else if (layer.layer === "gpu") {
     groups = groupBy(
       layer.checks,
       gpuModel,
       (key) => key,
+      // 项数由成员摘要统一给出，这里只保留驱动版本，避免「8 项：8 张」这类重复。
       (_key, rows) => {
         const driver = gpuDriver(rows[0]);
-        return driver === undefined ? `${rows.length} 张` : `${rows.length} 张 · 驱动 ${driver}`;
+        return driver === undefined ? "" : `驱动 ${driver}`;
       },
+      layer.corim_ids,
     );
   } else {
     const families = layer.layer === "platform" ? PLATFORM_FAMILIES : HOST_FAMILIES;
@@ -250,6 +272,7 @@ function groupLayer(layer: TraceLayerReport): LayerGroups {
         [...families, FALLBACK_FAMILY].find((family) => family.id === key)?.label ??
         FALLBACK_FAMILY.label,
       (_key, rows) => joinNames(rows),
+      layer.corim_ids,
     );
     // 按规则表顺序排列，避免分组顺序随数据变化。
     const order = [...families, FALLBACK_FAMILY].map((family) => family.id);

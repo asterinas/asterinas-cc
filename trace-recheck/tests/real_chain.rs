@@ -61,6 +61,13 @@ fn real_chain_scopes_references_to_one_hop() {
         .collect();
     println!("loaded reference entries per layer: {loaded:?}");
 
+    let corims: Vec<(&str, &str, usize)> = references
+        .corims
+        .iter()
+        .map(|info| (info.corim_id.as_str(), info.layer.as_str(), info.entries))
+        .collect();
+    println!("reported entries per document: {corims:?}");
+
     let report = compare(
         &"0".repeat(64),
         &ears,

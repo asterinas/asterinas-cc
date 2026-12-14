@@ -4,14 +4,14 @@
 //! and the attestation result is only a lookup table. This keeps "the cluster
 //! never checked what the user expects" visible instead of dropping it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use crate::ear::{EarCheck, EarDoc};
+use crate::ear::{EarCheck, EarClaims, EarDoc};
 use crate::error::Error;
 use crate::infravs::CollectedEar;
-use crate::reference::{LayerReference, ReferenceEntry, ReferenceSet};
+use crate::reference::{LayerReference, ReferenceEntry, ReferenceSet, is_ear_absent_baseline};
 use crate::report::{
     CheckRow, CheckVerdict, CorimInfo, Counts, Coverage, Diagnostic, HopReport, Layer, LayerReport,
     MeasType, OverallReport, ProbeInfo, REPORT_SCHEMA, ReferenceSummary, Rule, SourceRef,
@@ -58,6 +58,7 @@ pub fn compare(
 
     let mut hops = Vec::new();
     let mut overall_counts = Counts::default();
+    let mut ignored: BTreeSet<String> = BTreeSet::new();
 
     for ear in ears {
         let doc =
@@ -72,21 +73,28 @@ pub fn compare(
 
         for layer in Layer::ALL {
             let Some(reference) = hop_references.layers.get(&layer) else {
-                if claims.layers.contains_key(&layer) {
-                    diagnostics.push(Diagnostic::info(
-                        "layer_without_reference",
-                        format!(
-                            "layer {} has verification items but no reference values",
-                            layer.as_str()
-                        ),
-                    ));
-                }
+                report_layer_without_reference(layer, &claims, &mut diagnostics);
                 continue;
             };
-            if reference.entries.is_empty()
+            // Known attestation-result-absent baselines never produce a row; the
+            // remaining entries are what this hop is compared against.
+            let mut comparable: Vec<&ReferenceEntry> = Vec::with_capacity(reference.entries.len());
+            for entry in &reference.entries {
+                if is_ear_absent_baseline(layer, entry) {
+                    ignored.insert(format!("{}/{}", layer.as_str(), entry.meas_name));
+                } else {
+                    comparable.push(entry);
+                }
+            }
+            if comparable.is_empty()
                 && !reference.require_debug_disabled
                 && !reference.require_crypto_verified
             {
+                // Only ignored values existed, so this layer has nothing left to
+                // compare against even though the result verified it.
+                if !reference.entries.is_empty() {
+                    report_layer_without_reference(layer, &claims, &mut diagnostics);
+                }
                 continue;
             }
             let empty = BTreeMap::new();
@@ -96,9 +104,9 @@ pub fn compare(
             let mut rows = if layer == Layer::Gpu {
                 gpu_rows(layer, reference, checks)
             } else {
-                reference
-                    .entries
+                comparable
                     .iter()
+                    .copied()
                     .map(|entry| build_row(layer, entry, checks))
                     .collect()
             };
@@ -133,6 +141,16 @@ pub fn compare(
             counts,
             layers,
         });
+    }
+
+    if !ignored.is_empty() {
+        diagnostics.push(Diagnostic::info(
+            "reference_entries_ignored",
+            format!(
+                "reference entries ignored because the attestation result does not report them: {}",
+                ignored.into_iter().collect::<Vec<String>>().join(", ")
+            ),
+        ));
     }
 
     let observed = hops.len();
@@ -190,6 +208,24 @@ pub fn compare(
         },
         diagnostics,
     })
+}
+
+/// Notes that the attestation result verified a layer the comparison cannot
+/// cover, so the gap stays visible instead of being silently dropped.
+fn report_layer_without_reference(
+    layer: Layer,
+    claims: &EarClaims,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if claims.layers.contains_key(&layer) {
+        diagnostics.push(Diagnostic::info(
+            "layer_without_reference",
+            format!(
+                "layer {} has verification items but no reference values",
+                layer.as_str()
+            ),
+        ));
+    }
 }
 
 fn hop_verdict(counts: Counts) -> Verdict {
@@ -260,7 +296,11 @@ fn build_row(
         };
     };
 
-    let (claim_matched, local) = match entry.meas_type {
+    // A container is verified by image digest but identified by image tag, so
+    // the issuer reports the digest as the claim value and the tag separately.
+    // A version row therefore shows the tag in all three value columns instead
+    // of pairing a tag with a digest.
+    let (claim_matched, local, claim_value, cluster_expected) = match entry.meas_type {
         MeasType::Digest => {
             let local = entry.digest.clone().unwrap_or_default();
             let observed = check
@@ -268,7 +308,12 @@ fn build_row(
                 .as_ref()
                 .map(normalise_digest)
                 .unwrap_or_default();
-            (observed == local, Value::String(local))
+            (
+                observed == local,
+                Value::String(local),
+                check.claim_value.clone(),
+                check.expected_value.clone(),
+            )
         }
         MeasType::Version => {
             let local = entry.value.clone().unwrap_or_default();
@@ -283,7 +328,13 @@ fn build_row(
                         .map(ToString::to_string)
                 })
                 .unwrap_or_default();
-            (observed == local, Value::String(local))
+            let reported = check.version.clone().map(Value::String);
+            (
+                observed == local,
+                Value::String(local),
+                reported.clone().or_else(|| check.claim_value.clone()),
+                reported.or_else(|| check.expected_value.clone()),
+            )
         }
         MeasType::Svn => {
             let minimum = entry.min_svn.unwrap_or(0);
@@ -291,9 +342,16 @@ fn build_row(
             (
                 observed.is_some_and(|value| value >= minimum),
                 Value::Number(minimum.into()),
+                check.claim_value.clone(),
+                check.expected_value.clone(),
             )
         }
-        MeasType::Opaque => (false, Value::Null),
+        MeasType::Opaque => (
+            false,
+            Value::Null,
+            check.claim_value.clone(),
+            check.expected_value.clone(),
+        ),
     };
 
     let reference_matched = check
@@ -337,8 +395,8 @@ fn build_row(
             rule
         },
         name,
-        claim_value: check.claim_value.clone(),
-        cluster_expected: check.expected_value.clone(),
+        claim_value,
+        cluster_expected,
         local_expected: Some(local),
         claim_matched,
         reference_matched,
@@ -1200,5 +1258,196 @@ mod tests {
             report.hops[0].layers[0].checks[0].verdict,
             CheckVerdict::Pass
         );
+    }
+
+    fn version_entry_of(corim_id: &str, name: &str, value: &str) -> ReferenceEntry {
+        ReferenceEntry {
+            corim_id: corim_id.to_string(),
+            class_id: format!("engine/registry.example:9443/team/{name}"),
+            meas_name: name.to_string(),
+            meas_type: MeasType::Version,
+            digest: None,
+            value: Some(value.to_string()),
+            min_svn: None,
+            alias_of: None,
+        }
+    }
+
+    /// Builds an application result shaped like the issuer's container records:
+    /// the digest is the claim value and the tag is reported separately.
+    fn container_ear(image: &str, actual: &str, expected: &str) -> Vec<CollectedEar> {
+        vec![CollectedEar {
+            attestation_id: "a1".to_string(),
+            app_name: "tng".to_string(),
+            created_at: "2026-12-11T00:00:00Z".to_string(),
+            token: token(serde_json::json!({
+                "annotations": {
+                    "claim_verification": {
+                        "application": {
+                            "containers": [{
+                                "image": image,
+                                "image_checks": {
+                                    "image_digest": {
+                                        "expected": expected,
+                                        "actual": actual,
+                                        "matched": actual == expected
+                                    }
+                                },
+                                "checks": []
+                            }]
+                        }
+                    },
+                    "reference_metadata": {
+                        "application": {"corim_id": "app-doc"}
+                    }
+                }
+            })),
+        }]
+    }
+
+    #[test]
+    fn skips_a_layer_that_only_holds_ignored_baselines() {
+        let set = set_of_layer(Layer::Platform, vec![entry_from("doc-a", "hypercvm", "bb")]);
+        let ears = ear_recording(
+            serde_json::json!([{"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true}]),
+            "platform",
+            "doc-a",
+        );
+        let report =
+            compare(&"ab".repeat(32), &ears, &set, &CompareOptions::default()).expect("compare");
+
+        assert!(report.hops[0].layers.is_empty());
+        assert_eq!(report.overall.counts.missing_claim, 0);
+        assert_eq!(report.overall.counts.total, 0);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "layer_without_reference")
+        );
+    }
+
+    #[test]
+    fn reports_ignored_baselines_once_across_hops() {
+        let set = set_of_layer(
+            Layer::Platform,
+            vec![
+                entry_from("doc-a", "mrtd", "aa"),
+                entry_from("doc-a", "hypercvm", "bb"),
+            ],
+        );
+        let mut ears = ear_recording(
+            serde_json::json!([{"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true}]),
+            "platform",
+            "doc-a",
+        );
+        let mut second = ear_recording(
+            serde_json::json!([{"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true}]),
+            "platform",
+            "doc-a",
+        );
+        second[0].attestation_id = "a2".to_string();
+        ears.extend(second);
+
+        let report =
+            compare(&"ab".repeat(32), &ears, &set, &CompareOptions::default()).expect("compare");
+
+        let ignored: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|item| item.code == "reference_entries_ignored")
+            .collect();
+        assert_eq!(ignored.len(), 1);
+        assert!(ignored[0].message.contains("platform/hypercvm"));
+        for hop in &report.hops {
+            assert_eq!(hop.layers[0].checks.len(), 1);
+            assert_eq!(hop.counts.missing_claim, 0);
+        }
+    }
+
+    #[test]
+    fn a_missing_entry_outside_the_ignore_list_still_reports_a_gap() {
+        let set = set_of_layer(
+            Layer::Platform,
+            vec![
+                entry_from("doc-a", "mrtd", "aa"),
+                entry_from("doc-a", "rtmr0", "cc"),
+            ],
+        );
+        let ears = ear_recording(
+            serde_json::json!([{"name": "mrtd", "claim_value": "aa", "expected_value": "aa", "matched": true}]),
+            "platform",
+            "doc-a",
+        );
+        let report =
+            compare(&"ab".repeat(32), &ears, &set, &CompareOptions::default()).expect("compare");
+
+        let missing = report.hops[0].layers[0]
+            .checks
+            .iter()
+            .find(|row| row.name == "rtmr0")
+            .expect("rtmr0 row");
+        assert_eq!(missing.verdict, CheckVerdict::MissingClaim);
+        assert_eq!(report.overall.counts.missing_claim, 1);
+        assert!(
+            !report
+                .diagnostics
+                .iter()
+                .any(|item| item.code == "reference_entries_ignored")
+        );
+    }
+
+    #[test]
+    fn version_rows_show_the_tag_in_every_column() {
+        let set = set_of_layer(
+            Layer::Application,
+            vec![version_entry_of("app-doc", "tng:00000000", "00000000")],
+        );
+        let digest = "11".repeat(32);
+        let ears = container_ear("registry.example:9443/team/tng:00000000", &digest, &digest);
+        let report =
+            compare(&"ab".repeat(32), &ears, &set, &CompareOptions::default()).expect("compare");
+
+        let row = &report.hops[0].layers[0].checks[0];
+        assert_eq!(row.claim_value, Some(Value::String("00000000".into())));
+        assert_eq!(row.cluster_expected, Some(Value::String("00000000".into())));
+        assert_eq!(row.local_expected, Some(Value::String("00000000".into())));
+        assert_eq!(row.verdict, CheckVerdict::Pass);
+    }
+
+    #[test]
+    fn text_version_rows_keep_the_reported_value() {
+        let payload = ear_payload(serde_json::json!([
+            {"name": "tee_tcb_svn", "claim_value": "1.2.3", "expected_value": "1.2.3", "matched": true}
+        ]));
+        let report = compare(
+            &"ab".repeat(32),
+            &collected(payload),
+            &references(vec![version_entry("tee_tcb_svn", "1.2.3")]),
+            &CompareOptions::default(),
+        )
+        .expect("compare");
+        let row = &report.hops[0].layers[0].checks[0];
+        assert_eq!(row.claim_value, Some(Value::String("1.2.3".into())));
+        assert_eq!(row.cluster_expected, Some(Value::String("1.2.3".into())));
+        assert_eq!(row.local_expected, Some(Value::String("1.2.3".into())));
+        assert_eq!(row.verdict, CheckVerdict::Pass);
+    }
+
+    #[test]
+    fn version_rows_still_fail_on_a_tag_mismatch() {
+        let set = set_of_layer(
+            Layer::Application,
+            vec![version_entry_of("app-doc", "tng:00000000", "v1")],
+        );
+        let digest = "11".repeat(32);
+        let ears = container_ear("registry.example:9443/team/tng:00000000", &digest, &digest);
+        let report =
+            compare(&"ab".repeat(32), &ears, &set, &CompareOptions::default()).expect("compare");
+
+        let row = &report.hops[0].layers[0].checks[0];
+        assert_eq!(row.claim_value, Some(Value::String("00000000".into())));
+        assert_eq!(row.verdict, CheckVerdict::ClaimMismatch);
+        assert_eq!(report.overall.verdict, Verdict::Fail);
     }
 }
