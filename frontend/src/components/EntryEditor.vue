@@ -1,4 +1,6 @@
 <script setup lang="ts">
+// 无外壳的 ingress 字段组：本组件只渲染字段控件，标题、远程证明开关与卡片边界
+// 由宿主（设置页「可信网关配置」子分区）提供，避免出现三层嵌套卡片。
 import { computed, ref } from "vue";
 import { message } from "ant-design-vue";
 import { httpsEntryOrigin } from "../configmodel";
@@ -90,14 +92,6 @@ const outwardExternal = computed<boolean>({
   },
 });
 
-// 远程证明开关表示 "ra"（是否启用远程证明）：开=ra/`no_ra=false`；关=`no_ra=true`。
-const raEnabled = computed<boolean>({
-  get: () => !props.entry.no_ra,
-  set: (v: boolean) => {
-    props.entry.no_ra = !v;
-  },
-});
-
 function onRemTypeChange(val: string | number) {
   const next = String(val) as IngressMode;
   if (next === props.entry.mode) return;
@@ -107,74 +101,63 @@ function onRemTypeChange(val: string | number) {
 </script>
 
 <template>
-  <a-card size="small" title="入口配置">
-    <template #extra>
-      <div style="display: flex; align-items: center; gap: 12px">
-        <span style="font-size: 12px; color: var(--text-secondary); white-space: nowrap"
-          >远程证明</span
+  <a-form layout="vertical">
+    <!-- 行1：本机端口 / 反代对外绑定（host toggle + 对外 port）独立成行 -->
+    <a-form-item label="本机端口（反代对外绑定）">
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+        <a-switch
+          v-model:checked="outwardExternal"
+          :disabled="disabled"
+          aria-label="反代对外绑定"
+          checked-children="0.0.0.0"
+          un-checked-children="127.0.0.1"
+        />
+        <PortInput
+          v-model="entry.outward.port"
+          required
+          :disabled="disabled"
+          width="112px"
+          placeholder="端口（必填）"
+        />
+        <span style="color: var(--text-secondary); font-size: 12px">{{
+          outwardExternal ? "对外网卡（0.0.0.0，须在受信网络下使用）" : "仅本机访问（127.0.0.1）"
+        }}</span>
+      </div>
+    </a-form-item>
+
+    <!-- 行2：远端类型 + 当前远端字段 同一横排 -->
+    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start">
+      <div style="flex: 0 0 150px; max-width: 150px">
+        <a-form-item label="远端类型">
+          <a-select
+            :value="entry.mode"
+            style="width: 100%"
+            :options="remoteTypeOptions"
+            :disabled="disabled"
+            @update:value="onRemTypeChange"
+          />
+        </a-form-item>
+      </div>
+      <div style="flex: 1; min-width: 220px">
+        <FieldRenderer :fields="remoteFields" :spec="remoteSpec" :disabled="disabled" />
+      </div>
+    </div>
+
+    <a-form-item v-if="caOrigin" label="自定义入口 CA">
+      <a-space wrap>
+        <span>{{ selectedCa?.name ?? "默认信任库" }}</span>
+        <a-button size="small" :disabled="disabled" :loading="selectingCa" @click="selectEntryCa">
+          {{ selectedCa ? "更换证书" : "选择证书" }}
+        </a-button>
+        <a-button
+          v-if="selectedCa"
+          size="small"
+          :disabled="disabled || selectingCa"
+          @click="delete entry.entryCa"
         >
-        <a-switch v-model:checked="raEnabled" :disabled="disabled" aria-label="远程证明" />
-      </div>
-    </template>
-
-    <a-form layout="vertical">
-      <!-- 行1：本机端口 / 反代对外绑定（host toggle + 对外 port）独立成行 -->
-      <a-form-item label="本机端口（反代对外绑定）">
-        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <a-switch
-            v-model:checked="outwardExternal"
-            :disabled="disabled"
-            aria-label="反代对外绑定"
-            checked-children="0.0.0.0"
-            un-checked-children="127.0.0.1"
-          />
-          <PortInput
-            v-model="entry.outward.port"
-            required
-            :disabled="disabled"
-            width="112px"
-            placeholder="端口（必填）"
-          />
-          <span style="color: var(--text-secondary); font-size: 12px">{{
-            outwardExternal ? "对外网卡（0.0.0.0，须在受信网络下使用）" : "仅本机访问（127.0.0.1）"
-          }}</span>
-        </div>
-      </a-form-item>
-
-      <!-- 行2：远端类型 + 当前远端字段 同一横排 -->
-      <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start">
-        <div style="flex: 0 0 150px; max-width: 150px">
-          <a-form-item label="远端类型">
-            <a-select
-              :value="entry.mode"
-              style="width: 100%"
-              :options="remoteTypeOptions"
-              :disabled="disabled"
-              @update:value="onRemTypeChange"
-            />
-          </a-form-item>
-        </div>
-        <div style="flex: 1; min-width: 220px">
-          <FieldRenderer :fields="remoteFields" :spec="remoteSpec" :disabled="disabled" />
-        </div>
-      </div>
-
-      <a-form-item v-if="caOrigin" label="自定义入口 CA">
-        <a-space wrap>
-          <span>{{ selectedCa?.name ?? "默认信任库" }}</span>
-          <a-button size="small" :disabled="disabled" :loading="selectingCa" @click="selectEntryCa">
-            {{ selectedCa ? "更换证书" : "选择证书" }}
-          </a-button>
-          <a-button
-            v-if="selectedCa"
-            size="small"
-            :disabled="disabled || selectingCa"
-            @click="delete entry.entryCa"
-          >
-            清除配置
-          </a-button>
-        </a-space>
-      </a-form-item>
-    </a-form>
-  </a-card>
+          清除配置
+        </a-button>
+      </a-space>
+    </a-form-item>
+  </a-form>
 </template>

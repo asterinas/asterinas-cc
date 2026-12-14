@@ -7,7 +7,6 @@ import {
   ImportOutlined,
   ExportOutlined,
 } from "@ant-design/icons-vue";
-import { isRemoteAttestationEnabled } from "../formspec";
 import { parse } from "../configmodel";
 import {
   pickLogPath,
@@ -213,7 +212,14 @@ onBeforeUnmount(() => {
 watch(saltMode, () => void syncSaltDraft());
 const { states, tngRunning } = useIngressState();
 const gatewayViews = computed(() => deriveGatewayStateViews(states.value));
-const showRemoteAttestationServiceConfig = computed(() => isRemoteAttestationEnabled(model.value));
+// 远程证明开关表示 "ra"（是否启用远程证明）：开=ra/`no_ra=false`；关=`no_ra=true`。
+// 开关挂在「可信网关配置」子分区标题行，参考值服务配置子分区不受它影响。
+const raEnabled = computed<boolean>({
+  get: () => !model.value.ingress.no_ra,
+  set: (value: boolean) => {
+    model.value.ingress.no_ra = !value;
+  },
+});
 const activeTab = ref<"form" | "raw">("form");
 const rawEditing = ref(serializeCurrent());
 const configLocked = ref(true);
@@ -541,64 +547,76 @@ watch(
       </a-form>
     </a-card>
 
-    <!-- TNG 配置：与参考值服务配置分成两个独立分区，后者不只服务 TNG。 -->
-    <a-card class="settings-block" data-test="tng-config-block">
+    <!-- 可信服务配置：外层分区承载配置锁定，内部是可信网关与参考值服务两个子分区。 -->
+    <a-card class="settings-block" data-test="trusted-service-block">
       <template #title>
         <div>
-          <div style="font-size: 16px; font-weight: 600">TNG 配置</div>
-          <span style="color: var(--text-secondary)"
-            >结构化编辑客户端 ingress（锁定 OHTTP 形态）；本机不承载 egress。</span
-          >
+          <div class="settings-block-title">可信服务配置</div>
+          <span class="settings-block-subtitle">本机可信链路上的网关与参考值来源。</span>
         </div>
       </template>
       <template #extra>
-        <span style="display: flex; gap: 14px; align-items: center">
-          <span style="display: flex; gap: 8px; align-items: center">
-            <a-switch v-model:checked="configLocked" aria-label="锁定 TNG 配置" />
-            <span style="color: var(--text-secondary); font-size: 13px; white-space: nowrap"
-              >配置锁定</span
-            >
-          </span>
-          <a-button @click="onImport"><ImportOutlined /> 导入 JSON</a-button>
-          <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
+        <span style="display: flex; gap: 8px; align-items: center">
+          <a-switch v-model:checked="configLocked" aria-label="锁定可信服务配置" />
+          <span style="color: var(--text-secondary); font-size: 13px; white-space: nowrap"
+            >配置锁定</span
+          >
         </span>
       </template>
 
-      <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
-        <a-tab-pane key="form" tab="结构化">
-          <a-form layout="vertical">
-            <EntryEditor :entry="model.ingress" :disabled="configLocked" />
-          </a-form>
-        </a-tab-pane>
-        <a-tab-pane key="raw" tab="原始 JSON" force-render>
-          <a-space style="margin-bottom: 8px">
-            <a-button type="primary" :disabled="configLocked" @click="applyRaw"
-              >应用回填表单</a-button
+      <a-card size="small" class="settings-subblock" data-test="tng-config-block">
+        <template #title>
+          <div>
+            <div class="subblock-title">可信网关配置</div>
+            <span class="subblock-subtitle"
+              >结构化编辑客户端 ingress（锁定 OHTTP 形态）；本机不承载 egress。</span
             >
-            <span style="color: var(--text-secondary)"
-              >编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp
-              会被丢弃并由锁定值替代。</span
+          </div>
+        </template>
+        <template #extra>
+          <span style="display: flex; gap: 12px; align-items: center">
+            <span style="font-size: 12px; color: var(--text-secondary); white-space: nowrap"
+              >远程证明</span
             >
-          </a-space>
-          <a-textarea
-            v-model:value="rawEditing"
-            :disabled="configLocked"
-            :rows="18"
-            class="json-editor"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-          />
-        </a-tab-pane>
-      </a-tabs>
-    </a-card>
+            <a-switch v-model:checked="raEnabled" :disabled="configLocked" aria-label="远程证明" />
+          </span>
+        </template>
 
-    <RemoteAttestationServiceConfig
-      v-model:value="model.rvsUrl"
-      v-model:api-key="rvsApiKey"
-      :visible="showRemoteAttestationServiceConfig"
-      :disabled="configLocked"
-    />
+        <a-tabs v-model:activeKey="activeTab" @change="onTabChange">
+          <a-tab-pane key="form" tab="结构化">
+            <EntryEditor :entry="model.ingress" :disabled="configLocked" />
+          </a-tab-pane>
+          <a-tab-pane key="raw" tab="原始 JSON" force-render>
+            <a-space style="margin-bottom: 8px">
+              <a-button @click="onImport"><ImportOutlined /> 导入 JSON</a-button>
+              <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
+              <a-button type="primary" :disabled="configLocked" @click="applyRaw"
+                >应用回填表单</a-button
+              >
+            </a-space>
+            <div style="color: var(--text-secondary); margin-bottom: 8px">
+              编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp
+              会被丢弃并由锁定值替代。导入/导出只涉及 TNG 配置，不含参考值服务地址。
+            </div>
+            <a-textarea
+              v-model:value="rawEditing"
+              :disabled="configLocked"
+              :rows="18"
+              class="json-editor"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            />
+          </a-tab-pane>
+        </a-tabs>
+      </a-card>
+
+      <RemoteAttestationServiceConfig
+        v-model:value="model.rvsUrl"
+        v-model:api-key="rvsApiKey"
+        :disabled="configLocked"
+      />
+    </a-card>
 
     <a-modal
       :open="pendingCleanup !== null"

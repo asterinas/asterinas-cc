@@ -1,7 +1,7 @@
 // 全 App 共享的 TNG 配置 model + dirty 检测。
-// The RVS API Key is kept apart from the model: it never enters the TNG config JSON
-// (so it cannot be exported or shared), yet changing it also needs a tng restart, so
-// it takes part in dirty alongside the model.
+// The RVS address and API Key are GUI-side settings that never enter the TNG config
+// JSON (so they cannot be exported or shared), yet changing either needs a tng
+// restart, so both take part in dirty alongside the serialized model.
 import { ref, type Ref } from "vue";
 import { defaultModel, type ConfigModel } from "../formspec";
 import { serialize } from "../configmodel";
@@ -10,6 +10,7 @@ const model: Ref<ConfigModel> = ref(defaultModel());
 const rvsApiKey: Ref<string> = ref("");
 // Baseline of the last commit, used for dirty detection.
 let lastSavedSerialized = serialize(model.value);
+let lastSavedRvsUrl = model.value.rvsUrl;
 let lastSavedRvsApiKey = "";
 
 export function useTngConfig() {
@@ -28,7 +29,12 @@ export function useTngConfig() {
 }
 
 function isDirty(): boolean {
-  return serialize(model.value) !== lastSavedSerialized || rvsApiKey.value !== lastSavedRvsApiKey;
+  return (
+    serialize(model.value) !== lastSavedSerialized ||
+    // rvsUrl 不再进序列化结果，必须单独比对，否则改地址不会触发重启。
+    model.value.rvsUrl !== lastSavedRvsUrl ||
+    rvsApiKey.value !== lastSavedRvsApiKey
+  );
 }
 
 /** Used by bootstrap: restores the model and resets the last-committed baseline. */
@@ -51,6 +57,7 @@ function initializeRvsApiKey(next: string): void {
 
 function markSaved(): void {
   lastSavedSerialized = serialize(model.value);
+  lastSavedRvsUrl = model.value.rvsUrl;
   lastSavedRvsApiKey = rvsApiKey.value;
 }
 

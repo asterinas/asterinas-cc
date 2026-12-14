@@ -28,6 +28,7 @@ import {
 import SettingsView from "./SettingsView.vue";
 import EntryEditor from "../components/EntryEditor.vue";
 import { DEFAULT_HTTP_PROXY_DOMAIN, DEFAULT_RVS_URL, defaultModel } from "../formspec";
+import { serialize } from "../configmodel";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
@@ -365,7 +366,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
   it("设置页不提供单独的外部 CFCA 选择", async () => {
     const wrapper = await mountView();
-    await wrapper.get('[aria-label="锁定 TNG 配置"]').trigger("click");
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
     expect(wrapper.find('[data-test="external-cfca"]').exists()).toBe(false);
     wrapper.unmount();
   });
@@ -404,7 +405,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
   it("默认锁定开启，禁用全部 TNG 配置编辑控件", async () => {
     const wrapper = await mountView();
-    const lock = wrapper.find('[aria-label="锁定 TNG 配置"]');
+    const lock = wrapper.find('[aria-label="锁定可信服务配置"]');
     const remoteAttestation = wrapper.find('[aria-label="远程证明"]');
     const outwardBinding = wrapper.find('[aria-label="反代对外绑定"]');
     const domain = wrapper.find('input[placeholder^="如 https://"]');
@@ -431,7 +432,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
 
   it("关闭锁定后全部 TNG 配置编辑控件恢复可交互", async () => {
     const wrapper = await mountView();
-    const lock = wrapper.find('[aria-label="锁定 TNG 配置"]');
+    const lock = wrapper.find('[aria-label="锁定可信服务配置"]');
 
     await lock.trigger("click");
     await nextTick();
@@ -459,9 +460,9 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     wrapper.unmount();
   });
 
-  it("关闭远程证明后不再渲染 RVS API Key 输入，但已填值仍留在模型中", async () => {
+  it("关闭远程证明后参考值服务子分区仍然渲染，且已填值留在模型中", async () => {
     const wrapper = await mountView();
-    await wrapper.get('[aria-label="锁定 TNG 配置"]').trigger("click");
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
     await nextTick();
 
     const { rvsApiKey } = useTngConfig();
@@ -471,25 +472,66 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     await wrapper.get('[aria-label="远程证明"]').trigger("click");
     await nextTick();
 
-    expect(wrapper.text()).not.toContain("参考值服务配置");
-    expect(wrapper.find('input[placeholder="请输入 RVS API Key"]').exists()).toBe(false);
-    // Turning RA off only affects rendering: committed values are kept so they can be
-    // restored when RA is turned on again.
+    // 关闭远程证明不再隐藏子分区：地址与 Key 仍会被保存，隐藏会让人以为值丢了。
+    expect(wrapper.text()).toContain("参考值服务配置");
+    expect(wrapper.find('input[placeholder="请输入 RVS API Key"]').exists()).toBe(true);
     expect(rvsApiKey.value).toBe("adm-kept");
     wrapper.unmount();
   });
 
-  it("TNG 配置与参考值服务配置是两个独立分区", async () => {
+  it("可信服务配置大框内是可信网关与参考值服务两个子分区", async () => {
     const wrapper = await mountView();
-    const tngBlock = wrapper.get('[data-test="tng-config-block"]');
-    const rvsBlock = wrapper.get('[data-test="rvs-config-block"]');
+    const outer = wrapper.get('[data-test="trusted-service-block"]');
+    const tngBlock = outer.get('[data-test="tng-config-block"]');
+    const rvsBlock = outer.get('[data-test="rvs-config-block"]');
 
-    expect(tngBlock.text()).toContain("TNG 配置");
+    expect(outer.text()).toContain("可信服务配置");
+    expect(tngBlock.text()).toContain("可信网关配置");
     expect(rvsBlock.text()).toContain("参考值服务配置");
     // 说明 RVS 配置不只服务 TNG。
     expect(rvsBlock.text()).toContain("远程证明报告页");
-    // RVS 配置不能嵌在 TNG 配置框内部。
+    // 两个子分区同属外层大框，且 RVS 不在网关子分区内部。
+    expect(outer.findAll(".settings-subblock")).toHaveLength(2);
     expect(tngBlock.find('[data-test="rvs-config-block"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("配置锁定 toggle 只出现在外层大框标题行", async () => {
+    const wrapper = await mountView();
+    const outer = wrapper.get('[data-test="trusted-service-block"]');
+    const lock = outer.find('[aria-label="锁定可信服务配置"]');
+
+    expect(lock.exists()).toBe(true);
+    expect(lock.element.closest(".ant-card-head")).not.toBeNull();
+    expect(
+      outer.get('[data-test="tng-config-block"]').find('[aria-label="锁定可信服务配置"]').exists(),
+    ).toBe(false);
+    expect(
+      outer.get('[data-test="rvs-config-block"]').find('[aria-label="锁定可信服务配置"]').exists(),
+    ).toBe(false);
+    expect(wrapper.findAll('[aria-label="锁定可信服务配置"]')).toHaveLength(1);
+    wrapper.unmount();
+  });
+
+  it("远程证明开关位于可信网关子分区标题行并切换 no_ra", async () => {
+    const wrapper = await mountView();
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
+    await nextTick();
+
+    const tngBlock = wrapper.get('[data-test="tng-config-block"]');
+    const raSwitch = tngBlock.find('[aria-label="远程证明"]');
+    expect(raSwitch.element.closest(".ant-card-head")).not.toBeNull();
+    expect(model.value.ingress.no_ra).toBe(false);
+
+    await raSwitch.trigger("click");
+    await nextTick();
+
+    expect(model.value.ingress.no_ra).toBe(true);
+    const serialized = JSON.parse(serialize(model.value)) as {
+      add_ingress: Array<{ no_ra?: boolean; verify?: unknown }>;
+    };
+    expect(serialized.add_ingress[0].no_ra).toBe(true);
+    expect(serialized.add_ingress[0].verify).toBeUndefined();
     wrapper.unmount();
   });
 
@@ -512,8 +554,30 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     wrapper.unmount();
   });
 
-  it("锁定时导入多条 ingress 仅保留第一条，且显式 RVS 地址优先", async () => {
+  it("导入导出按钮位于原始 JSON 选项卡内，不在标题行或结构化选项卡", async () => {
     const wrapper = await mountView();
+    const outer = wrapper.get('[data-test="trusted-service-block"]');
+    const importButton = buttonByText(wrapper, "导入 JSON")!;
+    const exportButton = buttonByText(wrapper, "导出 JSON")!;
+
+    for (const button of [importButton, exportButton]) {
+      const pane = button.element.closest(".ant-tabs-tabpane");
+      expect(pane).not.toBeNull();
+      // 与原始 JSON 编辑区同区，而不是结构化表单那一页。
+      expect(pane!.querySelector("textarea.json-editor")).not.toBeNull();
+      // 不在分区标题行。
+      expect(button.element.closest(".ant-card-head")).toBeNull();
+    }
+
+    // 标题行只剩配置锁定 toggle。
+    expect(outer.get(".ant-card-head").text()).not.toContain("导入 JSON");
+    expect(outer.get(".ant-card-head").text()).not.toContain("导出 JSON");
+    wrapper.unmount();
+  });
+
+  it("锁定时导入多条 ingress 仅保留第一条，并忽略文件中的 RVS 地址", async () => {
+    const wrapper = await mountView();
+    const before = model.value.rvsUrl;
     const importedJson = JSON.stringify({
       client_rvs_url: "https://private-rvs.example.com:8443",
       add_ingress: [
@@ -549,13 +613,17 @@ describe("SettingsView TNG 配置布局与默认值", () => {
       )[0].out,
     ).toEqual({ host: "10.0.0.8", port: 8443 });
     expect(model.value.ingress.no_ra).toBe(false);
-    expect(model.value.rvsUrl).toBe("https://private-rvs.example.com:8443");
+    // client_rvs_url 不属于 TNG 配置 JSON：忽略该字段，参考值服务地址保持当前值。
+    expect(model.value.rvsUrl).toBe(before);
     expect(messageMocks.warning).toHaveBeenCalledWith(
       expect.stringContaining("已丢弃 add_ingress[1]"),
     );
+    expect(messageMocks.warning).toHaveBeenCalledWith(expect.stringContaining("client_rvs_url"));
 
     // 导入可以修改配置内容，但不会绕过当前锁定状态。
-    expect(wrapper.find('[aria-label="锁定 TNG 配置"]').classes()).toContain("ant-switch-checked");
+    expect(wrapper.find('[aria-label="锁定可信服务配置"]').classes()).toContain(
+      "ant-switch-checked",
+    );
     expect(wrapper.getComponent(Select).props("disabled")).toBe(true);
     wrapper.unmount();
   });
