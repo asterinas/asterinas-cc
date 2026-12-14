@@ -1,0 +1,169 @@
+frontend/src/components/AttestationResultTree.vue
+  s_b243aec1048169::t_3e75ee7cf2cd87 223,229,231
+  s_b243aec1048169::t_d400a23c02fd5a 491-492,495,498-499,503-504,507-508
+  s_b243aec1048169::t_51e9414ea28b7c 96
+  s_b243aec1048169::t_27820105a097a7 95,97-103
+frontend/src/traceRecheckConfig.ts
+  s_b243aec1048169::t_cdccc46fee47c2 36-37,45-48
+  s_b243aec1048169::t_94651952eeac79 97-98
+  s_b243aec1048169::t_d4c43a14cc7501 119
+  s_b243aec1048169::t_d4566c947857f9 110-111
+frontend/src/views/RemoteAttestationReportView.component.test.ts
+  s_b243aec1048169::t_d846107a194ce6 467
+  s_b243aec1048169::t_bfd3bd9caf5b24 932-934
+  s_b243aec1048169::t_b179c760dd97b0 473,476-477
+  s_b243aec1048169::t_6c9746471f4794 538-595
+  s_daf23fe36456cf::t_804af52a217abc 433
+  s_b243aec1048169::t_510065631a7ebe 426,449
+  s_b243aec1048169::t_cf5a2e1ab4f0a3 999,1005,1009,1011-1015,1019
+  s_daf23fe36456cf::t_99f077a13bdf14 469
+  s_b243aec1048169::t_7a026ec907e2b1 971,975
+  s_b243aec1048169::t_c19cf07f1aa9e5 147-154
+  s_b243aec1048169::t_1e87c79138c7ed 972-974
+  s_b243aec1048169::t_56b18857a18710 1023,1030-1033
+  s_b243aec1048169::t_918d6161e6b4b8 2
+  s_daf23fe36456cf::t_212ce05d3ab825 427-432
+  s_b243aec1048169::t_410ae2a9ea049f 806,809-810,817,825,831,835-837,842,844-845,849-889,895,898-899,901-919
+  s_daf23fe36456cf::t_aa948820852429 19
+  s_b243aec1048169::t_97765f2a4ab7e2 443-446,451-452
+  s_b243aec1048169::t_5a43b9f2c783cc 330,336-339
+  s_b243aec1048169::t_35ea2105a28cd5 596-597,961-970,976-998,1000-1004,1006-1008,1010,1016-1018,1020-1022,1024-1029,1034-1081
+  s_daf23fe36456cf::t_11644e826611b6 453-456
+  s_b243aec1048169::t_95b899303d2730 598
+openspec/specs/gui-shell/spec.md
+  s_b243aec1048169::t_f7caa1671690ab 2262,2267,2271,2276-2277,2327-2345
+frontend/src/views/RemoteAttestationReportView.vue
+  s_b243aec1048169::t_6f6520f7fc54da 1163-1167
+  s_b243aec1048169::t_d79ac6d422a455 1171-1172
+  s_b243aec1048169::t_e59bc5666d3422 7
+  s_b243aec1048169::t_b17c5199bc1f18 289,294,297-300
+  s_b243aec1048169::t_5a47c6db844ecd 937-938
+  s_b243aec1048169::t_3e01a86709909f 333
+  s_daf23fe36456cf::t_31d328795eaafc 29
+  s_b243aec1048169::t_fa5e59182c6db4 1640,1643,1645-1646,1648
+  s_b243aec1048169::t_2687cc0b8101bb 950-951,954-955
+  s_b243aec1048169::t_5d9b2dbe8c0930 544-545
+  s_b243aec1048169::t_67f32be53d68be 134,142-146,148-159,161-167
+  s_b243aec1048169::t_26357fa793241b 318,323,325
+  s_b243aec1048169::t_de6ad230b06ba0 384
+  s_b243aec1048169::t_5fe1bdf0a55c6a 131-133,135-141,147
+  s_b243aec1048169::t_6c9666932a246a 1632
+  s_b243aec1048169::t_fb752a23842f3b 1463
+  s_b243aec1048169::t_0efa5cf8a74b30 234-242,244-245,248-250
+  s_b243aec1048169::t_0ac28ecf084faf 714-722,729,731
+  s_b243aec1048169::t_3f7b926dc9c7d7 1133-1162,1168-1170,1173-1190,1197-1209,1211-1222,1244,1415
+  s_b243aec1048169::t_45fb442bdc1436 356
+  s_b243aec1048169::t_5212c10b69f294 4
+  s_b243aec1048169::t_2ab43e40dad117 243,246-247
+  s_b243aec1048169::t_76a1dcb2ef37c5 18
+  s_b243aec1048169::t_81d5af5ef91089 49
+  s_b243aec1048169::t_88015837d0d74b 349-355,357-364,366-376,379-381,385
+  s_b243aec1048169::t_c723c8cdc19a1c 1235,1242-1243
+  s_b243aec1048169::t_e750629d6d7699 1288-1290
+  s_b243aec1048169::t_77082f65715709 1375
+  s_b243aec1048169::t_30b443bd02fa1a 907-908,910-911,915-936,939-949
+  s_b243aec1048169::t_39f92e379b6145 746-748
+  s_daf23fe36456cf::t_0e0711dff2e9e9 130,160,170-177
+  s_b243aec1048169::t_f9814d9fc59ebd 1368
+  s_daf23fe36456cf::t_46a3a0d0c70ba9 223-224
+  s_b243aec1048169::t_07c81e93d7be4b 46-47
+  s_b243aec1048169::t_c192cf262afd5e 1210
+  s_b243aec1048169::t_42950e59c1ee14 588-662,667-696,713
+  s_b243aec1048169::t_0c1d18f89589e1 522-527
+  s_b243aec1048169::t_f600fc1eae9ce2 663-666
+  s_b243aec1048169::t_baba74aa5d1005 1191-1196
+  s_daf23fe36456cf::t_3957ca743ac429 219
+  s_b243aec1048169::t_704a39a170dff2 1408,1413-1414
+  s_b243aec1048169::t_483407d8dd18b3 732-744,1223,1245,1416
+frontend/src/assets/theme.css
+  s_b243aec1048169::t_88b9fd321819e1 1211-1215
+frontend/src/components/RemoteAttestationServiceConfig.vue
+  s_b243aec1048169::t_dfce4b3bf40072 18-26
+frontend/src/views/SettingsView.component.test.ts
+  s_b243aec1048169::t_6e50fbab16dca5 482-495
+  s_daf23fe36456cf::t_aad87849858df8 66
+  s_b243aec1048169::t_f7ebe2d40a15c3 781-782,784-787,792,794
+  s_b243aec1048169::t_4f8748001cc8da 474
+frontend/src/traceRecheckConfig.test.ts
+  s_b243aec1048169::t_f41601cff544d5 66-75,77
+  s_b243aec1048169::t_662c703c5b71e9 105-106
+  s_b243aec1048169::t_c61c2f134cf704 76,78-79
+  s_b243aec1048169::t_5f923886adbd3e 14-15,17-18
+frontend/src/views/SettingsView.vue
+  s_b243aec1048169::t_b6e9419e476676 568-592
+  s_b243aec1048169::t_a4513a161afcc7 50-51
+  s_b243aec1048169::t_f85f4b9fd46d0b 544-550,552-563,565,567
+  s_b243aec1048169::t_85e3b297c430a4 593-594
+frontend/src/components/SecretInput.component.test.ts
+  s_b243aec1048169::t_de964d24ce1bed 1-59
+openspec/specs/remote-attestation-report/spec.md
+  s_b243aec1048169::t_f7caa1671690ab 20-21,259,264,269,274,279,284,298,315-319,554-729
+frontend/src/components/AttestationResultTree.component.test.ts
+  s_b243aec1048169::t_56a2bdf0124ad1 348-349,351-352
+  s_b243aec1048169::t_74fffdc981e085 320
+  s_b243aec1048169::t_51e9414ea28b7c 350
+frontend/src/tauri.test.ts
+  s_daf23fe36456cf::t_c8c97fe34f8d8e 5
+  s_daf23fe36456cf::t_798ab888915c8c 73-75,77-78,80
+  s_daf23fe36456cf::t_29677c2ddf15d8 76,79
+  s_daf23fe36456cf::t_e48b63c85051b7 23
+  s_daf23fe36456cf::t_b2c9376bd021df 15
+  s_daf23fe36456cf::t_d7d698247e752f 81-82
+docs/confidential-inference-ui-guide.md
+  s_b243aec1048169::t_14c7fa6f8d4374 170
+  s_b243aec1048169::t_202ee70783a698 122
+  s_b243aec1048169::t_0ef1dda0a4ebf8 377
+  s_b243aec1048169::t_c718c085783799 178
+  s_b243aec1048169::t_51e9414ea28b7c 132
+  s_b243aec1048169::t_199defa2cf83e8 341-343,347
+  s_b243aec1048169::t_88de3d04a52907 345
+  s_b243aec1048169::t_96416798011fe8 118
+  s_b243aec1048169::t_5d9b9e13edf922 344
+  s_b243aec1048169::t_46d7e19c06b881 133
+frontend/src/components/RemoteAttestationServiceConfig.component.test.ts
+  s_b243aec1048169::t_bbc3feb4ce5b03 24-26
+  s_b243aec1048169::t_c9b7cc724952fd 42
+frontend/src/tauri.ts
+  s_daf23fe36456cf::t_29677c2ddf15d8 313
+  s_daf23fe36456cf::t_58bfac9ed3ff7d 303-312,314-318
+frontend/src/composables/useAttestationReport.ts
+  s_b243aec1048169::t_303068cb0e5f57 24-30,36-43,51
+  s_b243aec1048169::t_4ab57a4a5a6e59 84,86
+frontend/src/components/SecretInput.vue
+  s_b243aec1048169::t_7a57ae2c7cefe7 16
+  s_b243aec1048169::t_d9270f5cf1c86d 1-15,17-34,36-61,63,65-100
+  s_b243aec1048169::t_22d50a1564205e 62,64
+  s_b243aec1048169::t_6a5ad22e288592 35
+openspec/changes/archive/2026-12-14-merge-attestation-config-into-report-page/.openspec.yaml
+  s_b243aec1048169::t_9201021b97a0ce 1-2
+openspec/changes/archive/2026-12-14-merge-attestation-config-into-report-page/design.md
+  s_b243aec1048169::t_5c49776c71ede0 1-132
+openspec/changes/archive/2026-12-14-merge-attestation-config-into-report-page/specs/remote-attestation-report/spec.md
+  s_b243aec1048169::t_f9c6f56a6bc674 1-318
+openspec/changes/archive/2026-12-14-merge-attestation-config-into-report-page/tasks.md
+  s_b243aec1048169::t_1c33ea1cfbeeb9 1-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b98bc130aff41c8ad023673fddb4b49c5e58a3a",
+  "prompts": {},
+  "sessions": {
+    "s_b243aec1048169": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "af3ca160-834e-4692-96a9-97bd59519c76",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    },
+    "s_daf23fe36456cf": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "68f24a4d-bd67-4123-b90c-7506c54aac86",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}
