@@ -186,8 +186,7 @@ describe("buildHopView", () => {
             layer: "application",
             source: {
               corim_id: "c2",
-              class_id:
-                "engine/registry.example:9443/vllm/vllm-openai:v0.35.0//usr/local/bin/vllm",
+              class_id: "engine/registry.example:9443/vllm/vllm-openai:v0.35.0//usr/local/bin/vllm",
             },
           }),
         ]),
