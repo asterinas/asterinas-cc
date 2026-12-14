@@ -1,0 +1,91 @@
+frontend/src/rvsAddress.test.ts
+  s_ce321b7bf8f51f::t_3e9dc9fe143fff 66
+  s_ce321b7bf8f51f::t_5d83cf933d9c97 47,51
+  s_ce321b7bf8f51f::t_7c95f936154f13 1-46,48-50,52-65,67-100
+docs/confidential-inference-ui-guide.md
+  s_ce321b7bf8f51f::t_1f89f44e23af93 380
+  s_ce321b7bf8f51f::t_e9239c2f63703c 352,354,356-358
+  s_ce321b7bf8f51f::t_380b038f4b1a24 375
+  s_ce321b7bf8f51f::t_91cb1c91e58a83 336
+  s_ce321b7bf8f51f::t_c9677e85e04c43 387-388
+  s_ce321b7bf8f51f::t_bf2351f5168f45 379,381
+frontend/src/configmodel.ts
+  s_ce321b7bf8f51f::t_6591fa1a254ad2 230-235
+  s_ce321b7bf8f51f::t_2bc156adbb2d37 28
+  s_ce321b7bf8f51f::t_15b0275d54b29f 5-6,8-9
+frontend/src/components/RemoteAttestationServiceConfig.vue
+  s_ce321b7bf8f51f::t_1cf72ce7a469ef 2-4,7-10,20-30,34,37-38,45-68
+frontend/src/composables/useTngConfig.ts
+  s_ce321b7bf8f51f::t_3e2791098cfbd6 32-37
+  s_ce321b7bf8f51f::t_b0cb1a844ce3e7 2-4,13
+  s_ce321b7bf8f51f::t_66b2114f520288 60
+frontend/src/views/SettingsView.vue
+  s_ce321b7bf8f51f::t_c431c6c1bb7075 550-551,554-555,559-563,567-572,574-579,581-583,585-619
+  s_ce321b7bf8f51f::t_004a90d6eeec08 215-222
+frontend/src/configmodel.test.ts
+  s_ce321b7bf8f51f::t_b86c3d0b9b5092 102-107,110,114,122-125
+frontend/src/components/EntryEditor.vue
+  s_ce321b7bf8f51f::t_4f162674b7ab1b 104
+  s_ce321b7bf8f51f::t_b72b1af99a1650 2-3
+  s_ce321b7bf8f51f::t_8510c31d515d6b 105-124,126,128-135,137,139,141-144,146-162
+frontend/src/assets/theme.css
+  s_ce321b7bf8f51f::t_5dd03ad3a4ec55 1243-1262
+  s_ce321b7bf8f51f::t_4a3fd09dda4350 1211,1216-1242,1263-1275
+frontend/src/views/SettingsView.component.test.ts
+  s_ce321b7bf8f51f::t_3558e358eb89d2 463,475-477,482,484-486,488-489,493-494,499-505,512-529,533-536,575-576
+  s_ce321b7bf8f51f::t_86e9c7685f3693 624-626
+  s_ce321b7bf8f51f::t_450b23436767bb 557-574
+  s_ce321b7bf8f51f::t_360b97f4132bcd 578,580
+  s_ce321b7bf8f51f::t_c8ad38fb2ab5c0 408,435
+  s_ce321b7bf8f51f::t_b3af97288b12e6 31
+  s_ce321b7bf8f51f::t_1125e50b78d849 369,465
+  s_ce321b7bf8f51f::t_28e13b939f3abc 616-617,621
+  s_ce321b7bf8f51f::t_3e9dc9fe143fff 506-511
+  s_ce321b7bf8f51f::t_ebc831c5d3601d 530-532
+  s_ce321b7bf8f51f::t_eb91f3733daf8e 537,577
+frontend/src/components/RemoteAttestationServiceConfig.component.test.ts
+  s_ce321b7bf8f51f::t_42237fdd3c2b08 3,12,17-30,33-36,38-51,54-107,111,130
+frontend/src/rvsAddress.ts
+  s_ce321b7bf8f51f::t_e89da0b428acae 1-12,16-68
+  s_ce321b7bf8f51f::t_06facf5b7e6758 13-15
+frontend/src/components/EntryEditor.component.test.ts
+  s_ce321b7bf8f51f::t_02d992808a966f 95,97,102,110,113
+  s_ce321b7bf8f51f::t_fe212305342e99 63,66-70,75-76
+openspec/specs/gui-shell/spec.md
+  s_ce321b7bf8f51f::t_1fb6cefe48c5e3 1283
+  s_ce321b7bf8f51f::t_e4e824c4f0ba96 2305,2309-2310,2314-2315,2320-2330
+  s_ce321b7bf8f51f::t_1db555d72d3583 1607,1609,1614,1619,1629
+  s_ce321b7bf8f51f::t_6bb1a7e4417a50 1258
+  s_ce321b7bf8f51f::t_58bf8b125a664d 259,266-270,274,278-279
+  s_ce321b7bf8f51f::t_a5e6d2bdfdca0c 1638,1649-1652
+  s_ce321b7bf8f51f::t_aa291883e33a41 2331-2410
+  s_ce321b7bf8f51f::t_18aeef599f15e9 1293-1298
+  s_ce321b7bf8f51f::t_7706083d6bacce 192,197,204-217
+  s_a89511d657c2f3::t_3c9cd57e8f9ad2 218,1653
+openspec/changes/archive/2026-12-14-refactor-settings-trusted-service-block/.openspec.yaml
+  s_ce321b7bf8f51f::t_2b2200aa5e76d7 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6c8296ec493a8d4dc8a588d939871b2fda1539e4",
+  "prompts": {},
+  "sessions": {
+    "s_a89511d657c2f3": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "f96ada6b-9a93-4bde-9914-2d9074581347",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    },
+    "s_ce321b7bf8f51f": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "7cfdaa99-8753-4b1e-b2da-05cfda6ab4d2",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}
