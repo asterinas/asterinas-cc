@@ -86,7 +86,6 @@ pub fn run() {
             commands::lifecycle::launch_tng,
             commands::lifecycle::stop_tng,
             commands::lifecycle::proxy_endpoint,
-            commands::lifecycle::proxy_diagnostics,
             commands::call_log::list_calls,
             commands::call_log::list_call_models,
             commands::call_log::get_call_performance,

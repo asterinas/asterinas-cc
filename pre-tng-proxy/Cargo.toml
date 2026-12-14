@@ -9,7 +9,13 @@ description = "Client-side pre-TNG reverse proxy: model path injection and cache
 default = []
 # 本机调用日志（sqlite）。GUI 入口启用；`cinfer-proxy` 恒不启用——调用日志代码
 # 因此不参与 CLI 的编译，不存在运行时开关。
-call-log = ["dep:jiff", "dep:libc", "dep:rusqlite", "dep:windows-sys"]
+call-log = [
+  "dep:jiff",
+  "dep:libc",
+  "dep:rusqlite",
+  "dep:serde",
+  "dep:windows-sys",
+]
 
 [dependencies]
 # 生成自动模式的 cache_salt（跨平台系统随机源）。
@@ -24,7 +30,8 @@ jiff = { version = "0.2", optional = true, default-features = false, features = 
 # 模型发现直连 capi origin（`GET /v1/models` 例外分支）。
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rusqlite = { version = "0.31", optional = true, features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
+# 只被 call-log 的调用记录序列化使用；默认构建不链接。
+serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
 tokio = { version = "1", features = [
     "rt-multi-thread",

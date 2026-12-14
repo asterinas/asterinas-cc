@@ -21,7 +21,6 @@
 //! 不链接任何 tng crate；以 tokio spawned task 托管，`stop` 时 abort 全部监听。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -100,88 +99,6 @@ pub struct ProxyRoute {
     pub models_ca_files: Vec<String>,
 }
 
-/// 本地反代诊断快照。字段是固定类别，不含任何动态 label。
-#[derive(Clone, Debug, serde::Serialize, PartialEq, Eq)]
-pub struct ProxyDiagnosticsSnapshot {
-    pub proxy_running: bool,
-    pub identity_valid_total: u64,
-    pub identity_rejected_total: u64,
-    pub payload_rejected_total: u64,
-    pub discovery_success_total: u64,
-    pub discovery_failure_total: u64,
-    pub route_rejected_total: u64,
-    pub upstream_failure_total: u64,
-}
-
-/// 当前反代会话内累计的固定类别计数。
-#[derive(Debug, Default)]
-pub struct ProxyDiagnostics {
-    identity_valid_total: AtomicU64,
-    identity_rejected_total: AtomicU64,
-    payload_rejected_total: AtomicU64,
-    discovery_success_total: AtomicU64,
-    discovery_failure_total: AtomicU64,
-    route_rejected_total: AtomicU64,
-    upstream_failure_total: AtomicU64,
-}
-
-impl ProxyDiagnostics {
-    fn increment_identity_valid(&self) {
-        self.identity_valid_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn increment_identity_rejected(&self) {
-        self.identity_rejected_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn increment_payload_rejected(&self) {
-        self.payload_rejected_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn increment_discovery_success(&self) {
-        self.discovery_success_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn increment_discovery_failure(&self) {
-        self.discovery_failure_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn increment_route_rejected(&self) {
-        self.route_rejected_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn increment_upstream_failure(&self) {
-        self.upstream_failure_total.fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// Tauri 调用方在无句柄时使用的保守零值。
-    pub fn conservative_snapshot(proxy_running: bool) -> ProxyDiagnosticsSnapshot {
-        ProxyDiagnosticsSnapshot {
-            proxy_running,
-            identity_valid_total: 0,
-            identity_rejected_total: 0,
-            payload_rejected_total: 0,
-            discovery_success_total: 0,
-            discovery_failure_total: 0,
-            route_rejected_total: 0,
-            upstream_failure_total: 0,
-        }
-    }
-
-    fn snapshot(&self, proxy_running: bool) -> ProxyDiagnosticsSnapshot {
-        ProxyDiagnosticsSnapshot {
-            proxy_running,
-            identity_valid_total: self.identity_valid_total.load(Ordering::Relaxed),
-            identity_rejected_total: self.identity_rejected_total.load(Ordering::Relaxed),
-            payload_rejected_total: self.payload_rejected_total.load(Ordering::Relaxed),
-            discovery_success_total: self.discovery_success_total.load(Ordering::Relaxed),
-            discovery_failure_total: self.discovery_failure_total.load(Ordering::Relaxed),
-            route_rejected_total: self.route_rejected_total.load(Ordering::Relaxed),
-            upstream_failure_total: self.upstream_failure_total.load(Ordering::Relaxed),
-        }
-    }
-}
-
 /// 一个对外监听器的运行句柄；`stop` 即停该监听。
 pub struct ProxyListener {
     route: ProxyRoute,
@@ -205,15 +122,9 @@ impl ProxyListener {
 /// 全批反代路由的运行句柄。
 pub struct ProxyHandle {
     listeners: Vec<ProxyListener>,
-    diagnostics: Arc<ProxyDiagnostics>,
 }
 
 impl ProxyHandle {
-    /// 当前会话的本地诊断快照；不包含敏感请求内容或动态标签。
-    pub fn diagnostics(&self) -> ProxyDiagnosticsSnapshot {
-        self.diagnostics.snapshot(!self.listeners.is_empty())
-    }
-
     /// 按启用路由顺序的对外端点列表（供 Tauri `proxy_endpoint` 暴露给前端）。
     pub fn endpoints(&self) -> Vec<(String, u16)> {
         self.listeners.iter().map(|l| l.endpoint()).collect()
@@ -252,18 +163,9 @@ async fn start_proxy_with_timeouts(
     call_log: CallLogSink,
     timeouts: Timeouts,
 ) -> Result<ProxyHandle, String> {
-    let diagnostics = Arc::new(ProxyDiagnostics::default());
     let mut listeners = Vec::with_capacity(routes.len());
     for route in routes {
-        match start_one(
-            route,
-            diagnostics.clone(),
-            salt.clone(),
-            call_log.clone_sink(),
-            timeouts,
-        )
-        .await
-        {
+        match start_one(route, salt.clone(), call_log.clone_sink(), timeouts).await {
             Ok(l) => listeners.push(l),
             Err(e) => {
                 for l in listeners {
@@ -273,15 +175,11 @@ async fn start_proxy_with_timeouts(
             }
         }
     }
-    Ok(ProxyHandle {
-        listeners,
-        diagnostics,
-    })
+    Ok(ProxyHandle { listeners })
 }
 
 async fn start_one(
     mut route: ProxyRoute,
-    diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
     call_log: CallLogSink,
     timeouts: Timeouts,
@@ -314,12 +212,10 @@ async fn start_one(
                         Err(_) => continue, // 单次 accept 失败不终止监听
                     };
                     let target = target.clone();
-                    let dg = diagnostics.clone();
                     let salt = salt.clone();
                     let call_log = call_log.clone_sink();
                     tokio::spawn(async move {
-                        let _ =
-                            handle_conn(stream, target, dg, salt, call_log, timeouts).await;
+                        let _ = handle_conn(stream, target, salt, call_log, timeouts).await;
                     });
                 }
             }
@@ -505,7 +401,6 @@ struct ConnTarget {
 async fn handle_conn(
     mut client: TcpStream,
     target: Arc<ConnTarget>,
-    diagnostics: Arc<ProxyDiagnostics>,
     salt: Arc<CacheSaltHandle>,
     call_log: CallLogSink,
     timeouts: Timeouts,
@@ -555,7 +450,6 @@ async fn handle_conn(
             || length_count != 1
             || header_get(&headers, "transfer-encoding").is_some()
         {
-            diagnostics.increment_identity_rejected();
             return write_simple_response(&mut client, 400, "Bad Request").await;
         }
     }
@@ -565,7 +459,6 @@ async fn handle_conn(
     let mut body: Vec<u8> = buf[body_off..].to_vec();
     if let Some(n) = content_length {
         if n > BODY_LIMIT {
-            diagnostics.increment_payload_rejected();
             let mut remaining = n.saturating_sub(body.len());
             let mut discard = [0u8; 8192];
             while remaining > 0 {
@@ -592,23 +485,14 @@ async fn handle_conn(
         return match target.models_origin.as_deref() {
             Some(origin) => {
                 match direct_model_request(origin, &path, &headers, &target.models_ca_files).await {
-                    Ok(response) => {
-                        if (200..300).contains(&response.status) {
-                            diagnostics.increment_discovery_success();
-                        } else {
-                            diagnostics.increment_discovery_failure();
-                        }
-                        write_direct_response(&mut client, response).await
-                    }
+                    Ok(response) => write_direct_response(&mut client, response).await,
                     Err(message) => {
-                        diagnostics.increment_discovery_failure();
                         write_model_discovery_failure(&mut client, &format!("请求失败: {message}"))
                             .await
                     }
                 }
             }
             None => {
-                diagnostics.increment_discovery_failure();
                 write_model_discovery_failure(
                     &mut client,
                     "当前 ingress 未提供有效的 capi 模型发现地址",
@@ -627,17 +511,12 @@ async fn handle_conn(
         // 路由集合是封闭的：只服务精确 `GET /v1/models` 与三类推理端点。
         // 其余请求在本地拒绝，不建立上游连接。
         ModelOverride::Unsupported => {
-            diagnostics.increment_route_rejected();
             return write_route_rejected(&mut client).await;
         }
         ModelOverride::Invalid => {
-            diagnostics.increment_identity_rejected();
             return write_simple_response(&mut client, 400, "Bad Request").await;
         }
-        ModelOverride::Path(v) => {
-            diagnostics.increment_identity_valid();
-            v
-        }
+        ModelOverride::Path(v) => v,
     };
 
     if let Some(object) = parsed_object.as_ref()
@@ -712,14 +591,12 @@ async fn handle_conn(
     {
         Ok(Ok(stream)) => stream,
         Ok(Err(error)) => {
-            diagnostics.increment_upstream_failure();
             if let Some(c) = call.as_mut() {
                 c.fail(ForwardError::TngConnection);
             }
             return Err(error);
         }
         Err(_) => {
-            diagnostics.increment_upstream_failure();
             if let Some(c) = call.as_mut() {
                 c.fail(ForwardError::TngConnection);
             }
@@ -733,14 +610,12 @@ async fn handle_conn(
 
     let fwd = build_request_bytes(&method, &path, &headers, &body);
     if let Err(error) = up_wr.write_all(&fwd).await {
-        diagnostics.increment_upstream_failure();
         if let Some(c) = call.as_mut() {
             c.fail(ForwardError::TngConnection);
         }
         return Err(error);
     }
     if let Err(error) = up_wr.flush().await {
-        diagnostics.increment_upstream_failure();
         if let Some(c) = call.as_mut() {
             c.fail(ForwardError::TngConnection);
         }
@@ -760,14 +635,12 @@ async fn handle_conn(
         let n = match tokio::time::timeout(read_timeout, up_rd.read(&mut pipe)).await {
             Ok(Ok(n)) => n,
             Ok(Err(error)) => {
-                diagnostics.increment_upstream_failure();
                 if let Some(c) = call.as_mut() {
                     c.fail(ForwardError::ResponseDelivery);
                 }
                 return Err(error);
             }
             Err(_) => {
-                diagnostics.increment_upstream_failure();
                 if let Some(c) = call.as_mut() {
                     c.fail(ForwardError::ResponseWait);
                 }
@@ -1579,33 +1452,6 @@ mod tests {
     }
 
     #[test]
-    fn diagnostics_are_fixed_process_local_categories() {
-        let diagnostics = ProxyDiagnostics::default();
-        diagnostics.increment_identity_valid();
-        diagnostics.increment_identity_rejected();
-        diagnostics.increment_identity_rejected();
-        diagnostics.increment_payload_rejected();
-        diagnostics.increment_discovery_success();
-        diagnostics.increment_discovery_failure();
-        diagnostics.increment_route_rejected();
-        diagnostics.increment_upstream_failure();
-        let snapshot = diagnostics.snapshot(true);
-        assert_eq!(
-            snapshot,
-            ProxyDiagnosticsSnapshot {
-                proxy_running: true,
-                identity_valid_total: 1,
-                identity_rejected_total: 2,
-                payload_rejected_total: 1,
-                discovery_success_total: 1,
-                discovery_failure_total: 1,
-                route_rejected_total: 1,
-                upstream_failure_total: 1,
-            }
-        );
-    }
-
-    #[test]
     fn resolve_model_path_rejects_model_semantics_without_forward() {
         for body in [
             b"{}".as_slice(),
@@ -1808,33 +1654,8 @@ Connection: close
         );
     }
 
-    /// GUI 自身的模型发现不经反代：没有代理流量时，发现计数必须保持为零。
     #[tokio::test]
-    async fn no_proxy_traffic_keeps_discovery_counters_zero() {
-        let received = Arc::new(Mutex::new(None));
-        let up_port = start_mock_upstream(received).await;
-        let handle = start_proxy(
-            vec![ProxyRoute {
-                out_host: BIND_LOCALHOST.to_string(),
-                out_port: 0,
-                internal_port: up_port,
-                remote_host: "10.0.0.1".to_string(),
-                models_origin: None,
-                models_ca_files: Vec::new(),
-            }],
-            no_salt(),
-        )
-        .await
-        .unwrap();
-        let snapshot = handle.diagnostics();
-        assert_eq!(snapshot.discovery_success_total, 0);
-        assert_eq!(snapshot.discovery_failure_total, 0);
-        assert_eq!(snapshot.route_rejected_total, 0);
-        handle.stop().await;
-    }
-
-    #[tokio::test]
-    async fn route_rejection_bumps_route_category_only() {
+    async fn route_rejection_returns_403_without_forwarding() {
         let received = Arc::new(Mutex::new(None));
         let up_port = start_mock_upstream(received.clone()).await;
         let handle = start_proxy(
@@ -1853,15 +1674,10 @@ Connection: close
         let out_port = handle.endpoints()[0].1;
         let response = send_request_bytes(out_port, "GET", "/health", &[], Vec::new()).await;
         assert!(response.starts_with("HTTP/1.1 403"), "response={response}");
-
-        let snapshot = handle.diagnostics();
-        assert_eq!(snapshot.route_rejected_total, 1);
-        assert_eq!(snapshot.identity_valid_total, 0);
-        assert_eq!(snapshot.identity_rejected_total, 0);
-        assert_eq!(snapshot.payload_rejected_total, 0);
-        assert_eq!(snapshot.discovery_success_total, 0);
-        assert_eq!(snapshot.discovery_failure_total, 0);
-        assert_eq!(snapshot.upstream_failure_total, 0);
+        assert!(
+            received.lock().await.is_none(),
+            "rejected route must not reach upstream"
+        );
         handle.stop().await;
     }
 
@@ -1918,19 +1734,6 @@ Connection: close
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("x-model"))
         );
-        assert_eq!(
-            handle.diagnostics(),
-            ProxyDiagnosticsSnapshot {
-                proxy_running: true,
-                identity_valid_total: 0,
-                identity_rejected_total: 0,
-                payload_rejected_total: 0,
-                discovery_success_total: 1,
-                discovery_failure_total: 0,
-                route_rejected_total: 0,
-                upstream_failure_total: 0,
-            }
-        );
     }
 
     #[tokio::test]
@@ -1956,7 +1759,6 @@ Connection: close
             response.contains("请求 capi 模型列表失败"),
             "response={response}"
         );
-        assert_eq!(handle.diagnostics().discovery_failure_total, 1);
         handle.stop().await;
     }
 
@@ -1979,11 +1781,11 @@ Connection: close
         let response = send_request_bytes(out_port, "GET", "/v1/models", &[], vec![]).await;
         assert!(response.starts_with("HTTP/1.1 502"), "response={response}");
         assert!(response.contains("当前 ingress 未提供有效的 capi 模型发现地址"));
-        assert_eq!(handle.diagnostics().discovery_failure_total, 1);
         handle.stop().await;
     }
+
     #[tokio::test]
-    async fn proxy_diagnostics_snapshot_classifies_exact_model_requests() {
+    async fn exact_model_requests_keep_path_and_reject_invalid_or_oversized() {
         let received = Arc::new(Mutex::new(None));
         let up_port = start_mock_upstream(received.clone()).await;
         let handle = start_proxy(
@@ -2015,19 +1817,6 @@ Connection: close
         let got = received.lock().await.clone().expect("valid path forwarded");
         assert_eq!(got.path, "/models/%20model-a%20/v1/chat/completions");
         assert_eq!(got.body, br#"{"model":" model-a ","messages":[]}"#.to_vec());
-        assert_eq!(
-            handle.diagnostics(),
-            ProxyDiagnosticsSnapshot {
-                proxy_running: true,
-                identity_valid_total: 1,
-                identity_rejected_total: 0,
-                payload_rejected_total: 0,
-                discovery_success_total: 0,
-                discovery_failure_total: 0,
-                route_rejected_total: 0,
-                upstream_failure_total: 0,
-            }
-        );
 
         let response = send_request_bytes(
             out_port,
@@ -2048,19 +1837,19 @@ Connection: close
         )
         .await;
         assert!(response.starts_with("HTTP/1.1 413"), "response={response}");
-
-        let snapshot = handle.diagnostics();
-        assert_eq!(snapshot.identity_valid_total, 1);
-        assert_eq!(snapshot.identity_rejected_total, 1);
-        assert_eq!(snapshot.payload_rejected_total, 1);
-        assert_eq!(snapshot.discovery_success_total, 0);
-        assert_eq!(snapshot.discovery_failure_total, 0);
-        assert_eq!(snapshot.upstream_failure_total, 0);
+        assert!(
+            received
+                .lock()
+                .await
+                .as_ref()
+                .is_some_and(|got| { got.path == "/models/%20model-a%20/v1/chat/completions" }),
+            "invalid and oversized requests must not reach upstream"
+        );
         handle.stop().await;
     }
 
     #[tokio::test]
-    async fn upstream_connect_failure_bumps_upstream_category() {
+    async fn upstream_connect_failure_returns_without_success_response() {
         let internal_port = unique_port();
         let handle = start_proxy(
             vec![ProxyRoute {
@@ -2085,7 +1874,6 @@ Connection: close
         .await;
         // Upstream failure may close before a complete response is readable.
         assert!(response.is_empty() || !response.starts_with("HTTP/1.1 2"));
-        assert_eq!(handle.diagnostics().upstream_failure_total, 1);
         handle.stop().await;
     }
 
@@ -2137,7 +1925,6 @@ Connection: close
 
         assert!(response.starts_with("HTTP/1.1 200"), "resp={response}");
         assert!(response.contains(r#""ok":true"#), "resp={response}");
-        assert_eq!(handle.diagnostics().upstream_failure_total, 0);
         handle.stop().await;
     }
 
@@ -2188,7 +1975,8 @@ Connection: close
         .await;
 
         assert!(response.starts_with("HTTP/1.1 200"), "resp={response}");
-        assert_eq!(handle.diagnostics().upstream_failure_total, 1);
+        // idle 超时在终止块到达前就断开：客户端不应收到 upstream 的 chunked 终止块。
+        assert!(!response.contains("0\r\n\r\n"), "resp={response}");
         handle.stop().await;
     }
 
@@ -2230,7 +2018,6 @@ Connection: close
             "connect failure should not wait for first-byte timeout"
         );
         assert!(response.is_empty() || !response.starts_with("HTTP/1.1 2"));
-        assert_eq!(handle.diagnostics().upstream_failure_total, 1);
         handle.stop().await;
     }
 
@@ -2618,7 +2405,7 @@ Connection: close
     }
 
     #[tokio::test]
-    async fn salted_request_keeps_fixed_diagnostics_categories() {
+    async fn salted_request_is_forwarded_with_salt() {
         let received = Arc::new(Mutex::new(None));
         let up_port = start_mock_upstream(received.clone()).await;
         let handle = start_proxy(
@@ -2643,18 +2430,16 @@ Connection: close
         )
         .await;
         assert!(resp.starts_with("HTTP/1.1 200"), "resp={resp}");
-        assert_eq!(
-            handle.diagnostics(),
-            ProxyDiagnosticsSnapshot {
-                proxy_running: true,
-                identity_valid_total: 1,
-                identity_rejected_total: 0,
-                payload_rejected_total: 0,
-                discovery_success_total: 0,
-                discovery_failure_total: 0,
-                route_rejected_total: 0,
-                upstream_failure_total: 0,
-            }
+        let got = received
+            .lock()
+            .await
+            .clone()
+            .expect("salted request forwarded");
+        assert_eq!(got.path, "/models/m/v1/chat/completions");
+        assert!(
+            String::from_utf8_lossy(&got.body).contains("cache_salt"),
+            "body={:?}",
+            got.body
         );
         handle.stop().await;
     }

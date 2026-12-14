@@ -1505,8 +1505,7 @@ textarea {
 }
 .proxy-stats {
   display: grid;
-  grid-template-columns: auto max-content repeat(7, max-content);
-  grid-template-rows: repeat(2, minmax(0, 1fr));
+  grid-template-columns: auto max-content;
   gap: 3px 7px;
   align-content: center;
   align-items: center;
@@ -1520,7 +1519,6 @@ textarea {
   white-space: nowrap;
 }
 .proxy-stats-title {
-  grid-row: 1 / span 2;
   display: grid;
   gap: 2px;
   align-content: center;
@@ -1531,7 +1529,6 @@ textarea {
   color: var(--text-primary);
 }
 .proxy-stats-state {
-  grid-row: 1 / span 2;
   min-width: 32px;
   text-align: center;
   font-size: 12px;
@@ -1540,20 +1537,6 @@ textarea {
 .proxy-stats-running {
   color: #18a058;
 }
-.proxy-stats-error {
-  color: #d4380d;
-}
 .proxy-stats-stopped {
   color: var(--text-secondary);
-}
-.proxy-stats-label {
-  color: var(--text-secondary);
-}
-.proxy-stats-value {
-  min-width: 2ch;
-  text-align: right;
-  font-size: 13px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
 }

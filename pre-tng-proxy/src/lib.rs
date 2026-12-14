@@ -23,4 +23,4 @@ pub use cache_salt::{
 };
 #[cfg(feature = "call-log")]
 pub use proxy::start_proxy_with_log;
-pub use proxy::{ProxyDiagnostics, ProxyDiagnosticsSnapshot, ProxyHandle, ProxyRoute, start_proxy};
+pub use proxy::{ProxyHandle, ProxyRoute, start_proxy};
