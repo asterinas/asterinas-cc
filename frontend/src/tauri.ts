@@ -1,5 +1,6 @@
 // 与 Tauri 后端的 invoke 封装 + 原生对话框（导入/导出取路径）。
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { AttestationScheduleSettings } from "./attestationSchedule";
 import type { CacheSaltSettings } from "./cacheSaltConfig";
 import type { TraceRecheckSettings } from "./traceRecheckConfig";
 import { resumeSettingsCommit, suspendSettingsCommit } from "./dialogGuard";
@@ -379,6 +380,8 @@ export interface SettingsCachePayload {
     cacheSalt: CacheSaltSettings;
     /** 全链路远程证明对比配置；凭据只留在本机缓存。 */
     traceRecheck: TraceRecheckSettings;
+    /** 定期对比的启用状态与执行方式；不含任何凭据。 */
+    attestationSchedule: AttestationScheduleSettings;
   };
 }
 
@@ -430,6 +433,8 @@ export interface TraceReportRequest {
   pollIntervalMs: number;
   /** 跳过证明记录服务与参考值服务的证书校验，仅用于自签证书环境。 */
   acceptAnyCert: boolean;
+  /** 触发方式：手动发起或定期调度；缺省由后端按手动处理。 */
+  trigger?: TraceHistoryTrigger;
 }
 
 export type TraceLayer = "platform" | "host" | "application" | "gpu";
@@ -519,7 +524,7 @@ export async function traceInspectBundle(path: string): Promise<TraceBundleInfo>
   return invoke<TraceBundleInfo>("trace_inspect_bundle", { path });
 }
 
-/** 触发方式；`scheduled` 为定期对比预留。 */
+/** 触发方式：手动发起或定期调度。 */
 export type TraceHistoryTrigger = "manual" | "scheduled";
 /** 复核方式：重放存档证据，或用当前基线重新核验。 */
 export type TraceRecheckKind = "replay" | "current_baseline";
@@ -565,16 +570,17 @@ export async function traceHistoryLatest(): Promise<TraceHistorySummary | null> 
   return invoke<TraceHistorySummary | null>("trace_history_latest");
 }
 
+/** 最新一条定期触发的记录；没有定期记录时返回 null。 */
+export async function traceHistoryLatestScheduled(): Promise<TraceHistorySummary | null> {
+  return invoke<TraceHistorySummary | null>("trace_history_latest_scheduled");
+}
+
 export async function traceHistoryGet(id: number): Promise<TraceHistoryDetail | null> {
   return invoke<TraceHistoryDetail | null>("trace_history_get", { id });
 }
 
 export async function traceHistoryDelete(id: number): Promise<void> {
   return invoke<void>("trace_history_delete", { id });
-}
-
-export async function traceHistoryClear(): Promise<void> {
-  return invoke<void>("trace_history_clear");
 }
 
 export async function traceHistoryReplay(id: number): Promise<TraceReport> {

@@ -43,6 +43,9 @@ pub(crate) struct TraceReportRequest {
     pub poll_interval_ms: u64,
     /// 跳过证明记录服务与参考值服务的证书校验，仅用于自签证书环境。
     pub accept_any_cert: bool,
+    /// 触发方式：`manual` 为手动发起，`scheduled` 为定期对比；缺失按手动。
+    #[serde(default)]
+    pub trigger: Option<String>,
 }
 
 /// 参考值容器的内容摘要，用于「基线管理」展示。
@@ -136,8 +139,19 @@ fn run_and_store(
     request: TraceReportRequest,
     started_at_epoch_ms: i64,
 ) -> Result<(Value, i64), String> {
+    // 触发方式先校验：非法值必须在采集与落库之前被拒绝。
+    let trigger = trigger_from(&request)?;
     let outcome = run_report(request).map_err(|error| error.to_string())?;
-    persist_outcome(dir, outcome, started_at_epoch_ms, None, None)
+    persist_outcome(dir, outcome, started_at_epoch_ms, None, None, &trigger)
+}
+
+/// 归一化触发方式：缺失按手动，只接受手动与定期两种。
+fn trigger_from(request: &TraceReportRequest) -> Result<String, String> {
+    match request.trigger.as_deref() {
+        None | Some("") | Some("manual") => Ok("manual".to_string()),
+        Some("scheduled") => Ok("scheduled".to_string()),
+        Some(other) => Err(format!("未知的对比触发方式: {other}")),
+    }
 }
 
 /// 落库一次对比产物；复核产物额外记录所依据的原记录与复核方式。
@@ -147,11 +161,18 @@ fn persist_outcome(
     started_at_epoch_ms: i64,
     derived_from: Option<i64>,
     recheck_kind: Option<&str>,
+    trigger: &str,
 ) -> Result<(Value, i64), String> {
     let finished_at_epoch_ms = now_epoch_ms();
     let report = serde_json::to_value(&outcome.report)
         .map_err(|error| format!("序列化对比报告失败: {error}"))?;
-    let mut record = build_record(&report, &outcome, started_at_epoch_ms, finished_at_epoch_ms)?;
+    let mut record = build_record(
+        &report,
+        &outcome,
+        started_at_epoch_ms,
+        finished_at_epoch_ms,
+        trigger,
+    )?;
     record.derived_from = derived_from;
     record.recheck_kind = recheck_kind.map(str::to_string);
     let record_id = attestation_history::append(dir, &record)?;
@@ -190,7 +211,15 @@ fn replay_and_store(dir: &Path, id: i64, started_at_epoch_ms: i64) -> Result<(Va
         return Err(format!("记录 {id} 未留存参考值原文，无法重放"));
     }
     let outcome = replay_outcome(&detail, documents)?;
-    persist_outcome(dir, outcome, started_at_epoch_ms, Some(id), Some("replay"))
+    // 复核由用户手动发起，触发方式固定为手动。
+    persist_outcome(
+        dir,
+        outcome,
+        started_at_epoch_ms,
+        Some(id),
+        Some("replay"),
+        "manual",
+    )
 }
 
 /// 用当前启用的基线与存档 EAR 重新核验一条历史记录。
@@ -220,6 +249,7 @@ fn recheck_and_store(
         started_at_epoch_ms,
         Some(request.id),
         Some("current_baseline"),
+        "manual",
     )
 }
 
@@ -321,6 +351,7 @@ fn build_record(
     outcome: &ComparisonOutcome,
     started_at_epoch_ms: i64,
     finished_at_epoch_ms: i64,
+    trigger: &str,
 ) -> Result<NewReport, String> {
     let verdict = report["overall"]["verdict"]
         .as_str()
@@ -331,7 +362,7 @@ fn build_record(
     Ok(NewReport {
         started_at_epoch_ms,
         finished_at_epoch_ms,
-        trigger: "manual".to_string(),
+        trigger: trigger.to_string(),
         nonce: outcome.report.probe.nonce.clone(),
         reference_mode: outcome.report.references.mode.clone(),
         reference_source: outcome.report.references.source.clone(),
@@ -727,6 +758,7 @@ mod tests {
             poll_timeout_seconds: 1,
             poll_interval_ms: 100,
             accept_any_cert: false,
+            trigger: None,
         }
     }
 
@@ -835,6 +867,51 @@ mod tests {
         assert_eq!(rows[0].trigger, "manual");
         assert_eq!(rows[0].observed_hops, 1);
         assert!(rows[0].finished_at_epoch_ms >= rows[0].started_at_epoch_ms);
+    }
+
+    #[test]
+    fn trigger_defaults_to_manual_and_accepts_scheduled() {
+        let mut probe = request("bundle");
+        assert_eq!(trigger_from(&probe).expect("default"), "manual");
+
+        probe.trigger = Some(String::new());
+        assert_eq!(trigger_from(&probe).expect("empty"), "manual");
+
+        probe.trigger = Some("manual".to_string());
+        assert_eq!(trigger_from(&probe).expect("manual"), "manual");
+
+        probe.trigger = Some("scheduled".to_string());
+        assert_eq!(trigger_from(&probe).expect("scheduled"), "scheduled");
+    }
+
+    #[test]
+    fn scheduled_comparison_is_stored_with_its_trigger() {
+        let bundle = TempPath(reference_bundle(1));
+        let dir = TempDir::new("scheduled-trigger");
+        let mut request = full_comparison_request(&bundle);
+        request.trigger = Some("scheduled".to_string());
+
+        let (_, record_id) = run_and_store(dir.path(), request, now_epoch_ms()).expect("report");
+        let rows = history_summaries(&dir);
+
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, record_id);
+        assert_eq!(rows[0].trigger, "scheduled");
+    }
+
+    #[test]
+    fn unknown_trigger_is_rejected_before_any_work() {
+        let dir = TempDir::new("unknown-trigger");
+        let mut request = request("bundle");
+        // 服务地址不可达：只要校验发生在采集之前，就不该出现网络错误。
+        request.trigger = Some("cron".to_string());
+
+        let error = run_and_store(dir.path(), request, now_epoch_ms()).expect_err("rejected");
+        assert!(
+            error.contains("未知的对比触发方式"),
+            "应明确拒绝未知触发方式：{error}"
+        );
+        assert!(history_summaries(&dir).is_empty(), "拒绝后不得写库");
     }
 
     #[test]

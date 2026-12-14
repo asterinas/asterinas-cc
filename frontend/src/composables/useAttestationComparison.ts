@@ -1,0 +1,103 @@
+// 一次远程证明对比的共享执行入口：手动按钮与定期调度都走这里。
+// 探针必须由业务层发出，链路才会被完整遍历；本模块只负责串起既有的三条命令，
+// 不判断业务语义，也不与本地反向代理共享状态。
+import { ref, type Ref } from "vue";
+import {
+  proxyEndpoint,
+  traceBegin,
+  traceHistoryLatest,
+  traceProbe,
+  traceReport,
+  type TraceHistorySummary,
+  type TraceHistoryTrigger,
+  type TraceReport,
+  type TraceReportRequest,
+} from "../tauri";
+import { useAttestationReport } from "./useAttestationReport";
+import { useInferenceConfig } from "./useInferenceConfig";
+import { useTraceRecheckConfig } from "./useTraceRecheckConfig";
+
+export interface ComparisonOutcome {
+  report?: TraceReport;
+  /** 失败原因；成功时为 undefined。 */
+  error?: string;
+  /** 本次是否为已在执行而被拒绝的重复调用。 */
+  busy?: boolean;
+}
+
+const running = ref(false);
+const runError: Ref<string | undefined> = ref();
+
+function errorText(error: unknown): string {
+  return typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
+}
+
+/** 组装采集请求：凭据只从本机配置读取，逐字段取值，不整体序列化任何请求结构。 */
+function buildRequest(nonce: string, trigger: TraceHistoryTrigger): TraceReportRequest {
+  const settings = useTraceRecheckConfig().traceRecheck.value;
+  return {
+    nonce,
+    infravsUrl: settings.infravsUrl,
+    infravsApiKey: settings.infravsApiKey,
+    referenceMode: settings.referenceMode,
+    bundlePath: settings.bundlePath,
+    rvsUrl: settings.rvsUrl,
+    rvsApiKey: settings.rvsApiKey,
+    tenantId: settings.tenantId,
+    expectedHops: settings.expectedHops,
+    pollTimeoutSeconds: settings.pollTimeoutSeconds,
+    pollIntervalMs: settings.pollIntervalMs,
+    acceptAnyCert: settings.acceptAnyCert,
+    trigger,
+  };
+}
+
+/** 清空在途与错误状态；仅用于进程内重置与测试。 */
+function resetAttestationComparison(): void {
+  running.value = false;
+  runError.value = undefined;
+}
+
+/**
+ * 执行一次对比并把结果写入共享的最新对比状态。
+ *
+ * 同一时刻只允许一次对比：重复调用直接返回 `busy`，由调用方决定提示文案。
+ */
+async function runComparison(trigger: TraceHistoryTrigger): Promise<ComparisonOutcome> {
+  if (running.value) return { busy: true, error: "已有对比正在进行" };
+  running.value = true;
+  runError.value = undefined;
+  const { model, apiKey } = useInferenceConfig();
+  try {
+    const started = await traceBegin();
+    const port = (await proxyEndpoint())?.[0]?.port;
+    if (port === undefined) throw new Error("网关对外端口未就绪，无法发送探测请求");
+    await traceProbe({
+      port,
+      model: model.value,
+      apiKey: apiKey.value,
+      headerName: started.header_name,
+      headerValue: started.header_value,
+    });
+    const report = await traceReport(buildRequest(started.nonce, trigger));
+    // 记录由后端在对比成功时写入；摘要只用于展示完成时间，读不到也不影响结果。
+    let record: TraceHistorySummary | undefined;
+    try {
+      record = (await traceHistoryLatest()) ?? undefined;
+    } catch {
+      record = undefined;
+    }
+    useAttestationReport().setLatest({ report, summary: record, nonce: started.nonce });
+    return { report };
+  } catch (error) {
+    const message = errorText(error);
+    runError.value = message;
+    return { error: message };
+  } finally {
+    running.value = false;
+  }
+}
+
+export function useAttestationComparison() {
+  return { running, runError, runComparison, resetAttestationComparison };
+}

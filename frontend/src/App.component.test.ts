@@ -5,6 +5,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import App from "./App.vue";
 import { useTngConfig } from "./composables/useTngConfig";
 import { defaultModel } from "./formspec";
+import { DEFAULT_ATTESTATION_SCHEDULE } from "./attestationSchedule";
 import { resetSettingsCommitSuspension, suspendSettingsCommit } from "./dialogGuard";
 const themeCss = readFileSync(resolve(process.cwd(), "src/assets/theme.css"), "utf8");
 
@@ -25,6 +26,7 @@ const tauriMocks = vi.hoisted(() => ({
   loadSettingsCache: vi.fn(),
   flushSettingsCache: vi.fn(),
   configureCacheSalt: vi.fn(),
+  traceHistoryLatestScheduled: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -49,6 +51,7 @@ vi.mock("./tauri", () => ({
   loadSettingsCache: tauriMocks.loadSettingsCache,
   flushSettingsCache: tauriMocks.flushSettingsCache,
   configureCacheSalt: tauriMocks.configureCacheSalt,
+  traceHistoryLatestScheduled: tauriMocks.traceHistoryLatestScheduled,
 }));
 
 const globalStubs = {
@@ -91,6 +94,8 @@ beforeEach(() => {
   tauriMocks.flushSettingsCache.mockResolvedValue(undefined);
   tauriMocks.configureCacheSalt.mockReset();
   tauriMocks.configureCacheSalt.mockResolvedValue(undefined);
+  tauriMocks.traceHistoryLatestScheduled.mockReset();
+  tauriMocks.traceHistoryLatestScheduled.mockResolvedValue(null);
   resetSettingsCommitSuspension();
   // Shared state is a module-level singleton: restore the baseline before each case
   // so dirty state cannot leak.
@@ -248,6 +253,9 @@ describe("设置提交时机", () => {
     await flushPromises();
 
     expect(windowMocks.destroy).toHaveBeenCalledTimes(1);
+    // 关闭时的快照必须带上定期对比配置，默认停用。
+    const snapshot = tauriMocks.flushSettingsCache.mock.calls.at(-1)?.[0];
+    expect(snapshot.tng.attestationSchedule).toEqual(DEFAULT_ATTESTATION_SCHEDULE);
     wrapper.unmount();
   });
 });

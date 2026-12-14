@@ -22,6 +22,7 @@ import { useTngConfig } from "./composables/useTngConfig";
 import { useInferenceConfig } from "./composables/useInferenceConfig";
 import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
 import { useTraceRecheckConfig } from "./composables/useTraceRecheckConfig";
+import { useAttestationSchedule } from "./composables/useAttestationSchedule";
 import { buildSettingsCacheSnapshot, flushSettingsAndClose } from "./settingsCache";
 import { bootstrapSettings, createSettingsCommitter } from "./settingsLifecycle";
 import { flushSettingsCache, loadSettingsCache } from "./tauri";
@@ -93,6 +94,7 @@ const committer = createSettingsCommitter({
   apiKey: () => useInferenceConfig().apiKey.value,
   cacheSaltSnapshot: () => useCacheSaltConfig().cacheSaltSnapshot(),
   traceRecheckSnapshot: () => useTraceRecheckConfig().traceRecheckSnapshot(),
+  attestationScheduleSnapshot: () => useAttestationSchedule().schedule.value,
   markSaved: () => useTngConfig().markSaved(),
   flushCache: (payload) => flushSettingsCache(payload),
   getStatus: () => invoke<{ reachable: boolean }>("get_status"),
@@ -120,6 +122,7 @@ onMounted(async () => {
     const { apiKey } = useInferenceConfig();
     const { cacheSaltSnapshot } = useCacheSaltConfig();
     const { traceRecheckSnapshot } = useTraceRecheckConfig();
+    const { schedule } = useAttestationSchedule();
     await flushSettingsAndClose(
       buildSettingsCacheSnapshot(
         serializeCurrent(),
@@ -128,6 +131,7 @@ onMounted(async () => {
         currentRvsApiKey(),
         cacheSaltSnapshot(),
         traceRecheckSnapshot(),
+        schedule.value,
       ),
       flushSettingsCache,
       async () => {
@@ -157,8 +161,11 @@ onMounted(async () => {
     initializeApiKey: useInferenceConfig().initializeApiKey,
     initializeCacheSalt: useCacheSaltConfig().initializeCacheSalt,
     initializeTraceRecheck: useTraceRecheckConfig().initializeTraceRecheck,
+    initializeAttestationSchedule: useAttestationSchedule().apply,
   });
   settingsReady.value = true;
+  // 定期对比在设置恢复后启动：只按已恢复的配置排期，不补跑错过的时点。
+  useAttestationSchedule().start();
 
   pollRuntime();
   runtimeTimer = window.setInterval(pollRuntime, 2000);
@@ -166,6 +173,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unlistenClose?.();
   unlistenFocus?.();
+  useAttestationSchedule().stop();
   if (runtimeTimer) window.clearInterval(runtimeTimer);
 });
 </script>

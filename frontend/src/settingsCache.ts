@@ -5,6 +5,11 @@ import { parse } from "./configmodel";
 import { DEFAULT_RVS_URL, defaultModel, type ConfigModel } from "./formspec";
 import { DEFAULT_CACHE_SALT, restoredCacheSalt, type CacheSaltSettings } from "./cacheSaltConfig";
 import {
+  DEFAULT_ATTESTATION_SCHEDULE,
+  restoredAttestationSchedule,
+  type AttestationScheduleSettings,
+} from "./attestationSchedule";
+import {
   DEFAULT_TRACE_RECHECK,
   restoredTraceRecheck,
   type TraceRecheckSettings,
@@ -18,6 +23,7 @@ export interface SettingsState {
   rvsApiKey: string;
   cacheSalt: CacheSaltSettings;
   traceRecheck: TraceRecheckSettings;
+  attestationSchedule: AttestationScheduleSettings;
 }
 
 function restoredRvsUrl(value: unknown): string {
@@ -37,6 +43,7 @@ export function buildSettingsCacheSnapshot(
   rvsApiKey: string,
   cacheSalt: CacheSaltSettings = DEFAULT_CACHE_SALT,
   traceRecheck: TraceRecheckSettings = DEFAULT_TRACE_RECHECK,
+  attestationSchedule: AttestationScheduleSettings = DEFAULT_ATTESTATION_SCHEDULE,
 ): SettingsCachePayload {
   return {
     schemaVersion: 1,
@@ -47,6 +54,7 @@ export function buildSettingsCacheSnapshot(
       rvsApiKey,
       cacheSalt: { ...cacheSalt },
       traceRecheck: { ...traceRecheck },
+      attestationSchedule: { ...attestationSchedule },
     },
   };
 }
@@ -62,6 +70,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       rvsApiKey?: unknown;
       cacheSalt?: unknown;
       traceRecheck?: unknown;
+      attestationSchedule?: unknown;
     };
   } | null;
   if (!envelope || typeof envelope !== "object" || envelope.schemaVersion !== 1) {
@@ -72,6 +81,7 @@ export function parseSettingsCache(payload: unknown): SettingsState {
       rvsApiKey: "",
       cacheSalt: { ...DEFAULT_CACHE_SALT },
       traceRecheck: { ...DEFAULT_TRACE_RECHECK },
+      attestationSchedule: { ...DEFAULT_ATTESTATION_SCHEDULE },
     };
   }
 
@@ -85,26 +95,18 @@ export function parseSettingsCache(payload: unknown): SettingsState {
   const cacheSalt = restoredCacheSalt(cachedTng?.cacheSalt);
   // 全链路远程证明配置同样独立回落，旧缓存缺失该字段时整块使用默认值。
   const traceRecheck = restoredTraceRecheck(cachedTng?.traceRecheck);
+  // 定期对比配置独立回落：旧缓存没有该字段时保持停用。
+  const attestationSchedule = restoredAttestationSchedule(cachedTng?.attestationSchedule);
   if (parsedConfig.error) {
     // 配置 JSON 无效只回退 TNG 配置；独立缓存中的有效 RVS 地址仍属于用户显式值，
     // 不得被默认值覆盖。
     const config = defaultModel();
     config.rvsUrl = rvsUrl;
-    return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck };
+    return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck, attestationSchedule };
   }
   const config = parsedConfig.model!;
   config.rvsUrl = rvsUrl;
-  return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck };
-}
-
-/** 把已校验的缓存应用到 GUI 共享状态；dirty 基线以恢复后的模型为准。 */
-export function applySettingsCache(
-  payload: unknown,
-  apply: (state: SettingsState) => void,
-): SettingsState {
-  const state = parseSettingsCache(payload);
-  apply(state);
-  return state;
+  return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck, attestationSchedule };
 }
 
 /** 关闭请求回调：无论 flush 成败都继续关闭，且错误信息绝不携带快照内容。 */
