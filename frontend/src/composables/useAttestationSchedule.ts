@@ -8,13 +8,14 @@ import {
   scheduleFrequencyText,
   type AttestationScheduleSettings,
 } from "../attestationSchedule";
-import { isTraceRecheckReady } from "../traceRecheckConfig";
+import { traceRecheckBlockedReason } from "../traceRecheckConfig";
 import { proxyEndpoint, traceHistoryLatestScheduled, type TraceVerdict } from "../tauri";
 import { useAttestationComparison } from "./useAttestationComparison";
 import { useAttestationReport } from "./useAttestationReport";
 import { useInferenceConfig } from "./useInferenceConfig";
 import { useModelDiscovery } from "./useModelDiscovery";
 import { useTraceRecheckConfig } from "./useTraceRecheckConfig";
+import { useTngConfig } from "./useTngConfig";
 
 export interface ScheduledOutcome {
   verdict: TraceVerdict;
@@ -60,9 +61,11 @@ function scheduleNext(now: Date = new Date()): void {
 
 /** 到点前置条件检查：返回跳过原因，全部满足时返回 undefined。 */
 async function skipReason(): Promise<string | undefined> {
-  if (!isTraceRecheckReady(useTraceRecheckConfig().traceRecheck.value)) {
-    return "参考值来源未配置";
-  }
+  const reason = traceRecheckBlockedReason(
+    useTraceRecheckConfig().traceRecheck.value,
+    useTngConfig().currentRvsUrl(),
+  );
+  if (reason) return reason;
   let port: number | undefined;
   try {
     port = (await proxyEndpoint())?.[0]?.port;

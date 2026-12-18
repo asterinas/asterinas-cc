@@ -6,6 +6,7 @@ import { useAttestationReport } from "../composables/useAttestationReport";
 import { formatTraceTime } from "../traceTime";
 import { resetModelDiscovery } from "../composables/useModelDiscovery";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
+import { useTngConfig } from "../composables/useTngConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "../attestationSchedule";
 import { DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
@@ -38,7 +39,6 @@ const global = { components: { "a-button": Button, "a-tooltip": Tooltip, "a-sele
 
 const readySettings = {
   ...DEFAULT_TRACE_RECHECK,
-  enabled: true,
   infravsUrl: "http://infravs.test",
   infravsApiKey: "infravs-key",
   referenceMode: "bundle" as const,
@@ -175,6 +175,8 @@ describe("远程证明报告", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     useTraceRecheckConfig().initializeTraceRecheck({ ...DEFAULT_TRACE_RECHECK });
+    useTngConfig().initializeRvsUrl("https://rvs.test");
+    useTngConfig().initializeRvsApiKey("shared-rvs-key");
     // 最新对比是模块级状态：用例之间必须显式清空。
     useAttestationReport().resetAttestationReport();
     useAttestationSchedule().resetAttestationSchedule();
@@ -327,13 +329,20 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("证书校验固定放行任何证书，界面不再提供开关与采集参数", async () => {
+  it("手动对比使用固定采集参数，界面不提供证书校验与采集参数控件", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
     const view = await mountView();
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    expect(api.traceReport.mock.calls[0][0].acceptAnyCert).toBe(true);
+    expect(api.traceReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acceptAnyCert: true,
+        expectedHops: 2,
+        pollTimeoutSeconds: 10,
+        pollIntervalMs: 500,
+      }),
+    );
     expect(view.find("[data-test=trace-accept-any-cert]").exists()).toBe(false);
     expect(view.find("[data-test=trace-poll-timeout]").exists()).toBe(false);
     expect(view.find("[data-test=trace-poll-interval]").exists()).toBe(false);
@@ -428,7 +437,6 @@ describe("远程证明报告", () => {
     config.initializeTraceRecheck({
       ...readySettings,
       referenceMode: "rvs",
-      rvsUrl: "http://rvs.test",
     });
     api.pickTraceBundlePath.mockResolvedValue("/tmp/other.tar.gz");
     api.traceInspectBundle.mockResolvedValue({
@@ -571,7 +579,6 @@ describe("远程证明报告", () => {
     useTraceRecheckConfig().initializeTraceRecheck({
       ...readySettings,
       referenceMode: "rvs",
-      rvsUrl: "https://rvs.test",
     });
     const stored = summary({ reference_mode: "rvs", reference_source: "https://rvs.test" });
     api.traceHistoryLatest.mockResolvedValue(stored);
@@ -706,6 +713,19 @@ describe("远程证明报告", () => {
     await flushPromises();
     expect(api.traceHistoryRecheck).toHaveBeenCalledWith(
       expect.objectContaining({ id: 9, referenceMode: "bundle", bundlePath: "/tmp/bundle.tar.gz" }),
+    );
+    useTraceRecheckConfig().patchTraceRecheck({ referenceMode: "rvs" });
+    useTngConfig().initializeRvsUrl("https://updated-rvs.test");
+    useTngConfig().initializeRvsApiKey("updated-rvs-key");
+    await view.get("[data-test=detail-recheck]").trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryRecheck).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: 9,
+        referenceMode: "rvs",
+        rvsUrl: "https://updated-rvs.test",
+        rvsApiKey: "updated-rvs-key",
+      }),
     );
     view.unmount();
   });
@@ -1022,7 +1042,6 @@ describe("远程证明报告", () => {
 
   it("执行配置行按模型、定期对比排列，跳数不再提供输入", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
-    const config = useTraceRecheckConfig();
     const view = await mountView();
 
     const row = view.get('[aria-label="执行配置"]');
@@ -1030,7 +1049,6 @@ describe("远程证明报告", () => {
     expect(order.indexOf("schedule-model-select")).toBeLessThan(order.indexOf("schedule-enabled"));
     // 期望跳数固定 2 跳，界面不再提供调整入口。
     expect(view.find("[data-test=trace-expected-hops]").exists()).toBe(false);
-    expect(config.traceRecheck.value.expectedHops).toBe(2);
     view.unmount();
   });
 
@@ -1038,12 +1056,14 @@ describe("远程证明报告", () => {
     useTraceRecheckConfig().initializeTraceRecheck({
       ...readySettings,
       referenceMode: "rvs",
-      rvsUrl: "https://rvs.test",
+      bundlePath: "",
     });
     const view = await mountView();
 
     expect(view.find("[data-test=baseline-pending]").exists()).toBe(true);
     expect(view.findAll("[data-test=baseline-corim]")).toHaveLength(0);
+    expect(view.get("[data-test=compare-now]").attributes("disabled")).toBeUndefined();
+    expect(view.get("[data-test=baseline-source]").text()).toContain("https://rvs.test");
 
     api.traceReport.mockResolvedValue(
       report({
@@ -1059,6 +1079,13 @@ describe("远程证明报告", () => {
     await flushPromises();
     expect(view.find("[data-test=baseline-pending]").exists()).toBe(false);
     expect(view.get("[data-test=baseline-corim]").text()).toContain("corim-rvs");
+    expect(api.traceReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        referenceMode: "rvs",
+        rvsUrl: "https://rvs.test",
+        rvsApiKey: "shared-rvs-key",
+      }),
+    );
 
     // 切回本地再切回在线，重新回到未拉取。
     await view.get("[data-test=reference-tab-bundle]").trigger("click");

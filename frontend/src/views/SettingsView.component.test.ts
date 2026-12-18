@@ -868,9 +868,9 @@ describe("设置页不再承载全链路远程证明配置", () => {
       ...DEFAULT_TRACE_RECHECK,
       referenceMode: "rvs",
       infravsApiKey: "sentinel-infravs-key",
-      rvsApiKey: "sentinel-rvs-key",
       tenantId: "sentinel-tenant",
     };
+    useTngConfig().initializeRvsApiKey("sentinel-rvs-key");
     const wrapper = await mountView();
     tauriMocks.pickExportPath.mockResolvedValue("/tmp/tng-config.json");
     tauriMocks.exportConfig.mockResolvedValue(undefined);

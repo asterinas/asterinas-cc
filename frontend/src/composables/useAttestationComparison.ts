@@ -16,6 +16,7 @@ import {
 import { useAttestationReport } from "./useAttestationReport";
 import { useInferenceConfig } from "./useInferenceConfig";
 import { useTraceRecheckConfig } from "./useTraceRecheckConfig";
+import { useTngConfig } from "./useTngConfig";
 
 export interface ComparisonOutcome {
   report?: TraceReport;
@@ -35,18 +36,20 @@ function errorText(error: unknown): string {
 /** 组装采集请求：凭据只从本机配置读取，逐字段取值，不整体序列化任何请求结构。 */
 function buildRequest(nonce: string, trigger: TraceHistoryTrigger): TraceReportRequest {
   const settings = useTraceRecheckConfig().traceRecheck.value;
+  const { currentRvsUrl, currentRvsApiKey } = useTngConfig();
   return {
     nonce,
     infravsUrl: settings.infravsUrl,
     infravsApiKey: settings.infravsApiKey,
     referenceMode: settings.referenceMode,
     bundlePath: settings.bundlePath,
-    rvsUrl: settings.rvsUrl,
-    rvsApiKey: settings.rvsApiKey,
+    rvsUrl: currentRvsUrl(),
+    rvsApiKey: currentRvsApiKey(),
     tenantId: settings.tenantId,
-    expectedHops: settings.expectedHops,
-    pollTimeoutSeconds: settings.pollTimeoutSeconds,
-    pollIntervalMs: settings.pollIntervalMs,
+    // 手动和定期对比共用固定采集参数，无需写入用户配置。
+    expectedHops: 2,
+    pollTimeoutSeconds: 10,
+    pollIntervalMs: 500,
     acceptAnyCert: settings.acceptAnyCert,
     trigger,
   };

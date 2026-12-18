@@ -15,7 +15,7 @@ import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { useTngConfig } from "../composables/useTngConfig";
-import { isTraceRecheckReady, type TraceReferenceMode } from "../traceRecheckConfig";
+import { traceRecheckBlockedReason, type TraceReferenceMode } from "../traceRecheckConfig";
 import {
   MAX_INTERVAL_MINUTES,
   MIN_INTERVAL_MINUTES,
@@ -43,6 +43,7 @@ import {
 
 const { apiKey, model, modelIds, selectModel } = useInferenceConfig();
 const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
+const { currentRvsUrl, currentRvsApiKey, serializeCurrent } = useTngConfig();
 const { report, summary, nonce, rvsBaseline, clearRvsBaseline, restoreLatest } =
   useAttestationReport();
 
@@ -99,16 +100,18 @@ function filterModelOption(input: string, option: unknown): boolean {
   return typeof label === "string" && label.toLowerCase().includes(input.toLowerCase());
 }
 
-const traceReady = computed(() => isTraceRecheckReady(traceRecheck.value));
+const traceBlockedReason = computed(() =>
+  traceRecheckBlockedReason(traceRecheck.value, currentRvsUrl()),
+);
 /** 探针由业务层发出，必须已有可用模型与业务凭据，否则请求会被反代判为无效身份。 */
 const probeReady = computed(() => model.value.trim() !== "" && apiKey.value.trim() !== "");
-const canCompare = computed(() => traceReady.value && probeReady.value);
+const canCompare = computed(() => !traceBlockedReason.value && probeReady.value);
 /** 发现失败或空清单时给出重试入口，不必切到推理页。 */
 const canRetryDiscovery = computed(
   () => modelDiscoveryState.value === "failed" || modelDiscoveryState.value === "loaded-empty",
 );
 const compareBlockedReason = computed(() => {
-  if (!traceReady.value) return "请先在「设置」中启用全链路远程证明并填写服务地址";
+  if (traceBlockedReason.value) return traceBlockedReason.value;
   if (modelDiscoveryState.value === "loading") return "正在加载模型清单…";
   if (modelDiscoveryState.value === "failed") return "模型清单加载失败，请检查入口配置后重试";
   if (modelDiscoveryState.value === "loaded-empty") return "未检测到密态模型";
@@ -172,8 +175,8 @@ const referenceSourceText = computed(() => {
   if (settings.referenceMode === "bundle" && settings.bundlePath.trim() !== "") {
     return `bundle · ${settings.bundlePath.trim()}`;
   }
-  if (settings.referenceMode === "rvs" && settings.rvsUrl.trim() !== "") {
-    return `rvs · ${settings.rvsUrl.trim()}`;
+  if (settings.referenceMode === "rvs" && currentRvsUrl().trim() !== "") {
+    return `rvs · ${currentRvsUrl().trim()}`;
   }
   const references = report.value?.references;
   if (!references) return "尚未加载参考值";
@@ -331,7 +334,6 @@ function resolvedIntervalMinutes(): number | undefined {
 }
 
 async function persistReportSettings(): Promise<void> {
-  const { serializeCurrent, currentRvsUrl, currentRvsApiKey } = useTngConfig();
   const { cacheSaltSnapshot } = useCacheSaltConfig();
   await flushSettingsCache(
     buildSettingsCacheSnapshot(
@@ -471,8 +473,8 @@ async function recheckHistory() {
       id: detail.id,
       referenceMode: traceRecheck.value.referenceMode,
       bundlePath: traceRecheck.value.bundlePath,
-      rvsUrl: traceRecheck.value.rvsUrl,
-      rvsApiKey: traceRecheck.value.rvsApiKey,
+      rvsUrl: currentRvsUrl(),
+      rvsApiKey: currentRvsApiKey(),
       tenantId: traceRecheck.value.tenantId,
       acceptAnyCert: traceRecheck.value.acceptAnyCert,
     });
@@ -766,9 +768,6 @@ onBeforeUnmount(() => {
       </div>
 
       <section v-if="activeTab === 'latest'" aria-label="最新对比">
-        <p v-if="!traceReady" class="result-note" data-test="trace-disabled">
-          尚未启用全链路远程证明对比。请在「设置」中启用后再发起对比。
-        </p>
         <div v-if="runError" class="run-error" data-test="run-error">
           <span>{{ runError }}</span>
           <a-button size="small" data-test="retry-run" @click="compareNow">重试</a-button>
