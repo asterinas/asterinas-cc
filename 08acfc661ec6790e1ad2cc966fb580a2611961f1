@@ -1,0 +1,206 @@
+pre-tng-proxy/src/proxy.rs
+  s_6be4cace038f78::t_aa8cc9af7360d8 149-152
+  s_6be4cace038f78::t_0d3776992845d7 112
+  s_6be4cace038f78::t_1f435c7d9da261 124
+  s_6be4cace038f78::t_d4d7e0d445d01a 1602
+  s_6be4cace038f78::t_f3d969d1f2d996 2358,2366-2367
+  s_6be4cace038f78::t_62594ea0af48e7 1779-1810
+  s_6be4cace038f78::t_881ecf3f157615 1930,2027,2655
+  s_6be4cace038f78::t_48471fff7ab92a 1759-1765,1768,1771-1775,1836-1865
+  s_6be4cace038f78::t_dd6f043a424edb 166
+  s_6be4cace038f78::t_415ee3ae540198 1590
+  s_6be4cace038f78::t_807bad97c83fca 2544,2546-2548
+  s_6be4cace038f78::t_cfcb7661d830bc 1811-1835,1866
+  s_6be4cace038f78::t_bb7f72ff452884 179
+  s_6be4cace038f78::t_f0ff4a6b577b2d 627-632
+  s_6be4cace038f78::t_0b89251d804d97 1292-1307
+  s_6be4cace038f78::t_e9f338e3ec3d26 1867
+frontend/src/views/InferenceView.component.test.ts
+  s_6be4cace038f78::t_6cbc69dd2f833b 1621-1623,1627-1639,1641-1650,1652-1655,1658-1668
+  s_6be4cace038f78::t_89b7a76ce1b6b2 300
+  s_6be4cace038f78::t_6f210ba2e2e503 52
+  s_6be4cace038f78::t_694ed25740363e 145
+  s_6be4cace038f78::t_07e6fc79edd82e 1605
+  s_6be4cace038f78::t_2dbbf5e56f2505 1585,1587
+  s_6be4cace038f78::t_77473e9dc270b7 373
+  s_6be4cace038f78::t_202176747df64a 408
+  s_6be4cace038f78::t_1e5e7a127f317c 435
+  s_6be4cace038f78::t_17af5a0b1ed950 1640
+  s_6be4cace038f78::t_6a31b4a83ba7e5 1656-1657
+  s_6be4cace038f78::t_07ff6b66f7a0a8 303
+  s_6be4cace038f78::t_d10c900cb86f0f 267
+  s_6be4cace038f78::t_043e1fc0539b6c 388-389
+  s_6be4cace038f78::t_0ccaf616bb14b6 452-454,460-461
+  s_6be4cace038f78::t_8ed96d95923bbb 1651
+  s_6be4cace038f78::t_bab1e8bdb94e3a 1624-1626
+frontend/src/views/InferenceView.vue
+  s_6be4cace038f78::t_b249a53619bd6c 157-162,164,166-167,169-173,181-193,195-196,209,220-221,225-226
+  s_6be4cace038f78::t_2b46336adb17a1 26,28
+  s_6be4cace038f78::t_86fc8d3bce8a07 163,165,168,175-180,194,212,214-215,219
+  s_6be4cace038f78::t_1e784ae4ee9570 174
+  s_6be4cace038f78::t_341a513bdad449 270
+  s_6be4cace038f78::t_cbc865f45da3c2 61
+frontend/src/tauri.ts
+  s_6be4cace038f78::t_dc1c7a4af84172 45
+  s_6be4cace038f78::t_af7fb40a8af912 193-194
+  s_6be4cace038f78::t_1b301c2957a7e6 189-192
+  s_6be4cace038f78::t_7d9715cc9a2349 188
+docs/confidential-inference-ui-guide.md
+  s_6be4cace038f78::t_721474028a8682 3
+  s_6be4cace038f78::t_f1f1e529483aa4 253
+  s_6be4cace038f78::t_8a3b7c32cb15da 238
+  s_6be4cace038f78::t_6613df3a7694ad 228
+openspec/specs/pretng-proxy-cli/spec.md
+  s_6be4cace038f78::t_a77e219fb5b18b 209-230
+src/commands/inference.rs
+  s_6be4cace038f78::t_61adc441dd1bd0 346-347,352
+  s_6be4cace038f78::t_5ffd0276113a57 345,349-351,353-356
+  s_6be4cace038f78::t_0b79818dc662ea 7
+  s_6be4cace038f78::t_2abe1ba30789c0 357
+frontend/src/assets/theme.css
+  s_6be4cace038f78::t_6502596021b75a 1422
+confidential-inference-core/tests/model_discovery_contract.rs
+  s_6be4cace038f78::t_aea9f88a466762 1-99
+README.md
+  s_6be4cace038f78::t_917880c670e80f 16
+  s_6be4cace038f78::t_92b19fdf8af803 9
+  s_6be4cace038f78::t_b53bf99b2f96a9 87
+confidential-inference-core/src/models.rs
+  s_6be4cace038f78::t_40ba570af1a6d7 15-16,20,23,27-32
+  s_6be4cace038f78::t_1b11ee471d2050 58
+  s_6be4cace038f78::t_1253d4b979a4f6 219
+  s_6be4cace038f78::t_80f1695614af25 226-229
+  s_6be4cace038f78::t_045236bbba4298 173-174,176-190,192-205,207,209-211,213-218,220-225,230-234,236-240
+  s_6be4cace038f78::t_26556c3e37aa8c 47,49
+  s_6be4cace038f78::t_0b79818dc662ea 175,191
+  s_6be4cace038f78::t_a3e7d2011a0b70 206,208
+  s_6be4cace038f78::t_a69884a1618414 212
+  s_6be4cace038f78::t_0ff9f18f597d2f 3,8-14,17-19,21-22,24-26,33-34,36-43,46,59-95
+  s_6be4cace038f78::t_47718bb05f5b54 235
+confidential-inference-core/src/config.rs
+  s_6be4cace038f78::t_0f8aa01d14f41c 527
+src/lib.rs
+  s_6be4cace038f78::t_d4b27a6fcc4ee6 111
+openspec/specs/gui-shell/spec.md
+  s_6be4cace038f78::t_a77e219fb5b18b 1305,1310,1314-1315,1319-1320,1322,1324-1325,1327,1329-1330,1332,1334-1335,1339-1340,1344-1345,1349-1350,1354-1355,1359-1360,1364-1370,1375-1380,1384-1385,1389-1390,1394-1396,1402-1403,1407-1408,1412-1413,1435-1444,2290-2324
+confidential-inference-core/src/lib.rs
+  s_6be4cace038f78::t_323163f80fa2e4 33
+openspec/changes/archive/2026-12-13-decouple-model-discovery-and-restrict-proxy-routes/.openspec.yaml
+  s_6be4cace038f78::t_68983591d15f6a 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "08acfc661ec6790e1ad2cc966fb580a2611961f1",
+  "prompts": {},
+  "sessions": {
+    "s_6be4cace038f78": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "894a6a78-3dba-4835-9e82-4216f8d7e711",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_03164291ba6afd": 16,
+    "t_043e1fc0539b6c": 16,
+    "t_045236bbba4298": 9,
+    "t_07e6fc79edd82e": 9,
+    "t_07ff6b66f7a0a8": 9,
+    "t_0b40197796b424": 16,
+    "t_0b79818dc662ea": 9,
+    "t_0b89251d804d97": 16,
+    "t_0ccaf616bb14b6": 9,
+    "t_0d3776992845d7": 16,
+    "t_0f8aa01d14f41c": 9,
+    "t_0ff9f18f597d2f": 9,
+    "t_1139511de496e7": 16,
+    "t_1253d4b979a4f6": 16,
+    "t_17af5a0b1ed950": 9,
+    "t_1b11ee471d2050": 9,
+    "t_1b301c2957a7e6": 9,
+    "t_1e5e7a127f317c": 9,
+    "t_1e784ae4ee9570": 16,
+    "t_1f435c7d9da261": 16,
+    "t_202176747df64a": 16,
+    "t_23a32fc74b33d0": 9,
+    "t_26556c3e37aa8c": 16,
+    "t_2abe1ba30789c0": 16,
+    "t_2b46336adb17a1": 9,
+    "t_2dbbf5e56f2505": 9,
+    "t_309806e6e14fec": 9,
+    "t_323163f80fa2e4": 9,
+    "t_341a513bdad449": 16,
+    "t_37c7f7b7b30a3a": 15,
+    "t_3b54cd6ef63456": 16,
+    "t_40ba570af1a6d7": 9,
+    "t_415ee3ae540198": 16,
+    "t_47718bb05f5b54": 16,
+    "t_48471fff7ab92a": 16,
+    "t_517bccc14d7707": 16,
+    "t_58271e5d2f9382": 16,
+    "t_58ca40310da43f": 16,
+    "t_5ffd0276113a57": 9,
+    "t_61adc441dd1bd0": 9,
+    "t_62594ea0af48e7": 16,
+    "t_632e1120950b2d": 16,
+    "t_6502596021b75a": 16,
+    "t_6613df3a7694ad": 16,
+    "t_694ed25740363e": 9,
+    "t_6a31b4a83ba7e5": 9,
+    "t_6cbc69dd2f833b": 7,
+    "t_6f210ba2e2e503": 9,
+    "t_721474028a8682": 16,
+    "t_77473e9dc270b7": 9,
+    "t_7948fc710b6e0a": 16,
+    "t_79579c7dda457b": 9,
+    "t_807bad97c83fca": 16,
+    "t_80f1695614af25": 16,
+    "t_86fc8d3bce8a07": 9,
+    "t_881ecf3f157615": 16,
+    "t_89b7a76ce1b6b2": 16,
+    "t_8a3b7c32cb15da": 16,
+    "t_8c51c9914c5778": 15,
+    "t_8ed96d95923bbb": 9,
+    "t_917880c670e80f": 16,
+    "t_92b19fdf8af803": 16,
+    "t_975b5ea11651f5": 16,
+    "t_a1632a762aba3e": 15,
+    "t_a3e7d2011a0b70": 16,
+    "t_a69884a1618414": 16,
+    "t_a71fcbf92eb00f": 9,
+    "t_a77e219fb5b18b": 20,
+    "t_a922a86c0cc048": 15,
+    "t_aa8cc9af7360d8": 16,
+    "t_abee6a6bb82cb2": 15,
+    "t_aea9f88a466762": 16,
+    "t_af7fb40a8af912": 16,
+    "t_af85d8e475c05d": 9,
+    "t_b249a53619bd6c": 6,
+    "t_b53bf99b2f96a9": 16,
+    "t_bab1e8bdb94e3a": 9,
+    "t_bb7f72ff452884": 16,
+    "t_cbc865f45da3c2": 9,
+    "t_cfcb7661d830bc": 16,
+    "t_d10c900cb86f0f": 9,
+    "t_d4b27a6fcc4ee6": 9,
+    "t_d4d7e0d445d01a": 16,
+    "t_d525d12f06eded": 16,
+    "t_d539d54fc988ea": 16,
+    "t_dbd03aeef5f9d0": 15,
+    "t_dc1c7a4af84172": 16,
+    "t_dd6f043a424edb": 16,
+    "t_e1db8c68899578": 9,
+    "t_e2e121e6eafd8b": 15,
+    "t_effca51736b7fb": 16,
+    "t_f0ff4a6b577b2d": 16,
+    "t_f1171451f42cae": 9,
+    "t_f1f1e529483aa4": 16,
+    "t_f3d969d1f2d996": 16,
+    "t_f4eefda6abdccb": 16,
+    "t_f64d8c266cf3ea": 19,
+    "t_ffbb69e55bdfdd": 15
+  }
+}

@@ -1,0 +1,28 @@
+trace-recheck/examples/gen_baseline_bundle.rs
+  s_b243aec1048169::t_741e3e6d594cda 195-199
+  s_daf23fe36456cf::t_3d255815152548 1-194,200-202
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c71ea6189dac75e3bee06da5a624af1568d9c0cf",
+  "prompts": {},
+  "sessions": {
+    "s_b243aec1048169": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "af3ca160-834e-4692-96a9-97bd59519c76",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    },
+    "s_daf23fe36456cf": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "68f24a4d-bd67-4123-b90c-7506c54aac86",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}

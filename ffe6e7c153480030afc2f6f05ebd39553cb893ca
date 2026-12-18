@@ -1,0 +1,183 @@
+frontend/src/views/SettingsView.vue
+  s_cd93f8fc2377d5::t_09dc3c5bd986bb 45
+  s_cd93f8fc2377d5::t_2c5684f6b97a1c 534
+frontend/src/App.component.test.ts
+  s_cd93f8fc2377d5::t_9e5e8d6d93e5c5 185-206
+  s_cd93f8fc2377d5::t_1db068d6003c01 3,6-8,11-12,18-31,36-44,49-51,70-99,102,106,108,116,131,137-184,207-251
+frontend/src/components/RemoteAttestationServiceConfig.component.test.ts
+  s_cd93f8fc2377d5::t_0265fedc96d02b 12,16-17,21,28,37,46,58-68,71-76,79-85,87,89-91,93-94,96
+  s_cd93f8fc2377d5::t_762ecc754f93e5 69-70,77-78
+  s_cd93f8fc2377d5::t_4d2e4b32ddd748 86,88,92,95
+confidential-inference-core/src/config.rs
+  s_cd93f8fc2377d5::t_fd7ea6df9e4181 864-867
+  s_cd93f8fc2377d5::t_6d3b22b2c0edfb 13,686-691,855,861-863
+frontend/src/settingsLifecycle.ts
+  s_cd93f8fc2377d5::t_03be7a27dd3ffc 12-13
+  s_cd93f8fc2377d5::t_7cb2c8d7d06710 47,54
+  s_cd93f8fc2377d5::t_88ef42bc8a34b0 65,71
+  s_cd93f8fc2377d5::t_75ddb44b36f25e 28,36
+  s_cd93f8fc2377d5::t_122f01c1b544d8 1,4-5,41-43,48-50,52,58-64,66-70,72-88,90-115,117-118
+frontend/src/views/Overview.vue
+  s_cd93f8fc2377d5::t_1b883c52b01001 52
+  s_cd93f8fc2377d5::t_508622368a0b68 15
+frontend/src/tauri.test.ts
+  s_cd93f8fc2377d5::t_43dc422aaaf873 20,27-34,38-45
+  s_cd93f8fc2377d5::t_8b998523c6dab9 35-37
+  s_cd93f8fc2377d5::t_ac4f73ec31bf48 46
+frontend/src/tauri.ts
+  s_cd93f8fc2377d5::t_b88228d6d1a514 4
+  s_cd93f8fc2377d5::t_3e0b51a7c04024 240-245
+  s_cd93f8fc2377d5::t_8905636600027e 216-222
+  s_cd93f8fc2377d5::t_47cfa013a630b4 287-292
+  s_cd93f8fc2377d5::t_946ae5c9b93b0b 191-203,206-211
+  s_cd93f8fc2377d5::t_dad3cdaddac633 267-271
+  s_cd93f8fc2377d5::t_31858d8d9a942d 256-261
+  s_cd93f8fc2377d5::t_83a1efbe44a9ff 340-341
+confidential-inference-core/src/process.rs
+  s_cd93f8fc2377d5::t_6d3b22b2c0edfb 263-268,272,275,279-297,301-303,315,318,341-347,351,354,504,506,511-512,542,550,555-557,565-601,609-630,643,646,664,696,700,706-720,726
+  s_cd93f8fc2377d5::t_fd7ea6df9e4181 523,530,558-561,602-608,660,681
+frontend/src/settingsCache.ts
+  s_cd93f8fc2377d5::t_8aa2a316708596 1,12,20-24,29,38,52,61,71,79,83
+frontend/src/composables/useTngConfig.ts
+  s_cd93f8fc2377d5::t_a449cddada61af 2-3,9-10,12,17,21,23,30,33,45-50,53,60-62
+  s_cd93f8fc2377d5::t_fcb596043e9a88 63
+confidential-inference-core/src/lib.rs
+  s_cd93f8fc2377d5::t_fd7ea6df9e4181 29-30
+frontend/src/App.vue
+  s_cd93f8fc2377d5::t_74495e2acc1e25 25
+  s_cd93f8fc2377d5::t_d7bfe0e973a963 159
+  s_cd93f8fc2377d5::t_914609d087f453 113-114
+  s_cd93f8fc2377d5::t_dd0bbba5e2cf73 33
+  s_cd93f8fc2377d5::t_adbf0d10668239 138,140,142-143
+  s_cd93f8fc2377d5::t_cfafe0e68860af 148
+  s_cd93f8fc2377d5::t_3827e64e7e57c7 115,123
+  s_cd93f8fc2377d5::t_97d5b8f85aa0ed 85-99,102
+  s_cd93f8fc2377d5::t_153d328fc43050 139,141
+frontend/src/settingsCache.test.ts
+  s_cd93f8fc2377d5::t_3ccd6218ec2849 37-54,57
+  s_cd93f8fc2377d5::t_8d06de9edb0164 55-56
+  s_cd93f8fc2377d5::t_217ad249b8171c 166
+  s_cd93f8fc2377d5::t_3dd31d903c494d 177
+  s_cd93f8fc2377d5::t_4a1b88dd0f48fe 213
+  s_cd93f8fc2377d5::t_1746581a1c7f82 7
+  s_cd93f8fc2377d5::t_da90e15edbb442 131,139,143-149
+frontend/src/views/SettingsView.component.test.ts
+  s_cd93f8fc2377d5::t_cce6f47ed4fab9 303
+  s_cd93f8fc2377d5::t_c70c193f9f5152 322
+  s_cd93f8fc2377d5::t_0bb4f65c99c061 333
+  s_cd93f8fc2377d5::t_625bac020b3cc6 291
+  s_cd93f8fc2377d5::t_b426b254dd3438 339-357
+openspec/specs/gui-shell/spec.md
+  s_cd93f8fc2377d5::t_3115bca4dd89c4 701,705-706,711,715,720,730-736,1370-1374,1376-1382,1387,1391,1397,1406-1407,1416-1418,1424,1430-1436,1442,1446-1447,1451-1452,1456-1457,1461-1462,1467,2077-2114
+frontend/src/dialogGuard.ts
+  s_cd93f8fc2377d5::t_e8925a4e0ae31b 1-20
+src/commands/lifecycle.rs
+  s_cd93f8fc2377d5::t_6d3b22b2c0edfb 11,17-19,26,52,57,76
+frontend/src/composables/useTngConfig.test.ts
+  s_cd93f8fc2377d5::t_9f3c2e8dd478ab 1-45
+frontend/src/settingsLifecycle.test.ts
+  s_cd93f8fc2377d5::t_d1b08d209c6bdf 57,62
+  s_cd93f8fc2377d5::t_d6c1eded2e3962 1-3,8,31,47,58-61,63,65,94,111-112,119,123-130,132-134,136,139-162,164,166-170,173-174,176,178-187,189-201,203-208,211-227,229,231-244
+  s_cd93f8fc2377d5::t_2e3596896ae017 74,84
+  s_cd93f8fc2377d5::t_05f952e9a49384 15
+docs/confidential-inference-ui-guide.md
+  s_cd93f8fc2377d5::t_95d89ba561b15f 310,312-316
+  s_cd93f8fc2377d5::t_4e6c7ad4fb22a7 289
+  s_cd93f8fc2377d5::t_b8d56ccabae407 287
+src/commands/settings.rs
+  s_cd93f8fc2377d5::t_6d3b22b2c0edfb 7
+frontend/src/components/RemoteAttestationServiceConfig.vue
+  s_cd93f8fc2377d5::t_42112083b94e84 2,7,13,31-43
+  s_cd93f8fc2377d5::t_c2233c028aa04e 44
+openspec/changes/archive/2026-12-11-add-rvs-api-key-and-commit-timing/.openspec.yaml
+  s_cd93f8fc2377d5::t_23506e599ccaf5 1-2
+openspec/changes/archive/2026-12-11-add-rvs-api-key-and-commit-timing/specs/gui-shell/spec.md
+  s_1ba0187f22c119::t_448271bfe73439 1-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ffe6e7c153480030afc2f6f05ebd39553cb893ca",
+  "prompts": {},
+  "sessions": {
+    "s_1ba0187f22c119": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "173441d0-a941-4e50-95de-c2fd79408cb9",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    },
+    "s_cd93f8fc2377d5": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "bc838551-2045-4506-8c02-b42d1c560f94",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_009cc5fa15309f": 11,
+    "t_03be7a27dd3ffc": 12,
+    "t_05f952e9a49384": 12,
+    "t_09d135095f7035": 17,
+    "t_11075984ffe451": 17,
+    "t_124793d6c0484a": 21,
+    "t_179e0b8d4e527e": 13,
+    "t_18d0308648c51e": 9,
+    "t_1b883c52b01001": 12,
+    "t_2e3596896ae017": 12,
+    "t_3115bca4dd89c4": 23,
+    "t_3827e64e7e57c7": 12,
+    "t_3e9a539a0b8cc0": 12,
+    "t_43c955dbccb738": 9,
+    "t_4e6c7ad4fb22a7": 13,
+    "t_508622368a0b68": 12,
+    "t_549332ed3b9733": 12,
+    "t_558ac5e12aa01e": 11,
+    "t_55f266f430f814": 16,
+    "t_5b864e85167399": 12,
+    "t_5d33810be600cf": 12,
+    "t_6401982c1bf63d": 11,
+    "t_64e8dbbf920fc6": 11,
+    "t_6ae267e7e7380c": 18,
+    "t_6d2d312db3e22e": 12,
+    "t_6d3b22b2c0edfb": 13,
+    "t_75ddb44b36f25e": 12,
+    "t_7ac880ed6efd80": 12,
+    "t_7cb2c8d7d06710": 12,
+    "t_88ef42bc8a34b0": 12,
+    "t_8905636600027e": 12,
+    "t_8aa2a316708596": 12,
+    "t_92825c7c364258": 11,
+    "t_95d89ba561b15f": 13,
+    "t_99845a15dc8a05": 12,
+    "t_a1ed74887ad76f": 11,
+    "t_a553dace7717ea": 11,
+    "t_aceb0909372858": 9,
+    "t_aec09ce728356f": 16,
+    "t_b0d1859c58e092": 12,
+    "t_b887edde87d210": 5,
+    "t_b8d56ccabae407": 13,
+    "t_c4945d2a74fef3": 12,
+    "t_c5c64ca9ec3865": 11,
+    "t_cb944f8a6a643d": 12,
+    "t_cd4f3ba0d990c4": 11,
+    "t_cfab0c391f5f25": 11,
+    "t_cfafe0e68860af": 12,
+    "t_d8bab8a12f9d47": 16,
+    "t_dcb6d1dd64960c": 12,
+    "t_e61f1127ea122e": 9,
+    "t_e778136d6d7cce": 9,
+    "t_e8d9806e35a41a": 12,
+    "t_e9a2d5b9c134be": 11,
+    "t_ea0d49a6e0e586": 9,
+    "t_ea5b3e57a45ef7": 11,
+    "t_ecc9ca0ed0257e": 9,
+    "t_effd48a8603fd7": 12,
+    "t_f8a5269722bd35": 12,
+    "t_fb189bb9eae197": 9,
+    "t_fd7ea6df9e4181": 22
+  }
+}
