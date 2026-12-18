@@ -1,0 +1,49 @@
+frontend/src/traceRecheckConfig.test.ts
+  s_52b9cd6e183dc6::t_ebc1adb2ef2120 5,12,23,39,46-48,52-54,58-59,61
+  s_52b9cd6e183dc6::t_7b49369b2b8d04 55-57
+frontend/src/traceRecheckConfig.ts
+  s_52b9cd6e183dc6::t_1769822c4d42bf 54-60
+  s_52b9cd6e183dc6::t_467897d0497bfe 29,44
+frontend/src/composables/useAttestationSchedule.ts
+  s_52b9cd6e183dc6::t_1769822c4d42bf 11,18,64-68
+frontend/src/settingsCache.test.ts
+  s_52b9cd6e183dc6::t_0ead90a827e78d 78-79
+  s_52b9cd6e183dc6::t_bd93e72cbdf974 10,34-77
+frontend/src/composables/useAttestationSchedule.test.ts
+  s_52b9cd6e183dc6::t_ebc1adb2ef2120 8,79-80,117-141,152
+Cargo.lock
+  s_a89511d657c2f3::t_a56697ce643f5c 503,594,608,617,639,3133
+frontend/src/composables/useAttestationComparison.ts
+  s_52b9cd6e183dc6::t_1769822c4d42bf 19,39,46-47
+  s_52b9cd6e183dc6::t_0f22aa8d9226b9 49-52
+frontend/src/views/RemoteAttestationReportView.vue
+  s_52b9cd6e183dc6::t_ebc1adb2ef2120 18,46,103-105,108,114,178-179,476-477
+frontend/src/views/RemoteAttestationReportView.component.test.ts
+  s_52b9cd6e183dc6::t_ebc1adb2ef2120 9,178-179,332,338-345,717-729,1059,1065-1066,1082-1088
+frontend/src/views/SettingsView.component.test.ts
+  s_52b9cd6e183dc6::t_bb99f447c2bef1 873
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "fcbac042c4fee1444eaa41e32623332c7bd04846",
+  "prompts": {},
+  "sessions": {
+    "s_52b9cd6e183dc6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1c868-392f-7e43-ab71-302a871b7810",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "chuzhao <wangte.wang@digital-engine.com>"
+    },
+    "s_a89511d657c2f3": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "f96ada6b-9a93-4bde-9914-2d9074581347",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}
