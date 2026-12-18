@@ -5,6 +5,7 @@ import { useAttestationSchedule } from "./useAttestationSchedule";
 import { useInferenceConfig } from "./useInferenceConfig";
 import { resetModelDiscovery } from "./useModelDiscovery";
 import { useTraceRecheckConfig } from "./useTraceRecheckConfig";
+import { useTngConfig } from "./useTngConfig";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "../attestationSchedule";
 import { DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
 
@@ -21,7 +22,6 @@ vi.mock("../tauri", () => api);
 
 const readyTraceRecheck = {
   ...DEFAULT_TRACE_RECHECK,
-  enabled: true,
   infravsUrl: "http://infravs.test",
   referenceMode: "bundle" as const,
   bundlePath: "/tmp/bundle.tar.gz",
@@ -76,6 +76,8 @@ describe("定期对比调度器", () => {
     useAttestationSchedule().resetAttestationSchedule();
     prepareInference();
     useTraceRecheckConfig().initializeTraceRecheck({ ...readyTraceRecheck });
+    useTngConfig().initializeRvsUrl("https://shared-rvs.test");
+    useTngConfig().initializeRvsApiKey("shared-rvs-key");
     api.proxyEndpoint.mockResolvedValue([{ port: 18080 }]);
     api.traceBegin.mockResolvedValue({
       nonce: "ab".repeat(32),
@@ -112,6 +114,31 @@ describe("定期对比调度器", () => {
     expect(schedule.nextDueAt.value).toBe(new Date(2026, 11, 14, 9, 0).getTime());
   });
 
+  it("在线定期对比使用设置页共享的 RVS 地址与凭据", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readyTraceRecheck,
+      referenceMode: "rvs",
+      bundlePath: "",
+    });
+    const schedule = useAttestationSchedule();
+    schedule.apply(settings({ intervalMinutes: 30 }));
+    schedule.start();
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+    expect(api.traceReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trigger: "scheduled",
+        expectedHops: 2,
+        pollTimeoutSeconds: 10,
+        pollIntervalMs: 500,
+        referenceMode: "rvs",
+        rvsUrl: "https://shared-rvs.test",
+        rvsApiKey: "shared-rvs-key",
+      }),
+    );
+  });
+
   it("前置条件不满足时跳过且不发起对比", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...DEFAULT_TRACE_RECHECK });
     const schedule = useAttestationSchedule();
@@ -122,7 +149,7 @@ describe("定期对比调度器", () => {
 
     expect(api.traceProbe).not.toHaveBeenCalled();
     expect(api.traceReport).not.toHaveBeenCalled();
-    expect(schedule.lastSkipReason.value).toBe("参考值来源未配置");
+    expect(schedule.lastSkipReason.value).toBe("请填写证明服务地址");
     expect(schedule.nextDueAt.value).toBe(new Date(2026, 11, 14, 9, 0).getTime());
   });
 

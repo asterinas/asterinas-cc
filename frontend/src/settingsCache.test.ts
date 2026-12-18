@@ -7,7 +7,7 @@ import {
 import { parse, serialize } from "./configmodel";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "./attestationSchedule";
 import { DEFAULT_CACHE_SALT } from "./cacheSaltConfig";
-import { DEFAULT_TRACE_RECHECK } from "./traceRecheckConfig";
+import { DEFAULT_TRACE_RECHECK, traceRecheckBlockedReason } from "./traceRecheckConfig";
 import { DEFAULT_RVS_URL, defaultModel } from "./formspec";
 
 const validConfig = serialize(defaultModel());
@@ -29,6 +29,52 @@ describe("settings cache parsing", () => {
     expect(state.config.rvsUrl).toBe("https://private-rvs.example.com:8443");
     expect(state.config.ingress.mode).toBe("http_proxy");
     expect(state.config.ingress.outward).toEqual(validSerializedModel.ingress.outward);
+  });
+
+  it("restores an online comparison from the shared RVS settings in a v0.6.6 cache", () => {
+    const state = parseSettingsCache({
+      schemaVersion: 1,
+      tng: {
+        configJson: validConfig,
+        apiKey: "business-key",
+        rvsUrl: "https://shared-rvs.test",
+        rvsApiKey: "shared-rvs-key",
+        traceRecheck: {
+          infravsUrl: "https://infravs.test",
+          infravsApiKey: "infravs-key",
+          referenceMode: "rvs",
+          bundlePath: "/tmp/bundle.tar.gz",
+          tenantId: "tenant",
+          acceptAnyCert: false,
+          rvsUrl: "https://obsolete-rvs.test",
+          rvsApiKey: "obsolete-key",
+          enabled: false,
+          expectedHops: 1,
+          pollTimeoutSeconds: 60,
+          pollIntervalMs: 1000,
+        },
+      },
+    });
+
+    expect(traceRecheckBlockedReason(state.traceRecheck, state.rvsUrl)).toBe("");
+    const snapshot = buildSettingsCacheSnapshot(
+      validConfig,
+      state.apiKey,
+      state.rvsUrl,
+      state.rvsApiKey,
+      state.cacheSalt,
+      state.traceRecheck,
+    );
+    expect(snapshot.tng.rvsUrl).toBe("https://shared-rvs.test");
+    expect(snapshot.tng.rvsApiKey).toBe("shared-rvs-key");
+    expect(snapshot.tng.traceRecheck).toStrictEqual({
+      infravsUrl: "https://infravs.test",
+      infravsApiKey: "infravs-key",
+      referenceMode: "rvs",
+      bundlePath: "/tmp/bundle.tar.gz",
+      tenantId: "tenant",
+      acceptAnyCert: false,
+    });
   });
 
   it("rejects unknown schema and restores defaults", () => {

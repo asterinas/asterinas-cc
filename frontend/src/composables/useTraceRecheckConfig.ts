@@ -10,11 +10,6 @@ function traceRecheckSnapshot(): TraceRecheckSettings {
   return { ...traceRecheck.value };
 }
 
-/** 设置页改动：只更新共享状态，随设置缓存一起持久化。 */
-function updateTraceRecheck(next: TraceRecheckSettings): void {
-  traceRecheck.value = { ...next };
-}
-
 /** 局部字段更新，保留其余字段。 */
 function patchTraceRecheck(patch: Partial<TraceRecheckSettings>): void {
   traceRecheck.value = { ...traceRecheck.value, ...patch };
@@ -29,7 +24,6 @@ export function useTraceRecheckConfig() {
   return {
     traceRecheck,
     traceRecheckSnapshot,
-    updateTraceRecheck,
     patchTraceRecheck,
     initializeTraceRecheck,
   };
