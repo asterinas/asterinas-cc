@@ -77,7 +77,6 @@
 - **WHEN** 外部客户端请求推理入口
 - **THEN** 客户端连接的是 tngui 反代对外端点，而非 tng 的内部 ingress 本地监听端口
 
-
 ## ADDED Requirements
 
 ### Requirement: 反代本地诊断快照与 UI 状态

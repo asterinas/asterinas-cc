@@ -36,7 +36,7 @@ project-cluster 的设计栈（已核验）：antd v5 ConfigProvider(`colorPrima
 ### 5. View 模板重写（Tailwind 替代内联 style）
 关键替换：
 | 旧内联 | 新 Tailwind |
-|---|---|
+| --- | --- |
 | `style="display:flex;flex-direction:column;gap:12px;height:100%"` | `class="flex flex-col gap-3 h-full"` |
 | `style="flex:1;overflow:auto"` | `class="flex-1 overflow-auto"` |
 | `.panel { border:1px solid #555; border-radius:6px; padding:8px; ... }` | `class="rounded-lg border border-slate-200 bg-slate-50/50 p-4"` |

@@ -46,7 +46,7 @@ TngSupervisor::new(tng_path, 4000)
 GUI 目标 → TNG 资产映射：
 
 | GUI 目标 | runner | TNG 资产 target | 资产格式 | tng 落位 |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | `x86_64-pc-windows-msvc` | windows-latest | `x86_64-pc-windows-gnu` | `.zip`(裸 `tng.exe`) | `src-tauri/resources/tng.exe` |
 | `x86_64-unknown-linux-gnu` | ubuntu-22.04(native) | `x86_64-unknown-linux-gnu` | `.tar.gz`(`usr/.../tng`) | `src-tauri/resources/tng` |
 | `aarch64-unknown-linux-gnu` | ubuntu-22.04(交叉) | `aarch64-unknown-linux-gnu` | `.tar.gz` | `src-tauri/resources/tng` |

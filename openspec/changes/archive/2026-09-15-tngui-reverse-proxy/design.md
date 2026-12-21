@@ -81,7 +81,7 @@
 `ohttp.tls` 决定 tng 是否以 TLS 连接上游（对 https 上游必须 `true`，明文上游须缺省）。为让 https 链路从 UI 可用，`http_proxy` 远端域名框接受可选 `http://` / `https://` 前缀，由前缀派生 `ohttp.tls`、并剥离前缀供 `dst_filters.domain`：
 
 | 域名框输入 | 前端内部 `tls` | serialize 的 `ohttp` | `dst_filters.domain` |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `https://a.com` | `true` | 带 `tls: true` | `a.com` |
 | `http://a.com` | `false` | 不带 `tls`（保持 `ohttp:{}`） | `a.com` |
 | `a.com` | `false` | 不带 `tls` | `a.com` |

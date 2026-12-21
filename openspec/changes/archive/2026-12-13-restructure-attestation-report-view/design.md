@@ -9,7 +9,7 @@
 参考值文档按 `class_id` 首段区分归属：
 
 | 层 | `class_id` 首段 | 度量项 |
-|---|---|---|
+| --- | --- | --- |
 | 平台 | `3.0.0.rc3-…` / `3.0.1.rc1-…`（hypercvm 版本串） | `mrtd`、`rtmr0`、`rtmr1`、`hypercvm` |
 | 宿主 | `<TPM 实例标识>` | `pcr0:sm3_256`…`pcr9`、`pcr12`、`pcr13`、`pcr-baseline` |
 | 应用 | `<应用名>` | `<registry>/<repo>:<tag>` 镜像摘要，`<image>//<容器内路径>` |
@@ -56,7 +56,7 @@ gpu           8 项    uuid · model · driver_version · fingerprint-verify-res
 统一的「度量族」概念在真实数据上并不成立：应用层的自然单位是容器，GPU 层的自然单位是设备。因此引入「分组」作为通用概念，每层取自己的分组维度：
 
 | 层 | 分组维度 | 分组示例 |
-|---|---|---|
+| --- | --- | --- |
 | 平台 | 核验语义 | VMM 度量（mrtd / rtmr0 / rtmr1）、VMM 版本（hypercvm） |
 | 宿主 | 核验语义 | TPM PCR（pcr_0…13，SM3-256）、PCR 基线（pcr-baseline） |
 | 应用 | 容器 | `tng:00000000`、`envoy-epp:v0.2.14`、`vllm-openai:v0.35.0` |

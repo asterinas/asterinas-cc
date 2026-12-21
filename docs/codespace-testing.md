@@ -16,7 +16,7 @@
 以下版本取自本仓库已验证的 Codespace 环境：
 
 | 环境 | 系统 | glibc | glib | webkit2gtk | Rust |
-|---|---|---:|---:|---|---|
+| --- | --- | ---: | ---: | --- | --- |
 | 宿主 | Alibaba Cloud Linux 3 | 2.32 | 2.68.4 | 4.0（2.52.5） | `rustc 1.99.1` |
 | `/tmp/confidential-inference-ubuntu` | Ubuntu 22.04.5 LTS | 2.35 | 2.72.1 | 4.1（2.50.4） | `rustc 1.99.1` |
 

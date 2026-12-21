@@ -21,7 +21,6 @@
 - [x] 3.3 `openspec validate tngui-reverse-proxy` 通过。— verify：退出码 0
 - [x] 3.4 人工冒烟（Windows）：启动 tng → 反代对外端点可达；curl 反代 `/v1/chat/completions`（含 model + Authorization）→ 200、网关收到 `x-model`；客户端自带 `x-model`（与 body.model 不一致）被覆盖为 body.model；0.0.0.0 toggle 可对外、默认 127.0.0.1；外部客户端连接的是反代而非 tng 内部 ingress 端口；tng-runtime.json 中 `control_interface.restful.port` 与各 ingress 内部端口两两不同、且无一等于对外端口（不再复现单点探测占走对外 9443 的 10048）。— verify：观察到如述
 
-
 ## 4. 密态推理调试门锁放宽 + model 迁页（扩展）
 
 - [x] 4.1 新增共享 composable `frontend/src/composables/useIngressState.ts`：轮询 `getStatus()` + `getOutput()`，内部调 `deriveIngressStates`（复用 `frontend/src/ingressState.ts` 纯函数），暴露 `tngRunning`（`runtime === "running"`）、`states`、`statusReport`、`outputLines`；即与概览左上角“运行状态”卡同一判定。— verify：`npx vue-tsc --noEmit` 0 错误
@@ -33,7 +32,6 @@
 - [x] 4.7 前端 `npx vue-tsc --noEmit`（及 `npx vitest run`，含既有 `ingressState.test.ts`）绿。— verify：退出码 0
 - [x] 4.8 修 `tngui-core/src/proxy.rs` 转发 Host 递归：原 `handle_conn` 把转发给 tng 内部 ingress 的 Host 改写为 `127.0.0.1:{internal_port}`（即 tng 自身监听地址），触发 tng `400 recursion is detected`。改为经 `ProxyRoute.remote_host` 携带远端目标（`mapping` 的 `out.host` / `http_proxy` 的 `domain`，由 `config.rs::read_remote_host` 提取），转发时 Host 设为该非本机地址。— verify：`cargo test -p tngui-core` 绿（含新增 `read_remote_host` 测试）、`cargo fmt --check -p tngui-core` 绿
 
-
 ## 5. http_proxy dst_filters 拆分主机名+端口并以数组序列化 + 反代默认端口改 9443（扩展）
 
 - [x] 5.1 `frontend/src/formspec.ts`：`DstFilters` 增 `port`；新增 `FieldType="domainHostPort"`；`INGGRESS_FIELDS.http_proxy` 远端由 `domainText` 改为 `domainHostPort`（主机名+端口）；`defaultFields("http_proxy")` 产出 `dst_filters:{domain:"",port:0}`；`DEFAULT_LISTEN_PORT` 由 `18443` 改为 `9443`。— verify：`npx vue-tsc --noEmit` 0 错误
@@ -44,7 +42,6 @@
 - [x] 5.6 更新 `docs/tngui-ui-guide.md`：http_proxy 远端由单文本域名改为主机名+端口两字段、`dst_filters=[{domain,port}]`。— verify：描述与 spec 一致
 - [x] 5.7 `openspec validate tngui-reverse-proxy` 通过；前端 `npx vue-tsc --noEmit` + `npx vitest run` 绿。— verify：退出码 0
 
-
 ## 6. 反代转发 Host 带 dst 端口 + ohttp.tls 派生自域名前缀（扩展）
 
 - [x] 6.1 `tngui-core/src/config.rs::read_remote_host`：`http_proxy` 读取 `dst_filters[0]` 的 `domain` **与同一元素 `port`**（1..=65535 时拼接 `domain:port`，否则返回裸 `domain`）；`mapping` 分支不动；更新 doc 注释与既有数组读取断言为带端口形态。— verify：`cargo test -p tngui-core` 含 Host 端口用例绿
@@ -54,7 +51,6 @@
 - [x] 6.5 `frontend/src/components/EntryEditor.vue`：`ensureDstFilters` 兼容带 scheme 前缀 input；https 输入不改回写 dst_filters（前缀仅由 tls 字段派生直到序列化）；`defaultFields` 默认含 `https://` 前缀或占位提示。— verify：`npx vue-tsc --noEmit` 绿
 - [x] 6.6 `docs/tngui-ui-guide.md`：说明域名框前缀语义（https→tls）与"Host 会带端口"行为；密态推理 curl 示例注明上游对应关系。— verify：描述与 spec 一致
 - [x] 6.7 `openspec validate tngui-reverse-proxy` 通过；前端 `npx vue-tsc --noEmit`+`npx vitest run`；后端 `cargo fmt --check`+`cargo test -p tngui-core`；tng 实测 https 上游 Host 带端口推理成功（本地 dragon 大致同型）。— verify：退出码 0 且实测 200
-
 
 ## 7. send_inference 响应成帧兼容 + 非 JSON 错误摘要（扩展）
 

@@ -79,7 +79,7 @@ load_references() = acquire + parse，签名与行为不变
 ### 5. 三处时间语义分开表达
 
 | 字段 | 来源 | 用途 |
-|---|---|---|
+| --- | --- | --- |
 | `hops[].created_at` | EAR 在服务端建档时间 | 仅溯源，不参与排序 |
 | `report.generated_at` | `CompareOptions { timestamp: true }` | 报告自带生成时刻，随导出文件走 |
 | `started_at_epoch_ms` / `finished_at_epoch_ms` | 后端在点击与落库时刻取值 | 历史列表「对比时间」取 `finished_at`，前端按本地时区格式化 |

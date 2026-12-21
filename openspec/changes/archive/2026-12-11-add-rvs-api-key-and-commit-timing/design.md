@@ -70,7 +70,7 @@ commit():
 `build_command` 先 `env_clear()`，再按条件注入：
 
 | 变量 | 注入条件 |
-|---|---|
+| --- | --- |
 | `RUST_LOG` | 总是 |
 | `RATS_TEE_VERIFIER_URL` | `ra_required` |
 | `RVS_API_KEY` | `ra_required` 且值 trim 后非空 |

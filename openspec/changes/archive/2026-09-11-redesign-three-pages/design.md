@@ -14,7 +14,7 @@ tng-client (`../tng-client/`) 是 React 19 + antd v5 + Vite 的产品原型（47
 
 ### 1. 框架映射 React+antd → Vue 3+AntDV
 | tng-client | tngui 实现 |
-|---|---|
+| --- | --- |
 | React SFC 函数 `function X(...) { return <.../> }` | Vue 3 单文件 SFC `const props=defineProps<...>(); defineEmits`...+`<template>` |
 | React `useState` / `useMemo` / `useEffect` / `useRef` | Vue `ref` / `computed` / `onMounted`+`onBeforeUnmount` / `ref(null)` + `.value` |
 | antd v5 ConfigProvider theme | AntDV 4 `<a-config-provider :theme>`（已实现，token 染色已起作用） |
@@ -33,7 +33,7 @@ tng-client `styles.css` 的 ~60 个 `.class { ... }` 块直接**全量追加**�
 
 ### 3. Mock 数据 / 真实数据对照
 | tng-client Mock | tngui 真实数据 |
-|---|---|
+| --- | --- |
 | `gatewayInfo.version = '2.7.3'` | 取 `Cargo.toml workspace.package.version`（hardcode 或后端 `get_gateway_info`——本期 hardcode `0.2.0-dev`，TODO 后端接口） |
 | `gatewayInfo.localEndpoint = 'http://127.0.0.1:8080/v1'` | `computed(() => http://127.0.0.1:${inferencePort}/v1)` 从 `useTngConfig().model.add_ingress[0].proxy_listen.port` |
 | `gatewayInfo.listenAddress = '127.0.0.1:8080'` | 同上，去掉 `/v1` |
