@@ -1,0 +1,19 @@
+.git-blame-ignore-revs
+  s_2f32ff4e1b6707::t_60190210e1bd94 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8130794ce436c905897e1574d55e08d4d6cf2ca9",
+  "prompts": {},
+  "sessions": {
+    "s_2f32ff4e1b6707": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "7532f5f7-ed0c-45b3-8948-688113160d0f",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}

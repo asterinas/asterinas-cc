@@ -1,0 +1,318 @@
+src/commands/mod.rs
+  s_0a2f080a9ae49f::t_53336a91d7a3db 4
+frontend/src/composables/useAttestationReport.ts
+  s_0a2f080a9ae49f::t_8ebf3506fbae9f 1-72
+frontend/src/views/RemoteAttestationReportView.vue
+  s_0a2f080a9ae49f::t_1ea7c3180c45d9 22-24,26-29,33
+  s_0a2f080a9ae49f::t_f939eaceb6cb9d 2
+  s_0a2f080a9ae49f::t_8d232fd813c9b0 389-392,396-399
+  s_0a2f080a9ae49f::t_5ef7d66c741033 220-264,267-359
+  s_0a2f080a9ae49f::t_8efc3b4a7e5f37 426-434
+  s_0a2f080a9ae49f::t_bcc3e07f827236 9,11
+  s_0a2f080a9ae49f::t_78918c6e9d1c14 529
+  s_0a2f080a9ae49f::t_5be08f283c0ea1 79-80,85-88,91-95,98-108
+  s_0a2f080a9ae49f::t_bd5093948321ec 388,393-395,400
+  s_0a2f080a9ae49f::t_5afe7132d96ea8 117-120,126-138
+  s_0a2f080a9ae49f::t_ebb0186fad5f2c 500-504
+  s_0a2f080a9ae49f::t_4ecc173cee4450 763-833,835-857
+  s_0a2f080a9ae49f::t_a61f50a97f6e7a 1138-1189
+  s_0a2f080a9ae49f::t_c1d90f80e576dc 177-185
+  s_0a2f080a9ae49f::t_52255ae28ac946 265-266
+  s_0a2f080a9ae49f::t_871ae0edfc7efd 10
+  s_0a2f080a9ae49f::t_d63900bdcacff8 121-125
+  s_0a2f080a9ae49f::t_5bea074fa5b957 478
+  s_0a2f080a9ae49f::t_37e9bc19c4dcf8 25,34
+  s_0a2f080a9ae49f::t_0c04818ca31fd7 40
+  s_0a2f080a9ae49f::t_6ff97c983edb42 834
+  s_0a2f080a9ae49f::t_1f6392defcef42 485
+  s_0a2f080a9ae49f::t_adcf3aa500b379 550-573,586-619,623-644
+trace-recheck/Cargo.toml
+  s_0a2f080a9ae49f::t_e8191ad0c489eb 21
+frontend/src/views/Overview.component.test.ts
+  s_0a2f080a9ae49f::t_86a33963322bd4 63,89,93-94
+frontend/src/composables/useModelDiscovery.ts
+  s_0a2f080a9ae49f::t_3c215e04f25613 1-66
+openspec/specs/remote-attestation-report/spec.md
+  s_0a2f080a9ae49f::t_24fdb67ae5dc9b 8,11,63-77,143,155-164,264-417
+frontend/src/components/AttestationResultTree.vue
+  s_0a2f080a9ae49f::t_698c735f67f25d 221,223
+  s_0a2f080a9ae49f::t_393f081ffc1de6 20-21
+  s_0a2f080a9ae49f::t_c0c2db24137bbe 301-305,309-312,314-317,319-329
+  s_0a2f080a9ae49f::t_fc8abcd4c7890e 517-521
+  s_0a2f080a9ae49f::t_ea7089d003f40c 688-697
+  s_0a2f080a9ae49f::t_4ed91feaf4c692 7
+  s_0a2f080a9ae49f::t_55427fbe042905 220,222
+  s_0a2f080a9ae49f::t_fa767c87a271a3 150-152,163
+  s_0a2f080a9ae49f::t_ae9ab5e7b2d74e 149
+frontend/package.json
+  s_0a2f080a9ae49f::t_aca05041681290 4
+src/lib.rs
+  s_0a2f080a9ae49f::t_95ce30bc5ccbd1 119-124
+  s_0a2f080a9ae49f::t_41ebd96e72aaa7 125-127
+openspec/specs/ingress-state-home/spec.md
+  s_0a2f080a9ae49f::t_24fdb67ae5dc9b 20,39
+openspec/specs/trace-attestation-recheck/spec.md
+  s_0a2f080a9ae49f::t_24fdb67ae5dc9b 49,66-75,140,144,162-166,189-212
+trace-recheck/src/lib.rs
+  s_0a2f080a9ae49f::t_d13615e973f67e 46-48
+frontend/src/views/InferenceView.component.test.ts
+  s_0a2f080a9ae49f::t_558582c60056ce 30
+  s_0a2f080a9ae49f::t_089008f613e974 290-291
+frontend/src/tauri.ts
+  s_0a2f080a9ae49f::t_7cfdb095acd756 522-555,557-597
+  s_0a2f080a9ae49f::t_5bea074fa5b957 556
+src/commands/attestation_history.rs
+  s_0a2f080a9ae49f::t_05558342bf71f8 466
+  s_0a2f080a9ae49f::t_aee0b7b87e1596 472
+  s_0a2f080a9ae49f::t_827e611614a975 159-160,305-307,505-506,641,656-660,673-676,686-695
+  s_0a2f080a9ae49f::t_e08b5c3de8e934 359
+  s_0a2f080a9ae49f::t_bf6a7662799394 406-407,413,415-420,422-426
+  s_0a2f080a9ae49f::t_b08a39828d6584 433
+  s_0a2f080a9ae49f::t_f971fed59e0262 421
+  s_0a2f080a9ae49f::t_08a46c3056f37d 129-131
+  s_0a2f080a9ae49f::t_fbb0624331a38d 23,77-79,84,242,249-257,269-280,334,336-339,343,386,408-409,441,446-448,460,481,487,493-504,507-640,642-655,661-672,677-685,696-753
+  s_0a2f080a9ae49f::t_7eb48a278a8f06 220
+  s_0a2f080a9ae49f::t_e4436eb8844773 1-22,24-76,80-83,85-128,132-158,161-164,167,169-219,221-241,243-248,258-268,281-304,308-333,335,340-342,344-358,360-385,387-405,410-412,414,427-428,442-445,449-459,461-465,467-471,473-480,482-486,488-492,754
+  s_0a2f080a9ae49f::t_d31e46e65ef08a 165-166,168
+  s_0a2f080a9ae49f::t_10e7cae32d1d84 429-432,434-440
+frontend/src/views/InferenceView.vue
+  s_0a2f080a9ae49f::t_e84a123d6250d1 27
+  s_0a2f080a9ae49f::t_3db58b3da5eb5f 154,159-160,162-168
+openspec/specs/gui-shell/spec.md
+  s_0a2f080a9ae49f::t_24fdb67ae5dc9b 4,6,862,877
+src/commands/attestation.rs
+  s_0a2f080a9ae49f::t_95d9244e26286e 375,387-389,396,399-418
+  s_0a2f080a9ae49f::t_42c705c29cbc8e 107-110,112-115,117,122-125,127-139,151-153,157-158,316-328,330-363
+  s_0a2f080a9ae49f::t_2702a45cda1cb8 208-223
+  s_0a2f080a9ae49f::t_89747bf811074b 126
+  s_0a2f080a9ae49f::t_ec3e99c0ad0ece 6,11-12,19
+  s_0a2f080a9ae49f::t_23717de671469d 798,806-813,815-816,821-824,831-853,858-865,870-881,884-894
+  s_0a2f080a9ae49f::t_836ce2118f8424 140-150,154-156,159-179,184,194-202,207,224-315
+  s_0a2f080a9ae49f::t_6d868d9e4a273d 185-193
+  s_0a2f080a9ae49f::t_46034c95d8043f 329
+  s_0a2f080a9ae49f::t_f60a33b953de9f 455-474,480-482,486,492
+  s_0a2f080a9ae49f::t_00e872f96fb5b7 684-688,691-715
+  s_0a2f080a9ae49f::t_bb75b5763c5e57 116
+  s_0a2f080a9ae49f::t_827e611614a975 14-16,118-121,180-183,203-206,689-690,854-857,866-869,882-883,913-915,962
+  s_0a2f080a9ae49f::t_bbb80474cbfbe0 895,897-912,916-961,963-1006
+  s_0a2f080a9ae49f::t_540ea3b8579e4c 20,896
+frontend/src/views/RemoteAttestationReportView.component.test.ts
+  s_0a2f080a9ae49f::t_c1e5f697c94e05 248-249
+  s_0a2f080a9ae49f::t_ebbd2ba80e65eb 188,190,198,206-247
+  s_0a2f080a9ae49f::t_2c77c8390a039d 173-174
+  s_0a2f080a9ae49f::t_9c4118e1e551cd 168-169,172
+  s_0a2f080a9ae49f::t_e690d69766910a 23
+  s_0a2f080a9ae49f::t_ca32e182dcc7d9 199
+  s_0a2f080a9ae49f::t_af510518c3475b 475-525,527,530-539
+  s_0a2f080a9ae49f::t_fcb74299c18b8b 5-6
+  s_0a2f080a9ae49f::t_fd72d3eab2ab57 7
+  s_0a2f080a9ae49f::t_f69411d07a5e2b 145-163
+  s_0a2f080a9ae49f::t_d9bc80086b999b 250-251,540-590,593-693
+  s_0a2f080a9ae49f::t_409775bded5c44 170-171
+  s_0a2f080a9ae49f::t_69480a2b4e45f3 24-31
+  s_0a2f080a9ae49f::t_4b2b92f7ba8dac 528
+  s_0a2f080a9ae49f::t_5bea074fa5b957 526,529,591-592
+  s_0a2f080a9ae49f::t_ab8c51efe7e8eb 22
+  s_0a2f080a9ae49f::t_964859b8fbce52 252
+frontend/src/views/SettingsView.component.test.ts
+  s_0a2f080a9ae49f::t_15b9e15b84864b 481
+  s_0a2f080a9ae49f::t_1401196522c9ef 549-550,553-554
+frontend/src/components/AttestationResultTree.component.test.ts
+  s_0a2f080a9ae49f::t_74d1e02c2e6277 3
+  s_0a2f080a9ae49f::t_d4e5be4439ad50 5
+  s_0a2f080a9ae49f::t_7777e9f41455bb 496-508,510-513,524-549
+  s_0a2f080a9ae49f::t_006e61e39e3a93 79-83
+  s_0a2f080a9ae49f::t_5bea074fa5b957 509
+  s_0a2f080a9ae49f::t_315a6b26511ace 514-523
+frontend/src/views/SettingsView.vue
+  s_0a2f080a9ae49f::t_bf1c275ac29ab4 493
+  s_0a2f080a9ae49f::t_a28be86d1c4342 295
+trace-recheck/src/reference/mod.rs
+  s_0a2f080a9ae49f::t_e7487171f9a876 810-811
+  s_0a2f080a9ae49f::t_d021438a2adf4c 228-234,236-257
+  s_0a2f080a9ae49f::t_b17e49af4fea18 328-329,331,338-345
+  s_0a2f080a9ae49f::t_d9a3abe36e9b13 785-790,796-809,812-876,881-882
+  s_0a2f080a9ae49f::t_be65c0331814b4 160-173,176-178,182-184,187
+  s_0a2f080a9ae49f::t_e7912ca385a346 346,348-381
+  s_0a2f080a9ae49f::t_827e611614a975 791-795,877-880
+  s_0a2f080a9ae49f::t_7ce94e154eaba9 262-263
+  s_0a2f080a9ae49f::t_bec16ce64d1c4e 347
+docs/confidential-inference-ui-guide.md
+  s_0a2f080a9ae49f::t_7666d91402b468 72
+  s_0a2f080a9ae49f::t_f9bc67983649fd 153
+  s_0a2f080a9ae49f::t_69fcbf8f834d42 154-155
+  s_0a2f080a9ae49f::t_c33f5c6df2ad7c 230
+  s_0a2f080a9ae49f::t_4daf28ec103c1e 151,156-166,168
+  s_0a2f080a9ae49f::t_d2bacdcf2334f8 124-125
+  s_0a2f080a9ae49f::t_7314b6749520a4 152
+frontend/src/views/Overview.vue
+  s_0a2f080a9ae49f::t_d52ff2ba796c56 15
+Cargo.toml
+  s_0a2f080a9ae49f::t_b4c6620c055eaf 38-39
+frontend/src/traceTime.ts
+  s_0a2f080a9ae49f::t_5369669cfb31e3 1-25
+frontend/package-lock.json
+  s_0a2f080a9ae49f::t_06c13ec16cbcc5 3,9
+openspec/changes/archive/2026-12-14-attestation-history-evidence/.openspec.yaml
+  s_0a2f080a9ae49f::t_81b5cda254e979 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3d7ffa261747e56039fbde692ad5af2f62304667",
+  "prompts": {},
+  "sessions": {
+    "s_0a2f080a9ae49f": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "e35fca38-90c4-4d83-b551-ee3231c2e48b",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_006e61e39e3a93": 6,
+    "t_00e872f96fb5b7": 4,
+    "t_041eef1419b9d1": 4,
+    "t_05558342bf71f8": 4,
+    "t_089008f613e974": 5,
+    "t_08a46c3056f37d": 5,
+    "t_0c04818ca31fd7": 4,
+    "t_10e7cae32d1d84": 4,
+    "t_1401196522c9ef": 6,
+    "t_15b9e15b84864b": 6,
+    "t_17f58d82985de5": 2,
+    "t_1c3388e0b2b4b9": 6,
+    "t_1ea7c3180c45d9": 4,
+    "t_1f6392defcef42": 4,
+    "t_2166dfbdf50cbb": 4,
+    "t_2338749b1f8d3b": 6,
+    "t_23717de671469d": 4,
+    "t_24fdb67ae5dc9b": 9,
+    "t_25c7bd427aa48f": 3,
+    "t_2702a45cda1cb8": 4,
+    "t_315a6b26511ace": 7,
+    "t_37e9bc19c4dcf8": 4,
+    "t_3bc4db6e17f115": 7,
+    "t_3c215e04f25613": 5,
+    "t_3db58b3da5eb5f": 5,
+    "t_3e0bac219234cc": 6,
+    "t_409775bded5c44": 5,
+    "t_41ebd96e72aaa7": 4,
+    "t_42c705c29cbc8e": 4,
+    "t_44328a233fa02d": 4,
+    "t_46034c95d8043f": 5,
+    "t_4b2b92f7ba8dac": 6,
+    "t_4daf28ec103c1e": 5,
+    "t_4ecc173cee4450": 4,
+    "t_4ed91feaf4c692": 7,
+    "t_4f1126a502843a": 2,
+    "t_53336a91d7a3db": 4,
+    "t_5369669cfb31e3": 7,
+    "t_55427fbe042905": 7,
+    "t_558582c60056ce": 5,
+    "t_5afe7132d96ea8": 4,
+    "t_5da9052852a2e8": 4,
+    "t_5ef7d66c741033": 4,
+    "t_5f56898cd1c50d": 5,
+    "t_5f6f120fc76fa9": 6,
+    "t_66dd39b22634b2": 3,
+    "t_69480a2b4e45f3": 4,
+    "t_69fcbf8f834d42": 6,
+    "t_6d868d9e4a273d": 4,
+    "t_6ff97c983edb42": 6,
+    "t_74d1e02c2e6277": 6,
+    "t_7574a50202bc35": 7,
+    "t_759a8ba56ce1bc": 4,
+    "t_7666d91402b468": 5,
+    "t_7777e9f41455bb": 6,
+    "t_78918c6e9d1c14": 4,
+    "t_7ce94e154eaba9": 4,
+    "t_7cfdb095acd756": 4,
+    "t_7eb48a278a8f06": 5,
+    "t_827e611614a975": 5,
+    "t_836ce2118f8424": 4,
+    "t_86a33963322bd4": 6,
+    "t_88572fc0fa975c": 5,
+    "t_89747bf811074b": 4,
+    "t_8a576b92178490": 6,
+    "t_8c7bd01de9755f": 3,
+    "t_8ebf3506fbae9f": 4,
+    "t_8edff4a84d457a": 2,
+    "t_8efc3b4a7e5f37": 5,
+    "t_95ce30bc5ccbd1": 4,
+    "t_95d9244e26286e": 4,
+    "t_9c4118e1e551cd": 4,
+    "t_a0199579fdd6df": 6,
+    "t_a07a98dd8c7c9a": 3,
+    "t_a28be86d1c4342": 6,
+    "t_a61f50a97f6e7a": 4,
+    "t_a7b890c27765d6": 5,
+    "t_ab8c51efe7e8eb": 5,
+    "t_ad62e7ce578fa6": 4,
+    "t_adcf3aa500b379": 4,
+    "t_aee0b7b87e1596": 4,
+    "t_af44fdde21c41e": 6,
+    "t_af510518c3475b": 4,
+    "t_b06c11d2ecbd66": 6,
+    "t_b08a39828d6584": 5,
+    "t_b17e49af4fea18": 4,
+    "t_b2fb1dd2e85371": 6,
+    "t_b4c6620c055eaf": 4,
+    "t_b54d1958b2cb2e": 2,
+    "t_b9ced5c6736130": 2,
+    "t_ba0bed31fc908b": 4,
+    "t_bb75b5763c5e57": 4,
+    "t_bbb80474cbfbe0": 4,
+    "t_bcc3e07f827236": 7,
+    "t_bce53ac91b7ddd": 6,
+    "t_bd5093948321ec": 4,
+    "t_be65c0331814b4": 4,
+    "t_bf1c275ac29ab4": 6,
+    "t_bf6a7662799394": 4,
+    "t_c1d90f80e576dc": 4,
+    "t_c1e5f697c94e05": 5,
+    "t_c33f5c6df2ad7c": 6,
+    "t_c493f25eeac9cb": 4,
+    "t_c8e6cec1b3e7fa": 4,
+    "t_c94cfd27314451": 3,
+    "t_ce3673f34f46b0": 3,
+    "t_d021438a2adf4c": 4,
+    "t_d02d19ee52e04e": 2,
+    "t_d13615e973f67e": 4,
+    "t_d2bacdcf2334f8": 5,
+    "t_d31e46e65ef08a": 4,
+    "t_d46af68e8724d0": 2,
+    "t_d4caa98533951a": 3,
+    "t_d4e5be4439ad50": 7,
+    "t_d52ff2ba796c56": 6,
+    "t_d63900bdcacff8": 6,
+    "t_d7be4f04bba0a4": 6,
+    "t_d7cbce63d9b938": 5,
+    "t_d96f8ea5c7d34c": 7,
+    "t_d9a3abe36e9b13": 4,
+    "t_e08b5c3de8e934": 5,
+    "t_e4436eb8844773": 4,
+    "t_e690d69766910a": 5,
+    "t_e6c7c30182240f": 5,
+    "t_e7487171f9a876": 4,
+    "t_e7912ca385a346": 4,
+    "t_e8191ad0c489eb": 4,
+    "t_e84a123d6250d1": 5,
+    "t_e88831e7fb5a56": 6,
+    "t_ebb0186fad5f2c": 6,
+    "t_ebbd2ba80e65eb": 5,
+    "t_ec3e99c0ad0ece": 4,
+    "t_ef560b4f59a436": 6,
+    "t_f60a33b953de9f": 4,
+    "t_f69411d07a5e2b": 4,
+    "t_f971fed59e0262": 4,
+    "t_f9bc67983649fd": 7,
+    "t_fbb0624331a38d": 4,
+    "t_fc8abcd4c7890e": 6,
+    "t_fcb74299c18b8b": 7,
+    "t_fd72d3eab2ab57": 5,
+    "t_fe17e47aac94db": 6
+  }
+}

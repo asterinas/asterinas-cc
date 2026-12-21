@@ -1,0 +1,137 @@
+frontend/src/App.component.test.ts
+  s_42b316e9d7bf39::t_a532c189d57d03 30,56,101-102,184-222
+  s_42b316e9d7bf39::t_9a98cea178bd23 223
+frontend/src/components/EntryEditor.vue
+  s_42b316e9d7bf39::t_995c2262d1f1bb 7,35-46,168
+frontend/src/tauri.ts
+  s_42b316e9d7bf39::t_995c2262d1f1bb 203-207
+frontend/src/App.vue
+  s_42b316e9d7bf39::t_339e2a9b67c8a9 27,29,88-98,102-105,118,155
+  s_42b316e9d7bf39::t_7883374e3e4021 99-101
+src/commands/call_log.rs
+  s_42b316e9d7bf39::t_4e855bebdc4474 6
+frontend/src/composables/useAttestationComparison.ts
+  s_42b316e9d7bf39::t_ce3737c2793ad6 18,49,54
+frontend/src/views/RemoteAttestationReportView.vue
+  s_42b316e9d7bf39::t_ce3737c2793ad6 19-22,497-498
+  s_42b316e9d7bf39::t_adc78d933ac9db 229-231,234-242,693
+  s_42b316e9d7bf39::t_339e2a9b67c8a9 264-269
+  s_42b316e9d7bf39::t_e42daeaa5a73c9 18
+Cargo.toml
+  s_42b316e9d7bf39::t_56b0fe8fa5a799 13
+frontend/src/settingsLifecycle.test.ts
+  s_42b316e9d7bf39::t_90df1d747b9aec 49
+openspec/specs/gui-shell/spec.md
+  s_42b316e9d7bf39::t_4935684720ba2f 2377-2459
+frontend/src/views/RemoteAttestationReportView.component.test.ts
+  s_42b316e9d7bf39::t_adc78d933ac9db 505-516,519-540,542-543,553-559,561,563,565-568
+  s_42b316e9d7bf39::t_651df307f80e6f 12-16,346,358-381,824-830
+  s_42b316e9d7bf39::t_90df1d747b9aec 182-183,833-834
+  s_42b316e9d7bf39::t_a532c189d57d03 672-686
+  s_42b316e9d7bf39::t_4fbc660764f6f6 517-518,541,544-552,560,562,564
+frontend/src/views/SettingsView.component.test.ts
+  s_42b316e9d7bf39::t_bef1628a0987ed 581-583,729-767
+  s_42b316e9d7bf39::t_0fa79942892f6f 64,182,634-728
+frontend/src/composables/useAttestationSchedule.test.ts
+  s_42b316e9d7bf39::t_651df307f80e6f 10,139-140
+  s_42b316e9d7bf39::t_90df1d747b9aec 79-80
+frontend/src/composables/useCacheSaltConfig.ts
+  s_42b316e9d7bf39::t_ddb7e35d701ba9 2-3
+confidential-inference-core/src/config.rs
+  s_42b316e9d7bf39::t_339e2a9b67c8a9 526,566,1383-1391
+  s_42b316e9d7bf39::t_94c8474ff0eafb 524,567,1365-1382,1392-1394,1405-1412,1418-1423
+frontend/src/traceRecheckConfig.test.ts
+  s_42b316e9d7bf39::t_ce3737c2793ad6 26-43
+frontend/src/configmodel.ts
+  s_42b316e9d7bf39::t_90df1d747b9aec 182
+frontend/src/settingsCache.ts
+  s_42b316e9d7bf39::t_90df1d747b9aec 91-92
+openspec/specs/remote-attestation-report/spec.md
+  s_42b316e9d7bf39::t_4935684720ba2f 730-763
+src/lib.rs
+  s_42b316e9d7bf39::t_40cc9f622319a3 81
+src/commands/certificates.rs
+  s_42b316e9d7bf39::t_40cc9f622319a3 81-92
+confidential-inference-core/src/entry_ca.rs
+  s_42b316e9d7bf39::t_40cc9f622319a3 45,53-67,248-285
+  s_42b316e9d7bf39::t_db50bf43d17cc7 286
+frontend/src/views/CallLogView.vue
+  s_42b316e9d7bf39::t_4e855bebdc4474 326,339,371,387
+frontend/package.json
+  s_42b316e9d7bf39::t_56b0fe8fa5a799 4
+frontend/src/components/EntryEditor.component.test.ts
+  s_42b316e9d7bf39::t_a532c189d57d03 147,157,170-171,173-177
+  s_42b316e9d7bf39::t_0fa79942892f6f 1,18-19,44-48,141,143-146,148-156,158-169,178-199
+frontend/src/views/SettingsView.vue
+  s_42b316e9d7bf39::t_ddb7e35d701ba9 53-54
+  s_42b316e9d7bf39::t_90df1d747b9aec 326,356
+  s_42b316e9d7bf39::t_995c2262d1f1bb 24,312-323,325,332,355,362
+Cargo.lock
+  s_42b316e9d7bf39::t_811c8fe32bcc44 503,594,608,617,639,3133
+frontend/package-lock.json
+  s_42b316e9d7bf39::t_5d6d9c77a9a0d6 3,9
+openspec/changes/archive/2026-12-21-fix-settings-config-alignment/.openspec.yaml
+  s_64b595137a56a9::t_46bcfea2dcdb0f 1-2
+openspec/changes/archive/2026-12-21-fix-settings-config-alignment/design.md
+  s_42b316e9d7bf39::t_ff6bb9838525fc 1-95
+openspec/changes/archive/2026-12-21-fix-settings-config-alignment/proposal.md
+  s_42b316e9d7bf39::t_4c4360c4803a40 1-35
+openspec/changes/archive/2026-12-21-fix-settings-config-alignment/specs/gui-shell/spec.md
+  s_e0d1a2e753d187::t_6eca4dbff5acc0 1-86
+openspec/changes/archive/2026-12-21-fix-settings-config-alignment/specs/remote-attestation-report/spec.md
+  s_e0d1a2e753d187::t_ef3dd899f8c4fc 1-37
+openspec/changes/archive/2026-12-21-fix-settings-config-alignment/tasks.md
+  s_42b316e9d7bf39::t_6b59fa4ccb9867 1-42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "0f3b7b7311f89850abca0d141d5d6023f65edb20",
+  "prompts": {},
+  "sessions": {
+    "s_42b316e9d7bf39": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "976759db-9872-4079-882c-b9baf05635fa",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1214"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    },
+    "s_64b595137a56a9": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "ee8eea0a-fd35-4faf-98c1-770f6e076806",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1214"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    },
+    "s_e0d1a2e753d187": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "7d23c553-0548-4d03-a199-519b7850c886",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1214"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_2f06799d133280": 8,
+    "t_339e2a9b67c8a9": 11,
+    "t_351a89cade9209": 8,
+    "t_40cc9f622319a3": 8,
+    "t_4935684720ba2f": 13,
+    "t_4e855bebdc4474": 7,
+    "t_540d8cdcb28227": 8,
+    "t_56b0fe8fa5a799": 10,
+    "t_5df05835859652": 7,
+    "t_8dd8fc3fc0d374": 7,
+    "t_90df1d747b9aec": 8,
+    "t_94c8474ff0eafb": 8,
+    "t_995c2262d1f1bb": 8,
+    "t_9e8a20ef7b0675": 7,
+    "t_a532c189d57d03": 12,
+    "t_c6eef59d11b60a": 9,
+    "t_ce3737c2793ad6": 8,
+    "t_ff9c665bb872ad": 8
+  }
+}

@@ -1,0 +1,85 @@
+confidential-inference-core/src/call_observer.rs
+  s_2f32ff4e1b6707::t_66b0b286d4e630 357-359
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 360-368,371-381,385-405,410-411
+src/resources.rs
+  s_2f32ff4e1b6707::t_b75d31b7f0c0d5 1-120
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 121
+src/commands/certificates.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 120
+  s_2f32ff4e1b6707::t_d93800c2553ed0 1-119
+src/commands/mod.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 8
+  s_2f32ff4e1b6707::t_c8228c37ea8684 1-7
+src/state.rs
+  s_2f32ff4e1b6707::t_f6d1d791c962d8 1-69,71-145
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 70,146
+confidential-inference-core/src/proxy.rs
+  s_2f32ff4e1b6707::t_17d36fa05f5783 12
+  s_2f32ff4e1b6707::t_9d7cef8bd511ed 597-598
+  s_2f32ff4e1b6707::t_2176eb6c855b99 490,492
+  s_2f32ff4e1b6707::t_b857992cd3fbdc 234
+  s_2f32ff4e1b6707::t_729ef7811c5ca1 246-251
+  s_2f32ff4e1b6707::t_52bcc45a0c296a 411,415
+  s_2f32ff4e1b6707::t_12e5afab52d7aa 642,644-649
+  s_2f32ff4e1b6707::t_5a86c85fa84ac3 378-401,406
+  s_2f32ff4e1b6707::t_069da200c0ad39 263,268
+  s_2f32ff4e1b6707::t_5b32ccbb3234ab 586-587,589
+  s_2f32ff4e1b6707::t_85b35720922026 672
+  s_2f32ff4e1b6707::t_b050e67d124203 1791-1935
+  s_2f32ff4e1b6707::t_73b6780e5ae8b8 193-200,205-213
+  s_2f32ff4e1b6707::t_6fdfb7bd04f467 1936-1942
+  s_2f32ff4e1b6707::t_a15e21276774b4 192
+  s_2f32ff4e1b6707::t_1c1cf2481066bf 407-410
+confidential-inference-core/src/certificates.rs
+  s_2f32ff4e1b6707::t_6e1f2682b9c6a4 328,331-334,339,342-345
+tests/agent_log_group.rs
+  s_2f32ff4e1b6707::t_d311111fd24736 107
+src/commands/settings.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 284
+  s_2f32ff4e1b6707::t_96104424cf2cf6 1-283
+src/lib.rs
+  s_2f32ff4e1b6707::t_fb6a77e07902f1 3,14-18,23,25,27-28,30-32,34,68-100
+openspec/specs/gui-shell/spec.md
+  s_2f32ff4e1b6707::t_627517cda088a7 2027-2045
+src/test_support.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 14
+  s_2f32ff4e1b6707::t_a5967956359a9a 1-13
+src/commands/cache_salt.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 130
+  s_2f32ff4e1b6707::t_f407042bd6707b 1-129
+rust-toolchain.toml
+  s_2f32ff4e1b6707::t_c1f7a45d205e8f 1-3
+confidential-inference-core/src/call_log.rs
+  s_2f32ff4e1b6707::t_7824f592f34d69 399
+.github/workflows/ci.yaml
+  s_2f32ff4e1b6707::t_36ca6947be392e 56,61-62,64-65
+src/commands/lifecycle.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 187,210
+  s_2f32ff4e1b6707::t_814316ea3ddbeb 1-186,188-209
+src/commands/inference.rs
+  s_2f32ff4e1b6707::t_240ababefc89fc 1-6,8-120,122-437,439-820
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 7,821
+  s_2f32ff4e1b6707::t_bd7de6cd06f34a 121
+  s_2f32ff4e1b6707::t_5fa31fede3db1c 438
+src/commands/call_log.rs
+  s_2f32ff4e1b6707::t_9ed50c4688c33c 68
+  s_2f32ff4e1b6707::t_b2d7b8b5e4bcae 1-67
+openspec/changes/archive/2026-12-04-backend-runtime-hardening/.openspec.yaml
+  s_2f32ff4e1b6707::t_7f0a05aeec1eeb 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0c1e8ff25b87f134bd9b69ebb1466594b0dba8c4",
+  "prompts": {},
+  "sessions": {
+    "s_2f32ff4e1b6707": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "7532f5f7-ed0c-45b3-8948-688113160d0f",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}

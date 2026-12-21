@@ -1,0 +1,47 @@
+openspec/changes/archive/2026-08-24-add-colocated-tng-and-ci/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 49
+openspec/changes/archive/2026-12-14-attestation-history-evidence/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 82
+README.md
+  s_42b316e9d7bf39::t_46fd6ae1004eaa 124
+openspec/changes/archive/2026-09-11-redesign-three-pages/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 17,36
+docs/confidential-inference-ui-guide.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 19,136,197,219,231
+openspec/changes/archive/2026-09-11-add-tailwind-design-system/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 39
+openspec/changes/archive/2026-12-13-restructure-attestation-report-view/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 12,59
+openspec/changes/archive/2026-12-11-add-rvs-api-key-and-commit-timing/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 73
+openspec/changes/archive/2026-09-15-tngui-reverse-proxy/design.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 84
+docs/codespace-testing.md
+  s_42b316e9d7bf39::t_71ced8fea6bddb 19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.0",
+  "base_commit_sha": "c6750e33872c7c260e8cfb6cb4a85a9ee4124b66",
+  "prompts": {},
+  "sessions": {
+    "s_42b316e9d7bf39": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "976759db-9872-4079-882c-b9baf05635fa",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1214"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_46fd6ae1004eaa": 5,
+    "t_71ced8fea6bddb": 5,
+    "t_88b8c55bc924df": 3,
+    "t_9546dc01073b84": 3,
+    "t_b791a85b9d0379": 3,
+    "t_d568a273eb4529": 3,
+    "t_e8010ca3ca8153": 3,
+    "t_f7acf0901ba1e2": 3
+  }
+}

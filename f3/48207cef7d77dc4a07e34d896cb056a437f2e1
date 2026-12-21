@@ -1,0 +1,184 @@
+frontend/src/components/AttestationResultTree.component.test.ts
+  s_2368dd7272937d::t_d8780b0c191ab1 1-138,142-170,177-184,188-214,217-277,279-300,338-358,361-374
+  s_2368dd7272937d::t_4029b419dd8a65 139-141,171-176,359-360
+  s_2368dd7272937d::t_e87cf5c213ca0b 185-186
+  s_2368dd7272937d::t_ca8ce90aa7e364 187
+  s_2368dd7272937d::t_cd6a20424cc8dd 215-216
+  s_2368dd7272937d::t_9bbcb35efecbc3 278
+  s_2368dd7272937d::t_609863e592c198 301-337
+trace-recheck/tests/real_chain.rs
+  s_2368dd7272937d::t_416e9978c3cf4a 1-2,5-15,19-56,58-59,61-84,86,93-98,100-101
+  s_2368dd7272937d::t_722abe858b7ff3 3-4,16,18,57,60,85,87-92,99
+  s_2368dd7272937d::t_c6391c5968fe00 17
+trace-recheck/src/reference/mod.rs
+  s_2368dd7272937d::t_871e203aa12b61 106
+  s_2368dd7272937d::t_a003039e28cb6e 79-105,107-113
+  s_2368dd7272937d::t_cf8bc392165956 467-551
+frontend/src/tauri.ts
+  s_2368dd7272937d::t_068913635ae8d2 435
+frontend/src/components/AttestationResultTree.vue
+  s_2368dd7272937d::t_4029b419dd8a65 305-307
+  s_2368dd7272937d::t_d2be5d245ca8a8 455-456,460,463-473
+  s_2368dd7272937d::t_93e36943afe11f 86-99
+  s_2368dd7272937d::t_1a8115207e37c9 1-85,100-205,216-221,223-304,308-454,457-459,461-462,474-706
+  s_2368dd7272937d::t_3df07d0b0505ae 206-215,222
+trace-recheck/src/compare.rs
+  s_2368dd7272937d::t_126a61391c38b5 211-227
+  s_2368dd7272937d::t_891fe8efe08d0e 296
+  s_2368dd7272937d::t_123c90e07f4dc1 313
+  s_2368dd7272937d::t_75354db4f9e5b8 992-994,1005-1006
+  s_2368dd7272937d::t_2e4100d65a003d 14
+  s_2368dd7272937d::t_33d8d84ab927db 69-72,74
+  s_2368dd7272937d::t_0e166177add146 94-104
+  s_2368dd7272937d::t_28e289d5020a43 241
+  s_2368dd7272937d::t_6f2a13bf46dc64 394,398-448
+  s_2368dd7272937d::t_810a79d6030783 953-991,999-1004,1007-1032,1040-1081,1089-1094,1100-1111,1119-1135,1143-1172,1175-1197,1202-1203
+  s_2368dd7272937d::t_c6391c5968fe00 995-998,1033-1039,1082-1088,1095-1099,1112-1118,1136-1142,1173-1174,1198-1201
+  s_2368dd7272937d::t_9a5a11f57d607f 449-450
+docs/confidential-inference-ui-guide.md
+  s_2368dd7272937d::t_db1facb2608457 122,124-128
+  s_2368dd7272937d::t_622bfc78d187fc 139-140
+  s_2368dd7272937d::t_57e665357e6f2c 149
+openspec/specs/remote-attestation-report/spec.md
+  s_2368dd7272937d::t_67d4979ee9cb58 10,27-36,53,58,70-89,117-187
+confidential-inference-core/tests/model_discovery_contract.rs
+  s_2368dd7272937d::t_d697eee2b021f4 80
+frontend/src/views/RemoteAttestationReportView.component.test.ts
+  s_2368dd7272937d::t_dd255408601807 255,290-296
+  s_2368dd7272937d::t_ded91f9dcd6880 238,244-251
+trace-recheck/src/reference/corim.rs
+  s_2368dd7272937d::t_80cb65e161e615 3
+  s_2368dd7272937d::t_53327521169e79 19-20
+  s_2368dd7272937d::t_8eb4d8fb3d1af1 559-564,568-570
+  s_2368dd7272937d::t_bbcb2edec005c2 876-910
+  s_2368dd7272937d::t_4575b2b0ae8cb6 438-450
+  s_2368dd7272937d::t_90a44901294e01 571-572
+trace-recheck/src/report.rs
+  s_2368dd7272937d::t_f4bc0187bfd3a3 62-63
+  s_2368dd7272937d::t_df3cea774d3e4e 14,20-21,26,35,46
+  s_2368dd7272937d::t_4533d5fd9ab030 402-415
+frontend/src/attestationGroups.ts
+  s_2368dd7272937d::t_e7f99c4398d309 1-11,13-93,95-98,100-101,103-226,228-229,234-240,242-249,252-266,268-292,297-362,368-421
+  s_2368dd7272937d::t_ab881d1420d3ef 12
+  s_2368dd7272937d::t_4029b419dd8a65 94,230-233,250-251,293-296,363-367
+  s_2368dd7272937d::t_556f0b01a9015c 99,102
+  s_2368dd7272937d::t_f256269177ea9e 227
+  s_2368dd7272937d::t_7d475ff97b6680 241
+  s_2368dd7272937d::t_f3504bf94bb856 267
+frontend/src/views/RemoteAttestationReportView.vue
+  s_2368dd7272937d::t_d0e445568b37f8 279
+  s_2368dd7272937d::t_dd52973fb1cfee 666-667
+  s_2368dd7272937d::t_ac2571d174a721 4-5
+  s_2368dd7272937d::t_8802720236cf62 52
+  s_2368dd7272937d::t_a07d55952cd634 280
+trace-recheck/src/ear.rs
+  s_2368dd7272937d::t_58e77469247872 118-128
+  s_2368dd7272937d::t_b2f5b8399d2649 372,447-478
+  s_2368dd7272937d::t_6667b1f4965765 267-299
+  s_2368dd7272937d::t_0b93a7d1b77620 373-446
+frontend/src/attestationGroups.test.ts
+  s_2368dd7272937d::t_a23cbd6d62c3ff 1-188,191-240,242-316,323-406
+  s_2368dd7272937d::t_4029b419dd8a65 189-190,317-322
+  s_2368dd7272937d::t_202f01d6961e21 241
+frontend/src/assets/theme.css
+  s_2368dd7272937d::t_a3364c6e626447 135-155
+openspec/changes/archive/2026-12-13-restructure-attestation-report-view/.openspec.yaml
+  s_2368dd7272937d::t_2b0416c9577d09 1-2
+openspec/changes/archive/2026-12-13-restructure-attestation-report-view/tasks.md
+  s_2368dd7272937d::t_d5e1269fc36394 1-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f348207cef7d77dc4a07e34d896cb056a437f2e1",
+  "prompts": {},
+  "sessions": {
+    "s_2368dd7272937d": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "831c5166-3860-409c-b1ff-d24b4cef2e75",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0386b6c87a357b": 5,
+    "t_0b93a7d1b77620": 5,
+    "t_0c7e7a3b3e63f4": 5,
+    "t_0e166177add146": 5,
+    "t_123c90e07f4dc1": 5,
+    "t_126a61391c38b5": 5,
+    "t_1a8115207e37c9": 5,
+    "t_202f01d6961e21": 7,
+    "t_216a46210c36bc": 2,
+    "t_28e289d5020a43": 5,
+    "t_2e4100d65a003d": 5,
+    "t_31333f1d8c2475": 2,
+    "t_33384495f9b1ba": 5,
+    "t_33d8d84ab927db": 5,
+    "t_3768f8b6b5075e": 7,
+    "t_3c44461830b1fd": 3,
+    "t_3df07d0b0505ae": 7,
+    "t_416e9978c3cf4a": 5,
+    "t_4533d5fd9ab030": 5,
+    "t_4575b2b0ae8cb6": 5,
+    "t_4ad5ed82770b71": 3,
+    "t_4eb86020601205": 2,
+    "t_53327521169e79": 5,
+    "t_57e665357e6f2c": 5,
+    "t_58e77469247872": 5,
+    "t_5a170a17b8b35a": 4,
+    "t_609863e592c198": 7,
+    "t_612d889a64faca": 5,
+    "t_622bfc78d187fc": 5,
+    "t_6667b1f4965765": 5,
+    "t_67d4979ee9cb58": 10,
+    "t_6891878488ef66": 2,
+    "t_6c8b87d804a690": 3,
+    "t_6f2a13bf46dc64": 5,
+    "t_71f52ea003a8d7": 2,
+    "t_722abe858b7ff3": 5,
+    "t_75354db4f9e5b8": 5,
+    "t_7d475ff97b6680": 7,
+    "t_7e69375fc88e72": 7,
+    "t_809d214ca8d6ed": 2,
+    "t_80cb65e161e615": 5,
+    "t_810a79d6030783": 5,
+    "t_84be2a9f71a60f": 9,
+    "t_871e203aa12b61": 9,
+    "t_891fe8efe08d0e": 5,
+    "t_8eb4d8fb3d1af1": 5,
+    "t_93e36943afe11f": 7,
+    "t_980803280bb974": 3,
+    "t_9bbcb35efecbc3": 7,
+    "t_9c6aba34a8fa36": 3,
+    "t_9e018c8dec12b5": 5,
+    "t_a003039e28cb6e": 5,
+    "t_a297c73cdaaaec": 2,
+    "t_a673997ed29aa1": 5,
+    "t_aabb237f91837e": 2,
+    "t_aaee902526e674": 3,
+    "t_ac2571d174a721": 5,
+    "t_ade2b1481ad68b": 5,
+    "t_b2f5b8399d2649": 5,
+    "t_b9184c3a5029f0": 5,
+    "t_bbcb2edec005c2": 5,
+    "t_c0701b70637b10": 2,
+    "t_c575780433dd60": 6,
+    "t_c6391c5968fe00": 9,
+    "t_c7351050607485": 7,
+    "t_c74265e1819739": 5,
+    "t_cf8bc392165956": 5,
+    "t_d0e445568b37f8": 5,
+    "t_d2be5d245ca8a8": 7,
+    "t_d697eee2b021f4": 9,
+    "t_db03dc445da9c6": 3,
+    "t_db1facb2608457": 5,
+    "t_dda665fa9e0944": 4,
+    "t_df3cea774d3e4e": 5,
+    "t_e1ce2e1b59bf58": 5,
+    "t_f4bc0187bfd3a3": 5,
+    "t_f9aa60b2b39b80": 5
+  }
+}

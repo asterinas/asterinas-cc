@@ -1,0 +1,27 @@
+confidential-inference-core/src/entry_ca.rs
+  s_b585280296af54::t_ef80a9d693eac9 87-96,100-102
+  s_b585280296af54::t_9b2831a22854e6 128
+  s_b585280296af54::t_1fc9bb98590642 7
+  s_b585280296af54::t_8182c827631c50 183-194
+  s_b585280296af54::t_a17412ff009ef5 180-182
+confidential-inference-core/Cargo.toml
+  s_b585280296af54::t_ef4b09908fc562 17-19
+Cargo.lock
+  s_b585280296af54::t_7bfbcc4e5255f5 644-645
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9ad2613199a4bd88f57684d6ac00f4fb4e36afdd",
+  "prompts": {},
+  "sessions": {
+    "s_b585280296af54": {
+      "agent_id": {
+        "tool": "codefuse",
+        "id": "57a28290-ca65-4671-b39a-539693448142",
+        "model": "codefuse_official_channel/DeepSeek-V4.1-Flash-1017"
+      },
+      "human_author": "YuanPing <yangderui.ydr@antgroup.com>"
+    }
+  }
+}
