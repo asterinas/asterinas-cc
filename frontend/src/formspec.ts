@@ -73,20 +73,6 @@ export interface RuleEndpoint {
   /** mapping 远端为必填端口；编辑中可为空，启动前须校验。 */
   port: number | null;
 }
-export interface MappingRule {
-  in: RuleEndpoint;
-  out: RuleEndpoint;
-}
-export interface ProxyListen {
-  host: string;
-  port: number;
-}
-export interface DstFilters {
-  domain: string;
-  /** 可选端口：留空/null 表示不限定目标端口。 */
-  port: number | null;
-}
-
 /** 一条 ingress 条目的模型。fields 为各模式的嵌套字段；`no_ra` 是唯一远程证明配置控件；
  * `outward` 为 客户端 反代对外绑定（客户端 侧、不进 tng 配置）；
  * `tls` 仅 http_proxy 使用——由域名框的 `https://` 前缀派生

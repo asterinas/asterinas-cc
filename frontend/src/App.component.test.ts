@@ -27,6 +27,7 @@ const tauriMocks = vi.hoisted(() => ({
   flushSettingsCache: vi.fn(),
   configureCacheSalt: vi.fn(),
   traceHistoryLatestScheduled: vi.fn(),
+  removeEntryCa: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -52,6 +53,7 @@ vi.mock("./tauri", () => ({
   flushSettingsCache: tauriMocks.flushSettingsCache,
   configureCacheSalt: tauriMocks.configureCacheSalt,
   traceHistoryLatestScheduled: tauriMocks.traceHistoryLatestScheduled,
+  removeEntryCa: tauriMocks.removeEntryCa,
 }));
 
 const globalStubs = {
@@ -96,6 +98,8 @@ beforeEach(() => {
   tauriMocks.configureCacheSalt.mockResolvedValue(undefined);
   tauriMocks.traceHistoryLatestScheduled.mockReset();
   tauriMocks.traceHistoryLatestScheduled.mockResolvedValue(null);
+  tauriMocks.removeEntryCa.mockReset();
+  tauriMocks.removeEntryCa.mockResolvedValue(undefined);
   resetSettingsCommitSuspension();
   // Shared state is a module-level singleton: restore the baseline before each case
   // so dirty state cannot leak.
@@ -174,6 +178,46 @@ describe("设置提交时机", () => {
       rvsUrl: expect.any(String),
       rvsApiKey: "adm-key",
     });
+    wrapper.unmount();
+  });
+
+  it("统一提交成功落盘后清理不再匹配入口 origin 的 CA 引用与受管文件", async () => {
+    const wrapper = await mountApp();
+    const model = useTngConfig().model;
+    const staleId = "d".repeat(64);
+    model.value.ingress.entryCa = {
+      id: staleId,
+      name: "old-entry.crt",
+      origin: "https://old.example.com:443",
+    };
+
+    const onFocusChanged = windowMocks.onFocusChanged.mock.calls[0][0];
+    onFocusChanged({ payload: false });
+    await flushPromises();
+
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    expect(model.value.ingress.entryCa).toBeUndefined();
+    expect(tauriMocks.removeEntryCa).toHaveBeenCalledWith(staleId);
+    wrapper.unmount();
+  });
+
+  it("统一提交时保留与当前入口 origin 匹配的 CA 引用", async () => {
+    const wrapper = await mountApp();
+    const model = useTngConfig().model;
+    const ca = {
+      id: "e".repeat(64),
+      name: "entry.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    model.value.ingress.entryCa = ca;
+
+    const onFocusChanged = windowMocks.onFocusChanged.mock.calls[0][0];
+    onFocusChanged({ payload: false });
+    await flushPromises();
+
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    expect(model.value.ingress.entryCa).toEqual(ca);
+    expect(tauriMocks.removeEntryCa).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 

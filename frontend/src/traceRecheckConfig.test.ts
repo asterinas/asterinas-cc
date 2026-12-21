@@ -19,20 +19,28 @@ describe("restoredTraceRecheck", () => {
       infravsApiKey: "key",
       referenceMode: "rvs",
       bundlePath: "",
-      tenantId: "tenant",
-      acceptAnyCert: false,
     };
     expect(restoredTraceRecheck(cached)).toEqual(cached);
   });
 
-  it("defaults to accepting any certificate when the cached flag is missing or invalid", () => {
-    expect(restoredTraceRecheck({}).acceptAnyCert).toBe(true);
-    expect(restoredTraceRecheck({ acceptAnyCert: "yes" }).acceptAnyCert).toBe(true);
-    expect(restoredTraceRecheck({ acceptAnyCert: false }).acceptAnyCert).toBe(false);
-  });
-
-  it("restores the default tenant when the cached value is blank", () => {
-    expect(restoredTraceRecheck({ tenantId: "  " }).tenantId).toBe(DEFAULT_TENANT_ID);
+  it("ignores legacy certificate and tenant fields from older caches", () => {
+    const restored = restoredTraceRecheck({
+      infravsUrl: "http://infravs:3893",
+      infravsApiKey: "key",
+      referenceMode: "rvs",
+      bundlePath: "",
+      tenantId: "tenant",
+      acceptAnyCert: false,
+    });
+    expect(restored).toEqual({
+      infravsUrl: "http://infravs:3893",
+      infravsApiKey: "key",
+      referenceMode: "rvs",
+      bundlePath: "",
+    });
+    expect(restored).not.toHaveProperty("tenantId");
+    expect(restored).not.toHaveProperty("acceptAnyCert");
+    expect(DEFAULT_TENANT_ID).toBe("00000000-0000-0000-0000-000000000002");
   });
 });
 

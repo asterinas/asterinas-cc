@@ -19,7 +19,6 @@ export function useTngConfig() {
     rvsApiKey,
     isDirty,
     initialize,
-    initializeRvsUrl,
     initializeRvsApiKey,
     currentRvsUrl,
     currentRvsApiKey,
@@ -40,12 +39,6 @@ function isDirty(): boolean {
 /** Used by bootstrap: restores the model and resets the last-committed baseline. */
 function initialize(next: ConfigModel): void {
   model.value = next;
-  markSaved();
-}
-
-/** 独立恢复缓存中的 RVS 地址，避免有效缓存值被默认值覆盖。 */
-function initializeRvsUrl(next: string): void {
-  model.value.rvsUrl = next;
   markSaved();
 }
 

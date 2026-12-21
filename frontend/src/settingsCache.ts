@@ -87,9 +87,9 @@ export function parseSettingsCache(payload: unknown): SettingsState {
 
   const cachedTng = envelope.tng;
   const configJson = typeof cachedTng?.configJson === "string" ? cachedTng.configJson : "";
-  const parsedConfig = configJson ? parse(configJson) : { error: "missing" };
-  const apiKey = typeof cachedTng?.apiKey === "string" ? cachedTng.apiKey : "";
   const rvsUrl = restoredRvsUrl(cachedTng?.rvsUrl);
+  const parsedConfig = configJson ? parse(configJson, rvsUrl) : { error: "missing" };
+  const apiKey = typeof cachedTng?.apiKey === "string" ? cachedTng.apiKey : "";
   const rvsApiKey = restoredRvsApiKey(cachedTng?.rvsApiKey);
   // 盐配置独立回落：非法字段不影响 apiKey 与 TNG 配置的恢复。
   const cacheSalt = restoredCacheSalt(cachedTng?.cacheSalt);
@@ -105,7 +105,6 @@ export function parseSettingsCache(payload: unknown): SettingsState {
     return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck, attestationSchedule };
   }
   const config = parsedConfig.model!;
-  config.rvsUrl = rvsUrl;
   return { config, apiKey, rvsUrl, rvsApiKey, cacheSalt, traceRecheck, attestationSchedule };
 }
 

@@ -78,6 +78,18 @@ pub(crate) async fn import_entry_ca(
     .map_err(|e| format!("导入入口 CA 失败: {e}"))?
 }
 
+/// 删除不再被引用的受管入口 CA 文件；文件不存在视为成功。
+#[tauri::command]
+pub(crate) async fn remove_entry_ca(app: AppHandle, id: String) -> Result<(), String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取 app_data_dir 失败: {e}"))?;
+    tauri::async_runtime::spawn_blocking(move || entry_ca::remove_entry_ca(&dir, &id))
+        .await
+        .map_err(|e| format!("删除入口 CA 失败: {e}"))?
+}
+
 #[tauri::command]
 pub(crate) async fn inspect_certificate_file(
     name: String,

@@ -72,8 +72,6 @@ describe("settings cache parsing", () => {
       infravsApiKey: "infravs-key",
       referenceMode: "rvs",
       bundlePath: "/tmp/bundle.tar.gz",
-      tenantId: "tenant",
-      acceptAnyCert: false,
     });
   });
 

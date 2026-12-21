@@ -323,8 +323,7 @@ button:disabled {
   font-size: 11px;
 }
 
-.secondary,
-.pagination button {
+.secondary {
   border: 1px solid #dbe6f3;
   border-radius: 6px;
   background: #fff;
@@ -337,8 +336,7 @@ button:disabled {
   padding: 5px 8px;
 }
 
-.secondary:hover,
-.pagination button:hover:not(:disabled) {
+.secondary:hover {
   border-color: #8bb9f4;
   color: #1677ff;
   background: #f7fbff;
@@ -370,9 +368,7 @@ select:focus-visible {
   font-size: 11px;
 }
 
-.filters select,
-.list-tools input,
-.list-tools select {
+.filters select {
   min-width: 0;
   max-width: 100%;
   height: 27px;
@@ -388,8 +384,7 @@ select:focus-visible {
   max-width: 220px;
 }
 
-.filters select,
-.list-tools select {
+.filters select {
   appearance: none;
   padding-right: 23px;
   background-image:
@@ -490,19 +485,6 @@ select:focus-visible {
   min-height: 0;
   overflow: auto;
   padding: 15px 19px;
-}
-
-.metric-reasons {
-  margin: 12px 0 0;
-  display: grid;
-  gap: 7px;
-  color: #455f78;
-}
-
-.metric-reasons > div {
-  display: grid;
-  grid-template-columns: 11.5em minmax(0, 1fr);
-  gap: 2px 12px;
 }
 
 .definitions dl {

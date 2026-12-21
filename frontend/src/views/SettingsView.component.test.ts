@@ -61,6 +61,7 @@ const tauriMocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
   getOutput: vi.fn(),
   importConfig: vi.fn(),
+  removeEntryCa: vi.fn(),
   pickExportPath: vi.fn(),
   pickImportPath: vi.fn(),
   pickLogPath: vi.fn(),
@@ -178,6 +179,7 @@ beforeEach(() => {
   tauriMocks.saveCallLogCleanupSettings.mockResolvedValue(undefined);
   tauriMocks.getStatus.mockResolvedValue(statusReport);
   tauriMocks.getOutput.mockResolvedValue([]);
+  tauriMocks.removeEntryCa.mockResolvedValue(undefined);
   tauriMocks.configureCacheSalt.mockResolvedValue(undefined);
   tauriMocks.setCacheSaltValue.mockResolvedValue(undefined);
   tauriMocks.currentCacheSalt.mockResolvedValue(null);
@@ -576,8 +578,10 @@ describe("SettingsView TNG 配置布局与默认值", () => {
   });
 
   it("锁定时导入多条 ingress 仅保留第一条，并忽略文件中的 RVS 地址", async () => {
+    const before = "https://current-rvs.example.com:8443";
+    model.value.rvsUrl = before;
+    markSaved();
     const wrapper = await mountView();
-    const before = model.value.rvsUrl;
     const importedJson = JSON.stringify({
       client_rvs_url: "https://private-rvs.example.com:8443",
       add_ingress: [
@@ -625,6 +629,140 @@ describe("SettingsView TNG 配置布局与默认值", () => {
       "ant-switch-checked",
     );
     expect(wrapper.getComponent(Select).props("disabled")).toBe(true);
+    wrapper.unmount();
+  });
+
+  it("导入 JSON 丢弃旧入口 CA 引用时清理受管文件", async () => {
+    const oldId = "d".repeat(64);
+    model.value.ingress.entryCa = {
+      id: oldId,
+      name: "old.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    markSaved();
+    const wrapper = await mountView();
+    tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
+    tauriMocks.importConfig.mockResolvedValue(serialize(defaultModel()));
+
+    await buttonByText(wrapper, "导入 JSON")!.trigger("click");
+    await flushPromises();
+
+    expect(model.value.ingress.entryCa).toBeUndefined();
+    expect(tauriMocks.removeEntryCa).toHaveBeenCalledWith(oldId);
+    wrapper.unmount();
+  });
+
+  it("导入 JSON 保留同一入口 CA 引用时不清理受管文件", async () => {
+    const keptId = "f".repeat(64);
+    model.value.ingress.entryCa = {
+      id: keptId,
+      name: "kept.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    markSaved();
+    const wrapper = await mountView();
+    tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
+    tauriMocks.importConfig.mockResolvedValue(serialize(model.value));
+
+    await buttonByText(wrapper, "导入 JSON")!.trigger("click");
+    await flushPromises();
+
+    expect(model.value.ingress.entryCa?.id).toBe(keptId);
+    expect(tauriMocks.removeEntryCa).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it("应用原始 JSON 回填丢弃旧入口 CA 引用时清理受管文件", async () => {
+    const oldId = "d".repeat(64);
+    model.value.ingress.entryCa = {
+      id: oldId,
+      name: "old.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    markSaved();
+    const wrapper = await mountView();
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
+    await nextTick();
+    const rawTab = wrapper.findAll(".ant-tabs-tab").find((tab) => tab.text().includes("原始 JSON"));
+    await rawTab!.trigger("click");
+    await nextTick();
+    await wrapper.find("textarea.json-editor").setValue(serialize(defaultModel()));
+    await buttonByText(wrapper, "应用回填表单")!.trigger("click");
+    await flushPromises();
+
+    expect(model.value.ingress.entryCa).toBeUndefined();
+    expect(tauriMocks.removeEntryCa).toHaveBeenCalledWith(oldId);
+    wrapper.unmount();
+  });
+
+  it("清理受管文件失败不阻塞导入配置应用", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    tauriMocks.removeEntryCa.mockRejectedValueOnce(new Error("disk"));
+    const oldId = "d".repeat(64);
+    model.value.ingress.entryCa = {
+      id: oldId,
+      name: "old.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    markSaved();
+    const wrapper = await mountView();
+    const importedJson = JSON.stringify({
+      add_ingress: [
+        {
+          mapping: { rules: [{ in: {}, out: { host: "10.0.0.8", port: 8443 } }] },
+          verify: {},
+          client_outward: { host: "127.0.0.1", port: 9443 },
+        },
+      ],
+    });
+    tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
+    tauriMocks.importConfig.mockResolvedValue(importedJson);
+
+    await buttonByText(wrapper, "导入 JSON")!.trigger("click");
+    await flushPromises();
+
+    expect(model.value.ingress.mode).toBe("mapping");
+    expect(model.value.ingress.entryCa).toBeUndefined();
+    expect(tauriMocks.removeEntryCa).toHaveBeenCalledWith(oldId);
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
+    wrapper.unmount();
+  });
+
+  it("应用原始 JSON 回填保留自定义 RVS 地址且不因 RVS 触发 dirty", async () => {
+    const customRvs = "https://private-rvs.example.com:8443";
+    model.value.rvsUrl = customRvs;
+    markSaved();
+    const wrapper = await mountView();
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
+    await nextTick();
+    const rawTab = wrapper.findAll(".ant-tabs-tab").find((tab) => tab.text().includes("原始 JSON"));
+    expect(rawTab).toBeDefined();
+    await rawTab!.trigger("click");
+    await nextTick();
+    const applyRaw = buttonByText(wrapper, "应用回填表单")!;
+    expect(applyRaw.attributes("disabled")).toBeUndefined();
+    await applyRaw.trigger("click");
+    await flushPromises();
+
+    expect(model.value.rvsUrl).toBe(customRvs);
+    expect(useTngConfig().isDirty()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("导入 JSON 保留自定义 RVS 地址且不因 RVS 触发 dirty", async () => {
+    const customRvs = "https://private-rvs.example.com:8443";
+    model.value.rvsUrl = customRvs;
+    markSaved();
+    const wrapper = await mountView();
+    tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
+    tauriMocks.importConfig.mockResolvedValue(serialize(model.value));
+
+    await buttonByText(wrapper, "导入 JSON")!.trigger("click");
+    await flushPromises();
+
+    expect(model.value.rvsUrl).toBe(customRvs);
+    expect(useTngConfig().isDirty()).toBe(false);
     wrapper.unmount();
   });
 });
@@ -868,7 +1006,6 @@ describe("设置页不再承载全链路远程证明配置", () => {
       ...DEFAULT_TRACE_RECHECK,
       referenceMode: "rvs",
       infravsApiKey: "sentinel-infravs-key",
-      tenantId: "sentinel-tenant",
     };
     useTngConfig().initializeRvsApiKey("sentinel-rvs-key");
     const wrapper = await mountView();
@@ -881,7 +1018,6 @@ describe("设置页不再承载全链路远程证明配置", () => {
     const exportedJson = tauriMocks.exportConfig.mock.calls[0][1] as string;
     expect(exportedJson).not.toContain("sentinel-infravs-key");
     expect(exportedJson).not.toContain("sentinel-rvs-key");
-    expect(exportedJson).not.toContain("sentinel-tenant");
     expect(exportedJson).not.toContain("traceRecheck");
     wrapper.unmount();
   });

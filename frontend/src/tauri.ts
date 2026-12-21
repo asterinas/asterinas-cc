@@ -68,12 +68,6 @@ export interface InferenceMessage {
 export type InferenceEffort = "none" | "low" | "medium" | "high";
 
 /** SSE 增量类型。 */
-export type InferenceDeltaKind = "reasoning" | "content";
-export interface InferenceDelta {
-  kind: InferenceDeltaKind;
-  text: string;
-}
-
 /** 工具调用在前端的执行状态。 */
 export type ToolStatus = "running" | "ok" | "error" | "cancelled";
 
@@ -204,6 +198,11 @@ export async function pickAndImportEntryCa(): Promise<{ id: string; name: string
   );
   if (typeof path !== "string") return null;
   return invoke("import_entry_ca", { path });
+}
+
+/** 删除不再被引用的受管入口 CA 文件；文件不存在视为成功。 */
+export async function removeEntryCa(id: string): Promise<void> {
+  return invoke<void>("remove_entry_ca", { id });
 }
 
 /** Launch tng with the config plus the RVS URL and Key; the config is never persisted
@@ -696,10 +695,6 @@ export async function getCallPerformance(
 ): Promise<PerformanceSummary> {
   return invoke<PerformanceSummary>("get_call_performance", { filter, bucketMs });
 }
-export interface CallCollectionStatus {
-  write_failures: number;
-  dropped_events: number;
-}
 export async function listCalls(filter: CallFilter): Promise<CallPage> {
   return invoke<CallPage>("list_calls", { filter });
 }
@@ -708,7 +703,4 @@ export async function listCallModels(): Promise<string[]> {
 }
 export async function getCall(id: string): Promise<CallRecord | null> {
   return invoke<CallRecord | null>("get_call", { id });
-}
-export async function getCallCollectionStatus(): Promise<CallCollectionStatus> {
-  return invoke<CallCollectionStatus>("get_call_collection_status");
 }

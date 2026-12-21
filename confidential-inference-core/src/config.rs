@@ -521,9 +521,9 @@ fn read_remote_host(entry: &Value) -> String {
 
 /// 从当前 ingress 读取 `/v1/models` direct capi origin。
 ///
-/// - `http_proxy`：`ohttp.tls=true` 表示 HTTPS，否则 HTTP；
+/// - `http_proxy`：`ohttp.tls=true` 表示 HTTPS，否则 HTTP；端口缺省时使用 scheme 默认端口；
 /// - `mapping`：现有配置没有 TLS 语义，保持 HTTP；
-/// - 必须有 host/domain，若远端 host 或有效端口缺失则模型发现地址不可用。
+/// - 必须有 host/domain；端口缺省或为 null 时使用 scheme 默认端口，非空非法端口视为不可用。
 pub(crate) fn read_models_origin(entry: &Value) -> Option<String> {
     if let Some(mapping) = entry.get("mapping").and_then(Value::as_object) {
         let out = mapping
@@ -563,10 +563,9 @@ pub(crate) fn read_models_origin(entry: &Value) -> Option<String> {
             "http"
         };
         let port = match dst.get("port") {
-            Some(port) => port.as_u64().filter(|p| (1..=65535).contains(p)),
-            None => None,
+            None | Some(Value::Null) => None,
+            Some(port) => Some(port.as_u64().filter(|p| (1..=65535).contains(p))?),
         };
-        port?;
         return Some(match port {
             Some(port) => format!("{scheme}://{domain}:{port}"),
             None => format!("{scheme}://{domain}"),
@@ -1364,6 +1363,36 @@ mod tests {
     }
 
     #[test]
+    fn read_models_origin_derives_origin_without_explicit_port() {
+        let https = serde_json::json!({
+            "http_proxy": {"dst_filters": [{"domain": "inference.cloud.misuan.com"}]},
+            "ohttp": {"tls": true}
+        });
+        assert_eq!(
+            read_models_origin(&https).as_deref(),
+            Some("https://inference.cloud.misuan.com")
+        );
+
+        let http = serde_json::json!({
+            "http_proxy": {"dst_filters": [{"domain": "inference.example.com"}]},
+            "ohttp": {}
+        });
+        assert_eq!(
+            read_models_origin(&http).as_deref(),
+            Some("http://inference.example.com")
+        );
+
+        let null_port = serde_json::json!({
+            "http_proxy": {"dst_filters": [{"domain": "inference.cloud.misuan.com", "port": null}]},
+            "ohttp": {"tls": true}
+        });
+        assert_eq!(
+            read_models_origin(&null_port).as_deref(),
+            Some("https://inference.cloud.misuan.com")
+        );
+    }
+
+    #[test]
     fn read_models_origin_treats_invalid_metadata_as_absent() {
         let invalid_port = serde_json::json!({
             "http_proxy": {
@@ -1373,11 +1402,25 @@ mod tests {
         });
         assert_eq!(read_models_origin(&invalid_port), None);
 
+        let zero_port = serde_json::json!({
+            "http_proxy": {
+                "dst_filters": [{"domain": "inference.example.com", "port": 0}]
+            },
+            "ohttp": {"tls": true}
+        });
+        assert_eq!(read_models_origin(&zero_port), None);
+
         let missing_domain = serde_json::json!({
             "http_proxy": {"dst_filters": [{"port": 443}]},
             "ohttp": {"tls": true}
         });
         assert_eq!(read_models_origin(&missing_domain), None);
+
+        let empty_domain = serde_json::json!({
+            "http_proxy": {"dst_filters": [{"domain": "  "}]},
+            "ohttp": {"tls": true}
+        });
+        assert_eq!(read_models_origin(&empty_domain), None);
     }
 
     #[test]

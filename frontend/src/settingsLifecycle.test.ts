@@ -13,7 +13,6 @@ describe("settings bootstrap", () => {
   const makeTarget = () => ({
     initialize: vi.fn(),
     initializeApiKey: vi.fn(),
-    initializeRvsUrl: vi.fn(),
     initializeRvsApiKey: vi.fn(),
     initializeCacheSalt: vi.fn(),
     initializeTraceRecheck: vi.fn(),
@@ -47,7 +46,7 @@ describe("settings bootstrap", () => {
     const restored = target.initialize.mock.calls[0][0];
     expect(restored.ingress.outward).toEqual({ host: "0.0.0.0", port: 9443 });
     expect(target.initializeApiKey).toHaveBeenCalledWith("key");
-    expect(target.initializeRvsUrl).toHaveBeenCalledWith("https://private-rvs.example.com:8443");
+    expect(restored.rvsUrl).toBe("https://private-rvs.example.com:8443");
     expect(target.initializeRvsApiKey).toHaveBeenCalledWith("adm-key");
     // bootstrap 把恢复后的盐配置推给命令，配置变更不落入 launch 路径。
     expect(target.initializeCacheSalt).toHaveBeenCalledWith({
@@ -75,7 +74,6 @@ describe("settings bootstrap", () => {
     await bootstrapSettings(() => Promise.reject(new Error("missing backend")), target);
     expect(target.initialize).toHaveBeenCalledWith(defaultModel());
     expect(target.initializeApiKey).toHaveBeenCalledWith("");
-    expect(target.initializeRvsUrl).toHaveBeenCalledWith(DEFAULT_RVS_URL);
     expect(target.initializeRvsApiKey).toHaveBeenCalledWith("");
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
   });
@@ -85,7 +83,6 @@ describe("settings bootstrap", () => {
     await bootstrapSettings(() => Promise.resolve({}), target);
     expect(target.initialize).toHaveBeenCalledWith(defaultModel());
     expect(target.initializeApiKey).toHaveBeenCalledWith("");
-    expect(target.initializeRvsUrl).toHaveBeenCalledWith(DEFAULT_RVS_URL);
     expect(target.initializeRvsApiKey).toHaveBeenCalledWith("");
     expect(target.initializeCacheSalt).toHaveBeenCalledWith(DEFAULT_CACHE_SALT);
   });

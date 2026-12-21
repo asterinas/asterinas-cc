@@ -78,6 +78,7 @@ pub fn run() {
         })
         .invoke_handler(generate_handler![
             commands::certificates::import_entry_ca,
+            commands::certificates::remove_entry_ca,
             commands::certificates::inspect_certificate_file,
             commands::certificates::list_certificates,
             commands::certificates::save_certificate,
@@ -90,7 +91,6 @@ pub fn run() {
             commands::call_log::list_call_models,
             commands::call_log::get_call_performance,
             commands::call_log::get_call,
-            commands::call_log::get_call_collection_status,
             commands::call_log::flush_call_log,
             commands::cache_salt::configure_cache_salt,
             commands::cache_salt::set_cache_salt_value,

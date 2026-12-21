@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import {
@@ -15,7 +15,8 @@ import EntryEditor from "./EntryEditor.vue";
 import { DEFAULT_HTTP_PROXY_DOMAIN, defaultModel } from "../formspec";
 
 const pickAndImportEntryCa = vi.hoisted(() => vi.fn());
-vi.mock("../tauri", () => ({ pickAndImportEntryCa }));
+const removeEntryCa = vi.hoisted(() => vi.fn());
+vi.mock("../tauri", () => ({ pickAndImportEntryCa, removeEntryCa }));
 
 const globalComponents = {
   components: {
@@ -39,6 +40,11 @@ function mountEditor(props: Record<string, unknown> = {}) {
   });
   return { wrapper, entry };
 }
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  removeEntryCa.mockResolvedValue(undefined);
+});
 
 describe("EntryEditor", () => {
   it("默认渲染中文域名代理选项与常用默认值", () => {
@@ -132,8 +138,65 @@ describe("EntryEditor", () => {
     expect(wrapper.text()).toContain("entry.crt");
     const clear = wrapper.findAllComponents(Button).find((button) => button.text() === "清除配置")!;
     await clear.trigger("click");
+    await flushPromises();
     expect(entry.entryCa).toBeUndefined();
+    expect(removeEntryCa).toHaveBeenCalledWith("a".repeat(64));
     expect(wrapper.text()).toContain("默认信任库");
+  });
+
+  it("入口 origin 中间变化不立即清除引用与受管文件，恢复后仍可继续使用", async () => {
+    const { wrapper, entry } = mountEditor();
+    const ca = {
+      id: "c".repeat(64),
+      name: "entry.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    const withCa = { ...entry, entryCa: ca };
+    await wrapper.setProps({ entry: withCa });
+    await nextTick();
+    expect(wrapper.text()).toContain("entry.crt");
+    expect(removeEntryCa).not.toHaveBeenCalled();
+
+    const changed = {
+      ...withCa,
+      fields: {
+        ...withCa.fields,
+        dst_filters: { domain: "https://inference.cloud.misuan.com", port: 30733 },
+      },
+    };
+    await wrapper.setProps({ entry: changed });
+    await flushPromises();
+
+    expect(changed.entryCa).toEqual(ca);
+    expect(removeEntryCa).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain("默认信任库");
+
+    await wrapper.setProps({ entry: withCa });
+    await nextTick();
+    expect(wrapper.text()).toContain("entry.crt");
+    expect(removeEntryCa).not.toHaveBeenCalled();
+  });
+
+  it("清除配置时删除受管文件失败不阻塞引用清除", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    removeEntryCa.mockRejectedValueOnce(new Error("disk"));
+    const { wrapper, entry } = mountEditor();
+    const ca = {
+      id: "e".repeat(64),
+      name: "entry.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    const withCa = { ...entry, entryCa: ca };
+    await wrapper.setProps({ entry: withCa });
+    await nextTick();
+    const clear = wrapper.findAllComponents(Button).find((button) => button.text() === "清除配置")!;
+    await clear.trigger("click");
+    await flushPromises();
+
+    expect(withCa.entryCa).toBeUndefined();
+    expect(removeEntryCa).toHaveBeenCalledWith(ca.id);
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 
   it("选择证书期间入口变化时不绑定到新入口", async () => {

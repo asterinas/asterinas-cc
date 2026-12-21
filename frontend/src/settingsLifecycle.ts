@@ -11,7 +11,6 @@ import type { SettingsCachePayload } from "./tauri";
 export interface SettingsRestoreTarget {
   initialize(config: ConfigModel): void;
   initializeApiKey(apiKey: string): void;
-  initializeRvsUrl(rvsUrl: string): void;
   /** Restore the RVS API Key; an empty string means the variable is not injected. */
   initializeRvsApiKey(rvsApiKey: string): void;
   /** 恢复盐配置并即时下发反代；与 TNG 配置的 dirty 基线无关。 */
@@ -31,7 +30,6 @@ export async function bootstrapSettings(
     const restored = parseSettingsCache(await load());
     target.initialize(restored.config);
     target.initializeApiKey(restored.apiKey);
-    target.initializeRvsUrl(restored.rvsUrl);
     target.initializeRvsApiKey(restored.rvsApiKey);
     await target.initializeCacheSalt(restored.cacheSalt);
     await target.initializeTraceRecheck(restored.traceRecheck);
@@ -41,7 +39,6 @@ export async function bootstrapSettings(
     const fallback = parseSettingsCache({});
     target.initialize(fallback.config);
     target.initializeApiKey(fallback.apiKey);
-    target.initializeRvsUrl(fallback.rvsUrl);
     target.initializeRvsApiKey(fallback.rvsApiKey);
     await target.initializeCacheSalt(fallback.cacheSalt);
     await target.initializeTraceRecheck(fallback.traceRecheck);
@@ -141,5 +138,3 @@ export function createSettingsCommitter(deps: CommitDependencies): SettingsCommi
 
   return { commit, waitForIdle };
 }
-
-export type SettingsCloseSnapshot = SettingsCachePayload;

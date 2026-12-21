@@ -15,6 +15,7 @@ import {
 } from "../tauri";
 import { useAttestationReport } from "./useAttestationReport";
 import { useInferenceConfig } from "./useInferenceConfig";
+import { DEFAULT_TENANT_ID } from "../traceRecheckConfig";
 import { useTraceRecheckConfig } from "./useTraceRecheckConfig";
 import { useTngConfig } from "./useTngConfig";
 
@@ -45,12 +46,12 @@ function buildRequest(nonce: string, trigger: TraceHistoryTrigger): TraceReportR
     bundlePath: settings.bundlePath,
     rvsUrl: currentRvsUrl(),
     rvsApiKey: currentRvsApiKey(),
-    tenantId: settings.tenantId,
+    tenantId: DEFAULT_TENANT_ID,
     // 手动和定期对比共用固定采集参数，无需写入用户配置。
     expectedHops: 2,
     pollTimeoutSeconds: 10,
     pollIntervalMs: 500,
-    acceptAnyCert: settings.acceptAnyCert,
+    acceptAnyCert: true,
     trigger,
   };
 }

@@ -2,9 +2,7 @@
 
 use tauri::{AppHandle, Manager, State};
 
-use confidential_inference_core::call_log::{
-    CallFilter, CallPage, CallRecord, CollectionStatus, PerformanceSummary,
-};
+use confidential_inference_core::call_log::{CallFilter, CallPage, CallRecord, PerformanceSummary};
 
 use crate::commands::settings::{
     CallLogCleanupSettings, apply_cleanup_settings, read_call_log_cleanup_settings,
@@ -52,13 +50,6 @@ pub(crate) async fn get_call(
     tokio::task::spawn_blocking(move || log.get(&id))
         .await
         .map_err(|e| format!("查询调用详情失败: {e}"))?
-}
-
-#[tauri::command]
-pub(crate) fn get_call_collection_status(
-    state: State<'_, AppState>,
-) -> Result<CollectionStatus, String> {
-    Ok(state.call_log.as_ref().map_err(Clone::clone)?.status())
 }
 
 /// 尽力等待已入队的日志写入；失败不阻止应用关闭。

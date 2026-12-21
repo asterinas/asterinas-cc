@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   listCalls: vi.fn(),
   listCallModels: vi.fn(),
   getCall: vi.fn(),
-  getCallCollectionStatus: vi.fn(),
   getCallPerformance: vi.fn(),
 }));
 vi.mock("../tauri", () => mocks);
@@ -73,7 +72,6 @@ describe("本机调用日志", () => {
     failed.unmount();
   });
   it("在共享筛选下切换性能与记录，并由指标卡切换趋势", async () => {
-    mocks.getCallCollectionStatus.mockResolvedValueOnce({ write_failures: 20, dropped_events: 0 });
     const wrapper = mount(CallLogView);
     await flushPromises();
     expect(wrapper.text()).not.toContain("日志可能不完整");

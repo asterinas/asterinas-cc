@@ -15,7 +15,11 @@ import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { useTngConfig } from "../composables/useTngConfig";
-import { traceRecheckBlockedReason, type TraceReferenceMode } from "../traceRecheckConfig";
+import {
+  DEFAULT_TENANT_ID,
+  traceRecheckBlockedReason,
+  type TraceReferenceMode,
+} from "../traceRecheckConfig";
 import {
   MAX_INTERVAL_MINUTES,
   MIN_INTERVAL_MINUTES,
@@ -222,9 +226,20 @@ async function importBundle() {
     const path = await pickTraceBundlePath();
     if (!path) return;
     const info = await traceInspectBundle(path);
-    bundleInfo.value = info;
+    const previousMode = traceRecheck.value.referenceMode;
+    const previousPath = traceRecheck.value.bundlePath;
+    const previousInfo = bundleInfo.value;
     // 导入本地容器即切换参考值来源；否则下一次对比仍会用上一次的 RVS 配置。
     patchTraceRecheck({ referenceMode: "bundle", bundlePath: path });
+    try {
+      await persistReportSettings();
+    } catch (error) {
+      patchTraceRecheck({ referenceMode: previousMode, bundlePath: previousPath });
+      bundleInfo.value = previousInfo;
+      bundleError.value = `保存设置失败: ${errorText(error)}`;
+      return;
+    }
+    bundleInfo.value = info;
   } catch (error) {
     bundleInfo.value = undefined;
     bundleError.value =
@@ -246,8 +261,12 @@ function updateInfravsApiKey(value: string) {
 /** 切换参考值来源：切换即落盘；进入在线来源时基线回到未拉取，回到本地则重新解析容器。 */
 function selectReferenceMode(mode: TraceReferenceMode) {
   patchTraceRecheck({ referenceMode: mode });
-  if (mode === "rvs") clearRvsBaseline();
-  else void refreshBundleBaseline();
+  if (mode === "rvs") {
+    clearRvsBaseline();
+    bundleError.value = undefined;
+  } else {
+    void refreshBundleBaseline();
+  }
   void persistReportSettings();
 }
 
@@ -475,8 +494,8 @@ async function recheckHistory() {
       bundlePath: traceRecheck.value.bundlePath,
       rvsUrl: currentRvsUrl(),
       rvsApiKey: currentRvsApiKey(),
-      tenantId: traceRecheck.value.tenantId,
-      acceptAnyCert: traceRecheck.value.acceptAnyCert,
+      tenantId: DEFAULT_TENANT_ID,
+      acceptAnyCert: true,
     });
     historyNotice.value = "已用当前基线复核，新记录已加入历史";
     await loadHistory(0);
@@ -659,7 +678,6 @@ onBeforeUnmount(() => {
             >
           </span>
         </label>
-        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
       </div>
 
       <!-- 在线来源不在本页重复配置：地址与凭据只有「设置」页那一份。 -->
@@ -672,6 +690,7 @@ onBeforeUnmount(() => {
           <h2 id="active-baseline-title">当前启用基线</h2>
           <span data-test="baseline-source">{{ referenceSourceText }}</span>
         </div>
+        <p v-if="bundleError" class="run-error" data-test="bundle-error">{{ bundleError }}</p>
         <p v-if="baselinePending" class="result-note" data-test="baseline-pending">
           尚未拉取。下一次对比后显示来自参考值服务的基线。
         </p>

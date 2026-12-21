@@ -42,7 +42,7 @@ pub fn import_entry_ca(app_data: &Path, source: &Path) -> Result<ImportedEntryCa
     Ok(ImportedEntryCa { id, name })
 }
 
-pub(crate) fn resolve_entry_ca(app_data: &Path, id: &str) -> Result<PathBuf, String> {
+fn validate_entry_ca_id(id: &str) -> Result<(), String> {
     if id.len() != 64
         || !id
             .bytes()
@@ -50,6 +50,21 @@ pub(crate) fn resolve_entry_ca(app_data: &Path, id: &str) -> Result<PathBuf, Str
     {
         return Err("自定义入口 CA 引用无效，请重新选择证书".to_string());
     }
+    Ok(())
+}
+
+/// 删除不再被引用的受管入口 CA 文件；ID 非法返回错误，文件不存在视为成功（幂等）。
+pub fn remove_entry_ca(app_data: &Path, id: &str) -> Result<(), String> {
+    validate_entry_ca_id(id)?;
+    match fs::remove_file(entry_ca_path(app_data, id)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("删除入口 CA 失败: {error}")),
+    }
+}
+
+pub(crate) fn resolve_entry_ca(app_data: &Path, id: &str) -> Result<PathBuf, String> {
+    validate_entry_ca_id(id)?;
     let path = entry_ca_path(app_data, id);
     let pem = read_certificate_file(&path)
         .map_err(|error| format!("{error}，请为当前 HTTPS 入口重新选择证书"))?;
@@ -228,6 +243,45 @@ m00UQ8jmzHk35V03Pyu0SIIO6/v2dwcPkD6sYBJkKAYKc45Ggqe9eS6Kp7ByZeY=\n\
             fs::read(entry_ca_path(profile.path(), &pem.id)).unwrap(),
             VALID_PEM.as_bytes()
         );
+    }
+
+    #[test]
+    fn removes_managed_entry_ca_file_idempotently() {
+        let profile = tempfile::tempdir().unwrap();
+        let source = profile.path().join("entry.pem");
+        fs::write(&source, VALID_PEM).unwrap();
+        let imported = import_entry_ca(profile.path(), &source).unwrap();
+        let path = entry_ca_path(profile.path(), &imported.id);
+        assert!(path.exists());
+
+        remove_entry_ca(profile.path(), &imported.id).unwrap();
+        assert!(!path.exists());
+        remove_entry_ca(profile.path(), &imported.id).unwrap();
+    }
+
+    #[test]
+    fn remove_entry_ca_rejects_invalid_ids_without_touching_files() {
+        let profile = tempfile::tempdir().unwrap();
+        let source = profile.path().join("entry.pem");
+        fs::write(&source, VALID_PEM).unwrap();
+        let imported = import_entry_ca(profile.path(), &source).unwrap();
+        let path = entry_ca_path(profile.path(), &imported.id);
+        let uppercase = "A".repeat(64);
+        let short = "a".repeat(63);
+        for bad in ["../bad", "", uppercase.as_str(), short.as_str()] {
+            assert!(remove_entry_ca(profile.path(), bad).is_err(), "id={bad}");
+        }
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn remove_entry_ca_reports_io_failure() {
+        let profile = tempfile::tempdir().unwrap();
+        let id = "a".repeat(64);
+        let path = entry_ca_path(profile.path(), &id);
+        fs::create_dir_all(&path).unwrap();
+        let error = remove_entry_ca(profile.path(), &id).unwrap_err();
+        assert!(error.contains("删除入口 CA 失败"), "error={error}");
     }
 
     #[test]

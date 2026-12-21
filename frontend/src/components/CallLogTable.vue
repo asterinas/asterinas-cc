@@ -330,18 +330,6 @@ td code {
   line-height: 17px;
 }
 
-.notice {
-  padding: 10px 14px;
-  border-radius: 6px;
-  background: #fff9e6;
-  color: #8d6915;
-  margin-bottom: 12px;
-}
-
-.mono {
-  font-family: ui-monospace, monospace;
-}
-
 @media (max-width: 900px) {
   .list-tools {
     flex-wrap: wrap;

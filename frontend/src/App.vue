@@ -24,8 +24,9 @@ import { useCacheSaltConfig } from "./composables/useCacheSaltConfig";
 import { useTraceRecheckConfig } from "./composables/useTraceRecheckConfig";
 import { useAttestationSchedule } from "./composables/useAttestationSchedule";
 import { buildSettingsCacheSnapshot, flushSettingsAndClose } from "./settingsCache";
+import { httpsEntryOrigin } from "./configmodel";
 import { bootstrapSettings, createSettingsCommitter } from "./settingsLifecycle";
-import { flushSettingsCache, loadSettingsCache } from "./tauri";
+import { flushSettingsCache, loadSettingsCache, removeEntryCa } from "./tauri";
 
 type View =
   "overview" | "inference" | "remote-attestation" | "call-log" | "certificates" | "settings";
@@ -84,6 +85,24 @@ async function pollRuntime() {
   }
 }
 
+/** 统一 commit 成功落盘后清理已不再匹配当前入口 origin 的入口 CA 引用与受管文件。 */
+function cleanupUnreferencedEntryCa(): void {
+  const { model } = useTngConfig();
+  const ca = model.value.ingress.entryCa;
+  if (!ca || ca.origin === httpsEntryOrigin(model.value.ingress)) return;
+  delete model.value.ingress.entryCa;
+  void Promise.resolve()
+    .then(() => removeEntryCa(ca.id))
+    .catch((error) => console.error("清理入口 CA 文件失败", error));
+}
+
+async function flushSettingsCacheAndCleanupEntryCa(
+  payload: Parameters<typeof flushSettingsCache>[0],
+): Promise<void> {
+  await flushSettingsCache(payload);
+  cleanupUnreferencedEntryCa();
+}
+
 // The single commit entry point: flush the settings cache and, when needed, restart
 // tng inside the same commit.
 const committer = createSettingsCommitter({
@@ -96,7 +115,7 @@ const committer = createSettingsCommitter({
   traceRecheckSnapshot: () => useTraceRecheckConfig().traceRecheckSnapshot(),
   attestationScheduleSnapshot: () => useAttestationSchedule().schedule.value,
   markSaved: () => useTngConfig().markSaved(),
-  flushCache: (payload) => flushSettingsCache(payload),
+  flushCache: (payload) => flushSettingsCacheAndCleanupEntryCa(payload),
   getStatus: () => invoke<{ reachable: boolean }>("get_status"),
   launchTng: (configJson: string, rvsUrl: string, rvsApiKey: string) =>
     invoke("launch_tng", { configJson, rvsUrl, rvsApiKey }),
@@ -133,7 +152,7 @@ onMounted(async () => {
         traceRecheckSnapshot(),
         schedule.value,
       ),
-      flushSettingsCache,
+      flushSettingsCacheAndCleanupEntryCa,
       async () => {
         try {
           await invoke("flush_call_log");
@@ -156,7 +175,6 @@ onMounted(async () => {
   // 所有视图都必须等待设置初始化完成，避免用户先进入设置看到默认值。
   await bootstrapSettings(loadSettingsCache, {
     initialize: useTngConfig().initialize,
-    initializeRvsUrl: useTngConfig().initializeRvsUrl,
     initializeRvsApiKey: useTngConfig().initializeRvsApiKey,
     initializeApiKey: useInferenceConfig().initializeApiKey,
     initializeCacheSalt: useCacheSaltConfig().initializeCacheSalt,

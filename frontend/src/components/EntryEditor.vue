@@ -4,7 +4,7 @@
 import { computed, ref } from "vue";
 import { message } from "ant-design-vue";
 import { httpsEntryOrigin } from "../configmodel";
-import { pickAndImportEntryCa } from "../tauri";
+import { pickAndImportEntryCa, removeEntryCa } from "../tauri";
 import {
   INGRESS_FIELDS,
   defaultFields,
@@ -31,6 +31,18 @@ const selectedCa = computed(() =>
   props.entry.entryCa?.origin === caOrigin.value ? props.entry.entryCa : undefined,
 );
 const selectingCa = ref(false);
+
+function removeManagedEntryCa(id: string) {
+  void Promise.resolve()
+    .then(() => removeEntryCa(id))
+    .catch((error) => console.error("清理入口 CA 文件失败", error));
+}
+
+function clearEntryCa() {
+  const id = props.entry.entryCa?.id;
+  delete props.entry.entryCa;
+  if (id) removeManagedEntryCa(id);
+}
 
 async function selectEntryCa() {
   const entry = props.entry;
@@ -153,7 +165,7 @@ function onRemTypeChange(val: string | number) {
           v-if="selectedCa"
           size="small"
           :disabled="disabled || selectingCa"
-          @click="delete entry.entryCa"
+          @click="clearEntryCa"
         >
           清除配置
         </a-button>

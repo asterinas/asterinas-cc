@@ -179,7 +179,7 @@ export interface ParseResult {
 }
 
 /** JSON → model。未知根字段进 extra；control_interface.restful 与 add_egress 被丢弃；ingress 仅认 mapping/http_proxy。 */
-export function parse(json: string): ParseResult {
+export function parse(json: string, rvsUrl: string = DEFAULT_RVS_URL): ParseResult {
   let v: unknown;
   try {
     v = JSON.parse(json);
@@ -232,7 +232,6 @@ export function parse(json: string): ParseResult {
   if (root[CLIENT_RVS_URL_FIELD] !== undefined) {
     warnings.push("已忽略 client_rvs_url（参考值服务地址在设置页单独配置，不属于 TNG 配置 JSON）");
   }
-  const rvsUrl = DEFAULT_RVS_URL;
 
   // 顶层 extra
   const topExtra: Record<string, unknown> = { ...root };

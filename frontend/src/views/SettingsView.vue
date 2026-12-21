@@ -21,6 +21,7 @@ import {
   saveCallLogCleanupSettings,
   tngBinaryStatus,
   selectTngBinary,
+  removeEntryCa,
   type CallLogCleanupSettings,
   type TngBinaryStatus,
 } from "../tauri";
@@ -49,7 +50,8 @@ const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = us
 // 设置页只剩密态推理一张功能卡，计数口径不再包含已移出的全链路远程证明。
 const enabledFeatureCount = 1;
 
-// 盐配置改动即时下发反代：不进 TNG dirty，不触发保存或重启；只把定时与定量记录重置。
+// 盐配置改动即时下发反代：不进 TNG dirty，不触发重启；策略字段随统一 commit 写入设置缓存
+// tng.cacheSalt，改动只把定时与定量记录重置。
 function commitCacheSalt(patch: Partial<CacheSaltSettings>) {
   void updateCacheSalt({ ...cacheSalt.value, ...patch });
 }
@@ -307,13 +309,27 @@ function onTabChange(key: string | number) {
   if (key === "raw") syncRaw();
   activeTab.value = key as "form" | "raw";
 }
+function removeManagedEntryCa(id: string) {
+  void Promise.resolve()
+    .then(() => removeEntryCa(id))
+    .catch((error) => console.error("清理入口 CA 文件失败", error));
+}
+
+function cleanupReplacedEntryCa(previousId: string | undefined) {
+  if (!previousId) return;
+  if (model.value.ingress.entryCa?.id === previousId) return;
+  removeManagedEntryCa(previousId);
+}
+
 function applyRaw() {
-  const r = parse(rawEditing.value);
+  const previousCaId = model.value.ingress.entryCa?.id;
+  const r = parse(rawEditing.value, model.value.rvsUrl);
   if (r.error) {
     message.error("JSON 错误，未回填: " + r.error);
     return;
   }
   model.value = r.model!;
+  cleanupReplacedEntryCa(previousCaId);
   if (r.warnings?.length)
     message.warning("已回填（部分条目被丢弃: " + r.warnings.join("; ") + "）");
   else message.success("已按原始 JSON 回填表单");
@@ -336,12 +352,14 @@ async function onImport() {
     const path = await pickImportPath();
     if (!path) return;
     const json = await importConfig(path);
-    const r = parse(json);
+    const previousCaId = model.value.ingress.entryCa?.id;
+    const r = parse(json, model.value.rvsUrl);
     if (r.error) {
       message.error("导入失败: " + r.error);
       return;
     }
     model.value = r.model!;
+    cleanupReplacedEntryCa(previousCaId);
     syncRaw();
     if (r.warnings?.length)
       message.warning("已导入（部分条目被丢弃: " + r.warnings.join("; ") + "）");

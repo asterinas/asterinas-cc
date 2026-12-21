@@ -9,7 +9,11 @@ import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "../attestationSchedule";
-import { DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
+import {
+  DEFAULT_TENANT_ID,
+  DEFAULT_TRACE_RECHECK,
+  restoredTraceRecheck,
+} from "../traceRecheckConfig";
 import RemoteAttestationReportView from "./RemoteAttestationReportView.vue";
 
 const api = vi.hoisted(() => ({
@@ -175,7 +179,8 @@ describe("远程证明报告", () => {
   beforeEach(() => {
     vi.resetAllMocks();
     useTraceRecheckConfig().initializeTraceRecheck({ ...DEFAULT_TRACE_RECHECK });
-    useTngConfig().initializeRvsUrl("https://rvs.test");
+    useTngConfig().model.value.rvsUrl = "https://rvs.test";
+    useTngConfig().markSaved();
     useTngConfig().initializeRvsApiKey("shared-rvs-key");
     // 最新对比是模块级状态：用例之间必须显式清空。
     useAttestationReport().resetAttestationReport();
@@ -338,6 +343,7 @@ describe("远程证明报告", () => {
     expect(api.traceReport).toHaveBeenCalledWith(
       expect.objectContaining({
         acceptAnyCert: true,
+        tenantId: DEFAULT_TENANT_ID,
         expectedHops: 2,
         pollTimeoutSeconds: 10,
         pollIntervalMs: 500,
@@ -346,6 +352,30 @@ describe("远程证明报告", () => {
     expect(view.find("[data-test=trace-accept-any-cert]").exists()).toBe(false);
     expect(view.find("[data-test=trace-poll-timeout]").exists()).toBe(false);
     expect(view.find("[data-test=trace-poll-interval]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("旧缓存中的证书校验与租户字段被忽略，对比请求固定使用放行证书与默认租户", async () => {
+    const restored = restoredTraceRecheck({
+      ...readySettings,
+      tenantId: "custom-tenant",
+      acceptAnyCert: false,
+    });
+    expect(restored).not.toHaveProperty("tenantId");
+    expect(restored).not.toHaveProperty("acceptAnyCert");
+    useTraceRecheckConfig().initializeTraceRecheck(restored);
+    const view = await mountView();
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    expect(api.traceReport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acceptAnyCert: true,
+        tenantId: DEFAULT_TENANT_ID,
+      }),
+    );
+    expect(view.text()).not.toContain("租户");
+    expect(view.find("[data-test=trace-accept-any-cert]").exists()).toBe(false);
     view.unmount();
   });
 
@@ -472,6 +502,70 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
+  it("导入参考值容器成功后立即落盘来源切换", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "rvs",
+      bundlePath: "",
+    });
+    api.pickTraceBundlePath.mockResolvedValue("/tmp/new-bundle.tar.gz");
+    api.traceInspectBundle.mockResolvedValue({ verified: false, corims: [] });
+    api.flushSettingsCache.mockResolvedValue(undefined);
+    const view = await mountView();
+
+    await view.get("[data-test=reference-tab-bundle]").trigger("click");
+    await flushPromises();
+    api.flushSettingsCache.mockClear();
+    await view.get("[data-test=trace-bundle-import]").trigger("click");
+    await flushPromises();
+
+    expect(api.flushSettingsCache).toHaveBeenCalledTimes(1);
+    expect(api.flushSettingsCache).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tng: expect.objectContaining({
+          traceRecheck: expect.objectContaining({
+            referenceMode: "bundle",
+            bundlePath: "/tmp/new-bundle.tar.gz",
+          }),
+        }),
+      }),
+    );
+    expect(useTraceRecheckConfig().traceRecheck.value.referenceMode).toBe("bundle");
+    expect(useTraceRecheckConfig().traceRecheck.value.bundlePath).toBe("/tmp/new-bundle.tar.gz");
+    view.unmount();
+  });
+
+  it("导入参考值容器落盘失败时回滚来源并显示保存失败原因", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "bundle",
+      bundlePath: "/tmp/original.tar.gz",
+    });
+    api.traceInspectBundle
+      .mockResolvedValueOnce({
+        verified: false,
+        corims: [{ corim_id: "corim-orig", layer: "platform", entries: 1 }],
+      })
+      .mockResolvedValueOnce({
+        verified: false,
+        corims: [{ corim_id: "corim-new", layer: "platform", entries: 1 }],
+      });
+    api.pickTraceBundlePath.mockResolvedValue("/tmp/new-bundle.tar.gz");
+    api.flushSettingsCache.mockRejectedValue("磁盘只读");
+    const view = await mountView();
+
+    await view.get("[data-test=trace-bundle-import]").trigger("click");
+    await flushPromises();
+
+    expect(useTraceRecheckConfig().traceRecheck.value.referenceMode).toBe("bundle");
+    expect(useTraceRecheckConfig().traceRecheck.value.bundlePath).toBe("/tmp/original.tar.gz");
+    expect(view.get("[data-test=baseline-source]").text()).toContain("/tmp/original.tar.gz");
+    expect(view.get("[data-test=bundle-error]").text()).toContain("保存设置失败");
+    expect(view.text()).toContain("corim-orig");
+    expect(view.text()).not.toContain("corim-new");
+    view.unmount();
+  });
+
   it("导入失败时在基线卡片内显示失败原因且不伪造基线", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
     api.pickTraceBundlePath.mockResolvedValue("/tmp/broken.tar.gz");
@@ -572,6 +666,21 @@ describe("远程证明报告", () => {
     const view = await mountView();
 
     expect(view.get("[data-test=bundle-error]").text()).toContain("没有可解析的 CoRIM");
+    view.unmount();
+  });
+
+  it("本地容器错误在切换到在线参考值服务后不再显示", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    api.traceInspectBundle.mockRejectedValue("No such file or directory (os error 2)");
+    const view = await mountView();
+
+    expect(view.get("[data-test=bundle-error]").text()).toContain("参考值容器不存在");
+
+    await view.get("[data-test=reference-tab-rvs]").trigger("click");
+    await flushPromises();
+
+    expect(useTraceRecheckConfig().traceRecheck.value.referenceMode).toBe("rvs");
+    expect(view.find("[data-test=bundle-error]").exists()).toBe(false);
     view.unmount();
   });
 
@@ -712,10 +821,17 @@ describe("远程证明报告", () => {
     await view.get("[data-test=detail-recheck]").trigger("click");
     await flushPromises();
     expect(api.traceHistoryRecheck).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 9, referenceMode: "bundle", bundlePath: "/tmp/bundle.tar.gz" }),
+      expect.objectContaining({
+        id: 9,
+        referenceMode: "bundle",
+        bundlePath: "/tmp/bundle.tar.gz",
+        tenantId: DEFAULT_TENANT_ID,
+        acceptAnyCert: true,
+      }),
     );
     useTraceRecheckConfig().patchTraceRecheck({ referenceMode: "rvs" });
-    useTngConfig().initializeRvsUrl("https://updated-rvs.test");
+    useTngConfig().model.value.rvsUrl = "https://updated-rvs.test";
+    useTngConfig().markSaved();
     useTngConfig().initializeRvsApiKey("updated-rvs-key");
     await view.get("[data-test=detail-recheck]").trigger("click");
     await flushPromises();

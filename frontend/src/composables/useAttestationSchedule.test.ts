@@ -7,7 +7,7 @@ import { resetModelDiscovery } from "./useModelDiscovery";
 import { useTraceRecheckConfig } from "./useTraceRecheckConfig";
 import { useTngConfig } from "./useTngConfig";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "../attestationSchedule";
-import { DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
+import { DEFAULT_TENANT_ID, DEFAULT_TRACE_RECHECK } from "../traceRecheckConfig";
 
 const api = vi.hoisted(() => ({
   proxyEndpoint: vi.fn(),
@@ -76,7 +76,8 @@ describe("定期对比调度器", () => {
     useAttestationSchedule().resetAttestationSchedule();
     prepareInference();
     useTraceRecheckConfig().initializeTraceRecheck({ ...readyTraceRecheck });
-    useTngConfig().initializeRvsUrl("https://shared-rvs.test");
+    useTngConfig().model.value.rvsUrl = "https://shared-rvs.test";
+    useTngConfig().markSaved();
     useTngConfig().initializeRvsApiKey("shared-rvs-key");
     api.proxyEndpoint.mockResolvedValue([{ port: 18080 }]);
     api.traceBegin.mockResolvedValue({
@@ -135,6 +136,8 @@ describe("定期对比调度器", () => {
         referenceMode: "rvs",
         rvsUrl: "https://shared-rvs.test",
         rvsApiKey: "shared-rvs-key",
+        tenantId: DEFAULT_TENANT_ID,
+        acceptAnyCert: true,
       }),
     );
   });
