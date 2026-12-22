@@ -33,6 +33,19 @@ use {
     },
 };
 
+/// Windows 平台必须从父进程继承的系统变量封闭枚举（清空环境后只回填这三项）。
+///
+/// - `SystemRoot`：Winsock 按它定位 provider DLL，缺失即 `os error 10106`（`windir`
+///   与 `SystemDrive` 都不能替代）。
+/// - `TEMP` / `TMP`：tng 内嵌 `tee-user-sdk.dll` 落盘解压用的临时目录，缺失即
+///   `os error 5`；两者任一存在即可，都列是为了不依赖父进程具体设置了哪一个。
+///
+/// `PATH`、`windir`、`SystemDrive`、`USERPROFILE`、`LOCALAPPDATA`、`APPDATA` 均不在此列，
+/// 也不得注入。改这个清单必须同步改 `openspec/specs/gui-shell/spec.md` 的
+/// 「tng 子进程环境隔离与注入白名单」与 Windows 侧单测。
+#[cfg(windows)]
+const WINDOWS_SYSTEM_ENV: [&str; 3] = ["SystemRoot", "TEMP", "TMP"];
+
 /// 一次被托管拉起的子进程：句柄 + pid + 进程组 id。
 pub struct ManagedChild {
     pub child: Child,
@@ -252,9 +265,11 @@ impl TngSupervisor {
     /// directly. An RA launch must carry the RVS URL; a non-RA launch must not inject
     /// `RATS_TEE_VERIFIER_URL`.
     ///
-    /// The child environment is cleared as a whole first and then filled with whitelisted
-    /// entries only: parent variables (`RVS_API_KEY`, `HTTPS_PROXY`, `RV_CACHE_RA_KEY`, ...)
-    /// are never forwarded, which rules out input paths the GUI cannot see.
+    /// The child environment is cleared as a whole first and then filled with the business
+    /// whitelist plus, on Windows only, the `WINDOWS_SYSTEM_ENV` enumeration (see
+    /// [`Self::apply_child_env`]). Other parent variables (`RVS_API_KEY`, `HTTPS_PROXY`,
+    /// `RV_CACHE_RA_KEY`, ...) are never forwarded, which rules out input paths the GUI
+    /// cannot see.
     fn build_command(
         &self,
         config_content: &str,
@@ -269,10 +284,20 @@ impl TngSupervisor {
         c
     }
 
-    /// Child process environment: clear everything first, then inject the whitelist.
+    /// Child process environment: clear everything first, then inject two classes of
+    /// variables.
+    ///
+    /// Class 1 — the business whitelist: `RUST_LOG` always; `RATS_TEE_VERIFIER_URL`,
+    /// `RVS_API_KEY` (only when non-blank) and `TEE_USER_SDK_EVIDENCE_CA_FILE` only when
+    /// the single ingress has remote attestation enabled.
+    ///
+    /// Class 2 — on Windows only, the closed enumeration `WINDOWS_SYSTEM_ENV`:
+    /// `SystemRoot`, `TEMP`, `TMP` (each inherited from the parent only when present).
+    /// `PATH`, `windir`, `SystemDrive`, `USERPROFILE`, `LOCALAPPDATA` and `APPDATA` are
+    /// never injected, and non-Windows platforms inject no system variable at all.
     ///
     /// `env_clear()` must run before every `env()` call, because it also wipes the
-    /// variables added so far. Parent variables outside the whitelist (`RV_CACHE_RA_KEY`,
+    /// variables added so far. Parent variables outside both classes (`RV_CACHE_RA_KEY`,
     /// `HTTPS_PROXY`, `ITA_API_KEY`, ...) therefore never reach the child; a blank
     /// `RVS_API_KEY` is not injected at all.
     fn apply_child_env(
@@ -284,6 +309,15 @@ impl TngSupervisor {
         evidence_ca: Option<&Path>,
     ) {
         c.env_clear().env("RUST_LOG", &self.rust_log);
+        // Windows 上 `env_clear()` 会连系统位置变量一起抹掉：缺 `SystemRoot` 时 Winsock
+        // 找不到 provider DLL（os error 10106），缺 `TEMP`/`TMP` 时内嵌 `tee-user-sdk.dll`
+        // 无法落盘解压（os error 5）。只回填枚举内、父进程确实存在的项，缺失不造值。
+        #[cfg(windows)]
+        for key in WINDOWS_SYSTEM_ENV {
+            if let Some(value) = std::env::var_os(key) {
+                c.env(key, value);
+            }
+        }
         if ra_required {
             let rvs_url = rvs_url.expect("launch 已保证 RA 启动携带 RVS 地址");
             c.env("RATS_TEE_VERIFIER_URL", rvs_url);
@@ -622,11 +656,78 @@ mod tests {
         );
     }
 
+    /// Windows: prove the child environment is the business whitelist plus the
+    /// [`WINDOWS_SYSTEM_ENV`] enumeration and nothing else. `cmd /c set` prints the real
+    /// child environment, and the test process itself carries `PATH`/`windir`/
+    /// `USERPROFILE`/`APPDATA`/`LOCALAPPDATA`/`SystemDrive`, so a broken `env_clear()` or
+    /// an over-wide enumeration fails here.
+    #[cfg(windows)]
+    #[test]
+    fn child_env_keeps_windows_system_vars_only() {
+        let sup = TngSupervisor::new("tng", 64);
+        let mut cmd = std::process::Command::new("cmd");
+        cmd.args(["/c", "set"]);
+        sup.apply_child_env(
+            &mut cmd,
+            true,
+            Some("https://rvs.example.com"),
+            Some("  adm-key  "),
+            None,
+        );
+        let output = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+
+        let mut names: Vec<String> = text
+            .lines()
+            .filter_map(|line| {
+                line.split_once('=')
+                    .map(|(name, _)| name.to_ascii_uppercase())
+            })
+            .collect();
+        names.sort_unstable();
+
+        // 期望集合 = 业务白名单 ∪ 父进程实际存在的枚举系统变量。
+        let mut expected: Vec<String> = vec![
+            "RATS_TEE_VERIFIER_URL".to_owned(),
+            "RUST_LOG".to_owned(),
+            "RVS_API_KEY".to_owned(),
+        ];
+        for key in WINDOWS_SYSTEM_ENV {
+            if std::env::var_os(key).is_some() {
+                expected.push(key.to_ascii_uppercase());
+            }
+        }
+        expected.sort_unstable();
+        assert_eq!(
+            names, expected,
+            "子进程环境应恰为业务白名单与 Windows 系统变量枚举: {text}"
+        );
+        assert!(
+            text.lines().any(|line| line == "RVS_API_KEY=adm-key"),
+            "值应被 trim: {text}"
+        );
+        for forbidden in [
+            "PATH",
+            "windir",
+            "SystemDrive",
+            "USERPROFILE",
+            "LOCALAPPDATA",
+            "APPDATA",
+        ] {
+            assert!(
+                !names
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(forbidden)),
+                "枚举外父进程变量 {forbidden} 不得透传: {text}"
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn startup_failure_reports_tng_certificate_error_before_proxy_can_start() {
         let dir = tempfile::tempdir().unwrap();
-        let binary = dir.path().join("tng-ra");
+        let binary = dir.path().join("tng");
         std::fs::write(
             &binary,
             "#!/bin/sh\necho 'invalid evidence CA' >&2\nexit 1\n",
