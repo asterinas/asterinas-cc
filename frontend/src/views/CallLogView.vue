@@ -313,14 +313,14 @@ button:disabled {
 .call-log-header p {
   margin: 4px 0 0;
   color: #788da7;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .definitions-button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .secondary {
@@ -365,7 +365,7 @@ select:focus-visible {
   align-items: center;
   gap: 7px;
   color: #718eae;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .filters select {
@@ -377,7 +377,7 @@ select:focus-visible {
   border-radius: 5px;
   background: #fff;
   color: #51749e;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .filters select {
@@ -411,7 +411,7 @@ select:focus-visible {
   border-bottom: 2px solid transparent;
   background: none;
   padding: 10px 0;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -423,7 +423,7 @@ select:focus-visible {
 .tabs > span {
   margin-left: auto;
   color: #7e95af;
-  font-size: 10px;
+  font-size: 12px;
   text-align: right;
 }
 
@@ -478,7 +478,7 @@ select:focus-visible {
   display: grid;
   place-items: center;
   color: #5980ad;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .detail-body {
@@ -496,19 +496,19 @@ select:focus-visible {
 }
 
 .definitions dt {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
   color: #4b719e;
 }
 
 .definitions dd {
   margin: 3px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   color: #607d9f;
 }
 
 .definitions dd code {
-  font-size: 11px;
+  font-size: 12px;
   color: #5177a4;
   overflow-wrap: anywhere;
 }

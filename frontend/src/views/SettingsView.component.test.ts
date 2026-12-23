@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { flushPromises, mount } from "@vue/test-utils";
 import { nextTick } from "vue";
 import {
@@ -27,7 +29,13 @@ import {
 } from "ant-design-vue";
 import SettingsView from "./SettingsView.vue";
 import EntryEditor from "../components/EntryEditor.vue";
-import { DEFAULT_HTTP_PROXY_DOMAIN, DEFAULT_RVS_URL, defaultModel } from "../formspec";
+import {
+  DEFAULT_HTTP_PROXY_DOMAIN,
+  DEFAULT_RVS_URL,
+  DOMAIN_PLACEHOLDER,
+  OPTIONAL_PORT_PLACEHOLDER,
+  defaultModel,
+} from "../formspec";
 import { serialize } from "../configmodel";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
@@ -255,11 +263,13 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     const daysInput = modal.get('[aria-label="日志保留天数"]');
     const confirm = modal.get(".ant-modal-footer .ant-btn-primary");
     expect((daysInput.element as HTMLInputElement).value).toBe("30");
+    expect(modal.text()).toContain("保留 30 天");
     await daysInput.setValue("");
     expect(confirm.attributes("disabled")).toBeDefined();
     await daysInput.setValue("6");
     expect(confirm.attributes("disabled")).toBeDefined();
     await daysInput.setValue("14");
+    expect(modal.text()).toContain("保留 14 天");
     expect(confirm.attributes("disabled")).toBeUndefined();
     expect(tauriMocks.saveCallLogCleanupSettings).toHaveBeenCalledTimes(1);
     await confirm.trigger("click");
@@ -394,7 +404,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
       (wrapper.find('input[placeholder^="如 https://"]').element as HTMLInputElement).value,
     ).toBe(DEFAULT_HTTP_PROXY_DOMAIN);
     expect(
-      (wrapper.find('input[placeholder="远端端口（可留空）"]').element as HTMLInputElement).value,
+      (wrapper.find('input[placeholder="端口（可留空）"]').element as HTMLInputElement).value,
     ).toBe("443");
 
     expect(wrapper.text()).not.toContain("添加 ingress");
@@ -411,9 +421,9 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     const remoteAttestation = wrapper.find('[aria-label="远程证明"]');
     const outwardBinding = wrapper.find('[aria-label="反代对外绑定"]');
     const domain = wrapper.find('input[placeholder^="如 https://"]');
-    const remotePort = wrapper.find('input[placeholder="远端端口（可留空）"]');
+    const remotePort = wrapper.find('input[placeholder="端口（可留空）"]');
     const outwardPort = wrapper.find('input[placeholder="端口（必填）"]');
-    const rvsUrl = wrapper.find('input[placeholder="https://rvs.cloud.misuan.com"]');
+    const rvsUrl = wrapper.find('[data-test="rvs-host"]');
     const rvsApiKey = wrapper.find('input[placeholder="请输入 RVS API Key"]');
     const rawJson = wrapper.find("textarea.json-editor");
     const applyRaw = buttonByText(wrapper, "应用回填表单");
@@ -442,9 +452,9 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     const remoteAttestation = wrapper.find('[aria-label="远程证明"]');
     const outwardBinding = wrapper.find('[aria-label="反代对外绑定"]');
     const domain = wrapper.find('input[placeholder^="如 https://"]');
-    const remotePort = wrapper.find('input[placeholder="远端端口（可留空）"]');
+    const remotePort = wrapper.find('input[placeholder="端口（可留空）"]');
     const outwardPort = wrapper.find('input[placeholder="端口（必填）"]');
-    const rvsUrl = wrapper.find('input[placeholder="https://rvs.cloud.misuan.com"]');
+    const rvsUrl = wrapper.find('[data-test="rvs-host"]');
     const rvsApiKey = wrapper.find('input[placeholder="请输入 RVS API Key"]');
     const rawJson = wrapper.find("textarea.json-editor");
     const applyRaw = buttonByText(wrapper, "应用回填表单");
@@ -495,6 +505,48 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     // 两个子分区同属外层大框，且 RVS 不在网关子分区内部。
     expect(outer.findAll(".settings-subblock")).toHaveLength(2);
     expect(tngBlock.find('[data-test="rvs-config-block"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("两个子分区的域名端口控件结构、宽度与占位文案一致", async () => {
+    const wrapper = await mountView();
+    const tngBlock = wrapper.get('[data-test="tng-config-block"]');
+    const rvsBlock = wrapper.get('[data-test="rvs-config-block"]');
+
+    for (const block of [tngBlock, rvsBlock]) {
+      const group = block.get(".ant-input-group-compact");
+      expect(group.findAll("input")).toHaveLength(2);
+      expect(group.get(`input[placeholder="${DOMAIN_PLACEHOLDER}"]`).attributes("style")).toContain(
+        "calc(100% - 112px)",
+      );
+      expect(
+        group
+          .get(`input[placeholder="${OPTIONAL_PORT_PLACEHOLDER}"]`)
+          .element.parentElement?.getAttribute("style"),
+      ).toContain("width: 112px");
+    }
+
+    // 远端类型与远端字段分属两个表单项，不再挤在同一横排。
+    const selectItem = tngBlock
+      .findAll(".ant-form-item")
+      .find((item) => item.text().includes("远端类型"));
+    const remoteItem = tngBlock
+      .findAll(".ant-form-item")
+      .find((item) => item.text().includes("远端域名端口"));
+    expect(selectItem).toBeDefined();
+    expect(remoteItem).toBeDefined();
+    expect(selectItem!.element.contains(remoteItem!.element)).toBe(false);
+    expect(remoteItem!.element.contains(selectItem!.element)).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("配置锁定开启时显示可见说明，解锁后隐藏", async () => {
+    const wrapper = await mountView();
+    expect(wrapper.find('[data-test="settings-lock-hint"]').text()).toContain("关闭");
+
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
+    await nextTick();
+    expect(wrapper.find('[data-test="settings-lock-hint"]').exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -750,6 +802,31 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     wrapper.unmount();
   });
 
+  it("切换选项卡保留未应用原始 JSON 草稿且说明文案准确", async () => {
+    const wrapper = await mountView();
+    await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
+    await nextTick();
+    const rawTab = wrapper.findAll(".ant-tabs-tab").find((tab) => tab.text().includes("原始 JSON"));
+    const formTab = wrapper.findAll(".ant-tabs-tab").find((tab) => tab.text().includes("结构化"));
+    await rawTab!.trigger("click");
+    await nextTick();
+
+    await wrapper.find("textarea.json-editor").setValue('{"draft": true}');
+    await formTab!.trigger("click");
+    await nextTick();
+    await rawTab!.trigger("click");
+    await nextTick();
+
+    expect((wrapper.find("textarea.json-editor").element as HTMLTextAreaElement).value).toBe(
+      '{"draft": true}',
+    );
+    const hint = wrapper.find('[data-test="raw-json-hint"]').text();
+    expect(hint).toContain("verify");
+    expect(hint).toContain("应用回填表单");
+    expect(hint).not.toContain("未结构化字段");
+    wrapper.unmount();
+  });
+
   it("导入 JSON 保留自定义 RVS 地址且不因 RVS 触发 dirty", async () => {
     const customRvs = "https://private-rvs.example.com:8443";
     model.value.rvsUrl = customRvs;
@@ -828,12 +905,29 @@ describe("密态推理缓存盐配置", () => {
     wrapper.unmount();
   });
 
+  it("盐模式说明与盐值失焦生效提示可见", async () => {
+    const wrapper = await mountView();
+
+    const modeHint = wrapper.find('[data-test="salt-mode-hint"]').text();
+    expect(modeHint).toContain("忽略");
+    expect(modeHint).toContain("添加");
+    expect(modeHint).toContain("覆盖");
+    expect(wrapper.find('[data-test="salt-blur-hint"]').text()).toContain("失焦");
+    wrapper.unmount();
+  });
+
   it("盐配置控件用默认表单行高，不放大密态推理卡", async () => {
     const wrapper = await mountView();
     expect(wrapper.find(".feature-card .ant-input-lg").exists()).toBe(false);
     expect(wrapper.find(".feature-card .ant-input-number-lg").exists()).toBe(false);
     expect(wrapper.find(".feature-card .ant-input-password-lg").exists()).toBe(false);
     wrapper.unmount();
+  });
+
+  it("密态推理卡表单项保留 12px 行间距且末项为 0", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/assets/theme.css"), "utf8");
+    expect(css).toMatch(/\.feature-card \.ant-form-item\s*\{[^}]*margin-bottom:\s*12px;/);
+    expect(css).toMatch(/\.feature-card \.ant-form-item:last-child\s*\{[^}]*margin-bottom:\s*0;/);
   });
 
   it("刷新和保留期限的单位与输入框同一行，沿用表单字号与颜色", async () => {
@@ -995,9 +1089,12 @@ describe("设置页不再承载全链路远程证明配置", () => {
     wrapper.unmount();
   });
 
-  it("已启用功能计数不再包含全链路远程证明", async () => {
+  it("已启用功能计数由实际功能卡数量推导", async () => {
     const wrapper = await mountView();
-    expect(wrapper.find('[data-test="enabled-feature-count"]').text()).toContain("已启用 1 个功能");
+    const cardCount = wrapper.findAll(".feature-card").length;
+    expect(wrapper.find('[data-test="enabled-feature-count"]').text()).toContain(
+      `已启用 ${cardCount} 个功能`,
+    );
     wrapper.unmount();
   });
 

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { parse, serialize, CLIENT_RVS_URL_FIELD } from "./configmodel";
+import {
+  parse,
+  serialize,
+  CLIENT_RVS_URL_FIELD,
+  entryCaDisabledReason,
+  entryCaMatchesOrigin,
+  httpsEntryOrigin,
+} from "./configmodel";
 import {
   DEFAULT_RVS_URL,
   DEFAULT_VERIFY,
@@ -383,5 +390,67 @@ describe("入口自定义 CA", () => {
       ingress: { ...proxyEntry("http://inference.example.com", 30733), entryCa },
     });
     expect(outputIngress(serialize(model)).client_entry_ca).toBeUndefined();
+  });
+
+  it("端口留空时按默认 443 规范化 origin", () => {
+    const entry = proxyEntry("https://Inference.Example.com", null);
+    expect(httpsEntryOrigin(entry)).toBe("https://inference.example.com:443");
+    expect(entryCaDisabledReason(entry)).toBeUndefined();
+    expect(
+      entryCaMatchesOrigin(
+        { id: "a".repeat(64), name: "ca.crt", origin: "https://inference.example.com" },
+        "https://inference.example.com:443",
+      ),
+    ).toBe(true);
+    expect(
+      entryCaMatchesOrigin(
+        { id: "a".repeat(64), name: "ca.crt", origin: "https://inference.example.com:443" },
+        "https://inference.example.com",
+      ),
+    ).toBe(true);
+  });
+
+  it("解析旧的无端口 CA origin 时迁移为显式 443", () => {
+    const legacy = {
+      add_ingress: [
+        {
+          http_proxy: { proxy_listen: {}, dst_filters: [{ domain: "inference.example.com" }] },
+          ohttp: { tls: true },
+          no_ra: true,
+          client_outward: OUTWARD_JSON,
+          client_entry_ca: {
+            id: "b".repeat(64),
+            name: "legacy.crt",
+            origin: "https://inference.example.com",
+          },
+        },
+      ],
+    };
+    const parsed = parse(JSON.stringify(legacy));
+    expect(parsed.error).toBeUndefined();
+    expect(parsed.model?.ingress.entryCa).toEqual({
+      id: "b".repeat(64),
+      name: "legacy.crt",
+      origin: "https://inference.example.com:443",
+    });
+  });
+
+  it("端口留空时仍序列化匹配的 CA 引用", () => {
+    const model = mk({
+      ingress: {
+        ...proxyEntry("https://inference.example.com", null),
+        entryCa: { id: "a".repeat(64), name: "ca.crt", origin: "https://inference.example.com" },
+      },
+    });
+    expect(outputIngress(serialize(model)).client_entry_ca).toBeDefined();
+  });
+
+  it("给出 CA 不可配置的原因", () => {
+    expect(entryCaDisabledReason(proxyEntry("http://inference.example.com", 443))).toContain(
+      "HTTP",
+    );
+    expect(entryCaDisabledReason(proxyEntry("", 443))).toContain("域名");
+    expect(entryCaDisabledReason(proxyEntry("https://bad host", 443))).toContain("格式无效");
+    expect(entryCaDisabledReason(mappingEntry())).toContain("域名代理");
   });
 });

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::AppHandle;
 use tauri::Manager;
+use tauri::ipc::Channel;
 use trace_recheck::{
     AcquiredDocuments, CollectOptions, CollectedEar, CompareOptions, InfravsClient,
     ReferenceSource, TlsPolicy, TraceReport, TraceSession, acquire_documents, compare,
@@ -107,6 +108,13 @@ pub(crate) fn trace_begin() -> Result<TraceProbe, String> {
     })
 }
 
+/// 对比过程阶段，经通道推给前端展示进度横幅。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TraceProgress {
+    pub stage: String,
+}
+
 /// 采集证明记录并与参考值对比，同时把结果与证据写入本机历史。
 ///
 /// 密集 IO 与解析在阻塞任务池中执行；落库与对比在同一任务内完成，避免对比成功后
@@ -115,13 +123,15 @@ pub(crate) fn trace_begin() -> Result<TraceProbe, String> {
 pub(crate) async fn trace_report(
     app: AppHandle,
     request: TraceReportRequest,
+    on_progress: Channel<TraceProgress>,
 ) -> Result<Value, String> {
     let dir = app_data_dir(&app)?;
     let started_at_epoch_ms = now_epoch_ms();
-    let (report, _) =
-        tokio::task::spawn_blocking(move || run_and_store(&dir, request, started_at_epoch_ms))
-            .await
-            .map_err(|error| format!("对比任务已中断: {error}"))??;
+    let (report, _) = tokio::task::spawn_blocking(move || {
+        run_and_store_with_progress(&dir, request, started_at_epoch_ms, Some(&on_progress))
+    })
+    .await
+    .map_err(|error| format!("对比任务已中断: {error}"))??;
     Ok(report)
 }
 
@@ -134,14 +144,25 @@ struct ComparisonOutcome {
 }
 
 /// 执行一次对比并把结果与证据写入 `dir` 下的历史库。
+#[cfg(test)]
 fn run_and_store(
     dir: &Path,
     request: TraceReportRequest,
     started_at_epoch_ms: i64,
 ) -> Result<(Value, i64), String> {
+    run_and_store_with_progress(dir, request, started_at_epoch_ms, None)
+}
+
+fn run_and_store_with_progress(
+    dir: &Path,
+    request: TraceReportRequest,
+    started_at_epoch_ms: i64,
+    on_progress: Option<&Channel<TraceProgress>>,
+) -> Result<(Value, i64), String> {
     // 触发方式先校验：非法值必须在采集与落库之前被拒绝。
     let trigger = trigger_from(&request)?;
-    let outcome = run_report(request).map_err(|error| error.to_string())?;
+    let outcome =
+        run_report_with_progress(request, on_progress).map_err(|error| error.to_string())?;
     persist_outcome(dir, outcome, started_at_epoch_ms, None, None, &trigger)
 }
 
@@ -403,7 +424,23 @@ pub(crate) async fn trace_inspect_bundle(path: String) -> Result<TraceBundleInfo
         .map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 fn run_report(request: TraceReportRequest) -> Result<ComparisonOutcome, trace_recheck::Error> {
+    run_report_with_progress(request, None)
+}
+
+fn send_progress(on_progress: Option<&Channel<TraceProgress>>, stage: &str) {
+    if let Some(channel) = on_progress {
+        let _ = channel.send(TraceProgress {
+            stage: stage.to_string(),
+        });
+    }
+}
+
+fn run_report_with_progress(
+    request: TraceReportRequest,
+    on_progress: Option<&Channel<TraceProgress>>,
+) -> Result<ComparisonOutcome, trace_recheck::Error> {
     let options = CollectOptions {
         poll_timeout: Duration::from_secs(request.poll_timeout_seconds.max(1)),
         poll_interval: Duration::from_millis(request.poll_interval_ms.max(100)),
@@ -412,12 +449,16 @@ fn run_report(request: TraceReportRequest) -> Result<ComparisonOutcome, trace_re
     let tls = tls_policy(request.accept_any_cert);
     let source = reference_source(&request, tls.clone())?;
     let client = InfravsClient::new(request.infravs_url.clone(), request.infravs_api_key.clone())
+        .with_timeout(Duration::from_secs(60))
         .with_tls(tls);
+    send_progress(on_progress, "collectingEvidence");
     let ears = client.collect(&request.nonce, &options)?;
 
     // 先取原文再解析：原文是事后复核的依据，解析结果只是本次对比的输入。
+    send_progress(on_progress, "loadingReferences");
     let acquired = acquire_documents(&source, &ears)?;
     let references = parse_documents(&acquired)?;
+    send_progress(on_progress, "comparing");
     let report = compare(
         &request.nonce,
         &ears,

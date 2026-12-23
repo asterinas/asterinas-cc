@@ -57,7 +57,8 @@ function serializeEntry(e: EntryModel): Record<string, unknown> {
   obj.ohttp = ohttp;
   obj.client_outward = { host: e.outward.host, port: e.outward.port };
   for (const [k, v] of Object.entries(e.extra)) obj[k] = v;
-  if (e.entryCa && e.entryCa.origin === httpsEntryOrigin(e)) obj[ENTRY_CA_FIELD] = e.entryCa;
+  if (e.entryCa && entryCaMatchesOrigin(e.entryCa, httpsEntryOrigin(e)))
+    obj[ENTRY_CA_FIELD] = e.entryCa;
   return obj;
 }
 
@@ -97,16 +98,50 @@ function deriveHttpProxyTls(e: EntryModel): boolean {
   return e.tls === true;
 }
 
-/** 使用独立的 HTTPS 域名和端口，避免更换环境时沿用原入口的信任。 */
+const DEFAULT_HTTPS_PORT = 443;
+
+/** 规范化已保存的入口 CA origin：无端口的 HTTPS origin 视为显式 443。 */
+export function normalizeEntryCaOrigin(origin: string): string {
+  const normalized = origin.trim().toLowerCase();
+  const match = /^https:\/\/([a-z0-9.-]+)$/.exec(normalized);
+  return match ? `https://${match[1]}:${DEFAULT_HTTPS_PORT}` : normalized;
+}
+
+/** 已保存的 CA 引用是否匹配当前入口的规范化 origin。 */
+export function entryCaMatchesOrigin(ca: EntryCa | undefined, origin: string | undefined): boolean {
+  if (!ca || !origin) return false;
+  return normalizeEntryCaOrigin(ca.origin) === normalizeEntryCaOrigin(origin);
+}
+
+/** 自定义入口 CA 当前不可配置的原因；可配置时返回 undefined。 */
+export function entryCaDisabledReason(entry: EntryModel): string | undefined {
+  if (entry.mode !== "http_proxy") return "仅域名代理入口可配置自定义入口 CA";
+  const filter = (entry.fields.dst_filters ?? {}) as Record<string, unknown>;
+  const raw = strOr(filter.domain, "").trim();
+  if (!raw) return "请先填写远端域名，再配置自定义入口 CA";
+  if (!deriveHttpProxyTls(entry)) return "当前为 HTTP 入口，不使用自定义入口 CA";
+  const domain = raw.replace(/^https:\/\//i, "").toLowerCase();
+  if (!/^[a-z0-9.-]+$/.test(domain)) return "域名格式无效，无法配置自定义入口 CA";
+  const port = filter.port;
+  if (port !== undefined && port !== null && port !== "" && !isValidPort(port))
+    return "端口无效，无法配置自定义入口 CA";
+  return undefined;
+}
+
+/** 使用独立的 HTTPS 域名和端口，避免更换环境时沿用原入口的信任。
+ *  端口留空按 scheme 默认端口 443 规范化，使无端口与显式 443 视为同一 origin。 */
 export function httpsEntryOrigin(entry: EntryModel): string | undefined {
-  if (entry.mode !== "http_proxy" || !deriveHttpProxyTls(entry)) return undefined;
+  if (entryCaDisabledReason(entry) !== undefined) return undefined;
   const filter = (entry.fields.dst_filters ?? {}) as Record<string, unknown>;
   const domain = strOr(filter.domain, "")
     .trim()
     .replace(/^https:\/\//i, "")
     .toLowerCase();
-  if (!/^[a-z0-9.-]+$/.test(domain) || !isValidPort(filter.port)) return undefined;
-  return `https://${domain}:${filter.port}`;
+  const rawPort = filter.port;
+  const port =
+    rawPort === undefined || rawPort === null || rawPort === "" ? DEFAULT_HTTPS_PORT : rawPort;
+  if (!isValidPort(port)) return undefined;
+  return `https://${domain}:${port}`;
 }
 
 function isEntryCa(value: unknown): value is EntryCa {
@@ -316,8 +351,9 @@ function parseEntry(
   const entryCa = e[ENTRY_CA_FIELD];
   if (entryCa !== undefined) {
     if (!isEntryCa(entryCa)) return { error: `${at} 自定义入口 CA 引用无效` };
-    if (entryCa.origin === httpsEntryOrigin(model)) {
-      model.entryCa = { id: entryCa.id, name: entryCa.name, origin: entryCa.origin };
+    const origin = httpsEntryOrigin(model);
+    if (entryCaMatchesOrigin(entryCa, origin)) {
+      model.entryCa = { id: entryCa.id, name: entryCa.name, origin: origin! };
     }
   }
   return { model };

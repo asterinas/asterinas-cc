@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
             <a-badge :status="runtimeStatus.running ? 'success' : 'default'" />
             <div>
               <strong>{{ runtimeStatus.statusLabel }}</strong>
-              <div style="color: var(--text-secondary); font-size: 11px">本地进程状态</div>
+              <div style="color: var(--text-secondary); font-size: 12px">本地进程状态</div>
             </div>
           </div>
         </div>

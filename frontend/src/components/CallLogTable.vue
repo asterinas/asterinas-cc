@@ -174,7 +174,7 @@ const statusModel = computed({
 .list-tools > span {
   margin-left: auto;
   color: #94aac3;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .table-scroll {
@@ -187,7 +187,7 @@ table {
   table-layout: fixed;
   text-align: left;
   white-space: normal;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 th {
@@ -195,7 +195,7 @@ th {
   border-top: 1px solid #e6edf7;
   background: #f6f9fd;
   color: #86a0bf;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -240,7 +240,7 @@ td small {
   display: block;
   margin-top: 3px;
   color: #a0b1c8;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 td .badge + small {
@@ -264,7 +264,7 @@ td code {
   padding: 2px 6px;
   background: #eef2f6;
   color: #62778a;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 17px;
 }
 
@@ -300,7 +300,7 @@ td code {
   padding: 35px 15px;
   border-bottom: 1px solid #e8eff8;
   color: #788faa;
-  font-size: 12px;
+  font-size: 13px;
   text-align: center;
 }
 
@@ -314,7 +314,7 @@ td code {
   align-items: center;
   margin-top: 12px;
   color: #91a9c6;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .pagination div {

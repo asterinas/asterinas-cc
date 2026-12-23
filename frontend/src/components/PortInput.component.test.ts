@@ -42,6 +42,8 @@ describe("PortInput", () => {
 
     expect(required.find("input").classes()).toContain("ant-input-status-error");
     expect(optional.find("input").classes()).not.toContain("ant-input-status-error");
+    expect(required.find(".port-input-error").text()).toBe("端口必填");
+    expect(optional.find(".port-input-error").exists()).toBe(false);
     expect(getInputElement(required).value).toBe("");
     expect(getInputElement(optional).value).toBe("");
   });
@@ -74,6 +76,7 @@ describe("PortInput", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(input.value).toBe("");
     expect(wrapper.find("input").classes()).toContain("ant-input-status-error");
+    expect(wrapper.find(".port-input-error").text()).toBe("端口范围 1~65535");
   });
 
   it("rejects overflow and invalid paste while keeping the previous text", async () => {

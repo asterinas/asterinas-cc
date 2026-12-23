@@ -360,14 +360,23 @@ describe("InferenceView", () => {
     expect(messageMocks.warning).not.toHaveBeenCalled();
   });
 
-  it("shows a distinct discovery failure instead of pretending the list is empty", async () => {
+  it("shows the same discovery failure banner as the report page instead of a toast", async () => {
     tauriMocks.discoverModels.mockRejectedValueOnce(new Error("gateway down"));
     const wrapper = mountView();
     await flushPromises();
     const select = wrapper.findComponent(Select);
     expect(select.props("disabled")).toBe(true);
     expect(select.props("placeholder")).toBe("模型列表加载失败");
-    expect(messageMocks.error).toHaveBeenCalledWith(expect.stringContaining("gateway down"));
+    expect(wrapper.find('[data-test="model-discovery-hint"]').text()).toContain(
+      "模型清单加载失败，请检查入口配置后重试",
+    );
+    expect(messageMocks.error).not.toHaveBeenCalled();
+
+    tauriMocks.discoverModels.mockResolvedValueOnce(["model-a"]);
+    await wrapper.get('[data-test="retry-discovery"]').trigger("click");
+    await flushPromises();
+    expect(tauriMocks.discoverModels).toHaveBeenCalledTimes(2);
+    expect(wrapper.find('[data-test="model-discovery-hint"]').exists()).toBe(false);
   });
 
   it("renders only the two-state proxy status without diagnostic counters", async () => {
@@ -439,6 +448,12 @@ describe("InferenceView", () => {
     expect(select.props("disabled")).toBe(false);
   });
 
+  it("shows the empty-list banner and retries without a toast", async () => {
+    const wrapper = await mountAndLoadModels([]);
+    expect(wrapper.find('[data-test="model-discovery-hint"]').text()).toContain("未检测到密态模型");
+    expect(messageMocks.error).not.toHaveBeenCalled();
+  });
+
   it("treats a config without a usable ingress as discovery failure without selectable options", async () => {
     // 模型发现不经过反代：入口不可用时由核心层返回 null，而不是伪装成空清单。
     tauriMocks.discoverModels.mockReset().mockResolvedValue(null);
@@ -447,6 +462,7 @@ describe("InferenceView", () => {
     const select = wrapper.findComponent(Select);
     expect(select.props("disabled")).toBe(true);
     expect(select.props("placeholder")).toBe("模型列表加载失败");
+    expect(wrapper.find('[data-test="model-discovery-hint"]').text()).toContain("模型清单加载失败");
     expect(tauriMocks.discoverModels).toHaveBeenCalled();
     expect(messageMocks.error).not.toHaveBeenCalled();
   });
@@ -1646,14 +1662,14 @@ describe("InferenceView", () => {
     tauriMocks.discoverModels.mockReset();
     tauriMocks.discoverModels.mockRejectedValue(new Error("gateway down"));
 
-    mountView();
+    const wrapper = mountView();
     await flushPromises();
-    const firstAttemptToasts = messageMocks.error.mock.calls.length;
-    expect(firstAttemptToasts).toBe(1);
+    expect(messageMocks.error).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-test="model-discovery-hint"]').text()).toContain("模型清单加载失败");
 
     await vi.advanceTimersByTimeAsync(20_000);
     await flushPromises();
 
-    expect(messageMocks.error.mock.calls.length).toBe(firstAttemptToasts);
+    expect(messageMocks.error).not.toHaveBeenCalled();
   });
 });

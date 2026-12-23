@@ -200,7 +200,7 @@ async function onToggle() {
         <pre
           class="mono overview-log"
           style="
-            font-size: 12px;
+            font-size: 13px;
             white-space: pre-wrap;
             word-break: break-all;
             min-height: 64px;
@@ -213,7 +213,7 @@ async function onToggle() {
           class="mono overview-log"
           style="
             color: #6abf6a;
-            font-size: 12px;
+            font-size: 13px;
             white-space: pre-wrap;
             word-break: break-all;
             min-height: 64px;

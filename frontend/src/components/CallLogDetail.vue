@@ -208,7 +208,7 @@ defineExpose({ focusClose: () => dialogClose.value?.focus({ preventScroll: true 
   display: grid;
   place-items: center;
   color: #5980ad;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .detail-body {
@@ -280,14 +280,14 @@ defineExpose({ focusClose: () => dialogClose.value?.focus({ preventScroll: true 
   display: block;
   margin-bottom: 3px;
   color: #91a9c6;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .detail-grid strong,
 .detail-metrics strong,
 .detail-timestamps dd {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   color: #527ead;
   overflow-wrap: anywhere;

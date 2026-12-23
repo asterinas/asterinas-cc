@@ -21,8 +21,9 @@ pub fn fetch(
     tls: &TlsPolicy,
     ids: &[String],
 ) -> Result<Vec<(String, Vec<u8>)>, Error> {
+    // Reference CoRIM documents can be large; allow slow links to finish downloading.
     let client = tls
-        .apply(reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)))?
+        .apply(reqwest::blocking::Client::builder().timeout(Duration::from_secs(120)))?
         .build()
         .map_err(|error| Error::Request(error.to_string()))?;
 

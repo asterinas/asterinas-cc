@@ -108,6 +108,10 @@ async function prepareFile(file: File) {
   const current = ++operation;
   draft.value = undefined;
   error.value = "";
+  if (!file.name.toLowerCase().endsWith(".pem")) {
+    error.value = "仅支持 .pem 格式的证书文件。";
+    return;
+  }
   reading.value = true;
   try {
     const prepared = await prepareCertificate(file);
@@ -322,7 +326,14 @@ function copyContent(event: ClipboardEvent) {
       >
         <div class="dialog-body">
           <label class="form-label" for="certificate-file">证书文件</label>
-          <input id="certificate-file" ref="fileInput" type="file" hidden @change="selectFile" />
+          <input
+            id="certificate-file"
+            ref="fileInput"
+            type="file"
+            accept=".pem"
+            hidden
+            @change="selectFile"
+          />
           <button
             class="file-picker"
             type="button"
@@ -339,7 +350,7 @@ function copyContent(event: ClipboardEvent) {
                   ? "重新选择或拖入证书文件"
                   : "点击选择或拖入证书文件"
             }}</strong>
-            <small>单个文件不超过 1 MiB</small>
+            <small>仅支持 PEM 文件，单个文件不超过 1 MiB</small>
           </button>
           <div v-if="draft" class="selected-file">
             <svg class="icon" aria-hidden="true"><use href="#certificate-icon-file" /></svg>
@@ -534,7 +545,7 @@ button.primary:hover:not(:disabled) {
 .page-heading p {
   margin-top: 4px;
   color: var(--cert-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .notice {
   margin-bottom: 14px;
@@ -543,7 +554,7 @@ button.primary:hover:not(:disabled) {
   border-radius: 6px;
   background: #f2fbf6;
   color: #398568;
-  font-size: 12px;
+  font-size: 13px;
 }
 .notice.error {
   border-color: #f0d5d9;
@@ -570,12 +581,12 @@ button.primary:hover:not(:disabled) {
   border-radius: 8px;
   color: #7195c2;
   background: #eef5ff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 .list-heading small {
   color: var(--cert-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .table-wrap {
   overflow-x: auto;
@@ -585,7 +596,7 @@ table {
   table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
-  font-size: 12px;
+  font-size: 13px;
   white-space: normal;
 }
 th {
@@ -593,7 +604,7 @@ th {
   padding: 12px 16px;
   background: var(--cert-soft);
   color: #829ab8;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 th:nth-child(2) {
@@ -628,7 +639,7 @@ tr:last-child td {
 }
 .file-name strong {
   color: #4d76a5;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -638,7 +649,7 @@ tr:last-child td {
   border-radius: 4px;
   background: #edf8f3;
   color: #37896c;
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .certificate-actions {
@@ -651,7 +662,7 @@ tr:last-child td {
   padding: 2px 0;
   color: var(--cert-blue);
   background: none;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .empty {
@@ -669,7 +680,7 @@ tr:last-child td {
 }
 .empty p {
   color: #96a9bf;
-  font-size: 12px;
+  font-size: 13px;
 }
 .empty-icon {
   display: grid;
@@ -689,7 +700,7 @@ tr:last-child td {
 p.storage-note {
   margin-top: 13px;
   color: #98abc2;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 dialog {
@@ -767,7 +778,7 @@ dialog::backdrop {
 }
 .file-picker small {
   color: #97acc6;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 .selected-file {
@@ -789,19 +800,19 @@ dialog::backdrop {
 }
 .selected-file strong {
   display: block;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 .selected-file small {
   display: block;
   margin-top: 2px;
   color: #8da4bf;
-  font-size: 11px;
+  font-size: 12px;
 }
 .dialog-body .error {
   margin-top: 10px;
   color: #bd5d6a;
-  font-size: 12px;
+  font-size: 13px;
 }
 .empty.error {
   color: #ab4351;
@@ -819,11 +830,11 @@ dialog::backdrop {
 dt {
   margin-bottom: 3px;
   color: #91a5be;
-  font-size: 11px;
+  font-size: 12px;
 }
 dd {
   color: #5c7fa7;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   overflow-wrap: anywhere;
 }
@@ -831,7 +842,7 @@ dd {
   display: block;
   margin-bottom: 8px;
   color: #6d89a8;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 textarea {
@@ -856,7 +867,7 @@ textarea {
 .encoding-note {
   margin-top: 7px;
   color: #91a5bf;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 @media (max-width: 900px) {
@@ -882,7 +893,7 @@ textarea {
     font-size: 20px;
   }
   .page-heading p {
-    font-size: 11px;
+    font-size: 12px;
   }
   .list-heading small {
     display: none;

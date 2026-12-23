@@ -74,6 +74,35 @@ struct EntryCaBinding {
     origin: String,
 }
 
+/// Normalize an HTTPS origin for CA matching: lowercase, trim, and treat an
+/// omitted port as the scheme default 443 so `https://host` and
+/// `https://host:443` compare equal.
+fn normalize_https_origin(origin: &str) -> Option<String> {
+    let origin = origin.trim().to_ascii_lowercase();
+    let authority = origin.strip_prefix("https://")?;
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    {
+        return None;
+    }
+    match port {
+        Some(port) => {
+            let port: u16 = port.parse().ok()?;
+            if port == 0 {
+                return None;
+            }
+            Some(format!("https://{host}:{port}"))
+        }
+        None => Some(format!("https://{host}:443")),
+    }
+}
+
 /// Resolve local CA references before writing the TNG config or starting the proxy.
 pub fn apply_entry_cas(config: &mut Value, app_data: &Path) -> Result<(), PrepareError> {
     let Some(entries) = config.get_mut("add_ingress").and_then(Value::as_array_mut) else {
@@ -85,19 +114,10 @@ pub fn apply_entry_cas(config: &mut Value, app_data: &Path) -> Result<(), Prepar
         };
         let binding = EntryCaBinding::deserialize(binding)
             .map_err(|_| PrepareError::IngressInvalid("自定义入口 CA 引用无效".to_string()))?;
-        let origin = read_models_origin(entry)
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        let matching_https_origin = origin
-            .strip_prefix("https://")
-            .and_then(|authority| authority.split_once(':'))
-            .is_some_and(|(host, _)| {
-                !host.is_empty()
-                    && host
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-                    && binding.origin == origin
-            });
+        let origin = read_models_origin(entry).unwrap_or_default();
+        let matching_https_origin = normalize_https_origin(&origin)
+            .zip(normalize_https_origin(&binding.origin))
+            .is_some_and(|(origin, bound)| origin == bound);
         if !matching_https_origin {
             return Err(PrepareError::IngressInvalid(
                 "自定义 CA 与当前 HTTPS 入口不匹配，请重新选择证书".to_string(),
@@ -1271,6 +1291,45 @@ mod tests {
         assert!(config.pointer("/add_ingress/0/client_entry_ca").is_none());
         let (_, routes, _) = prepare_launch(&config.to_string(), 40200, &[40201]).unwrap();
         assert_eq!(routes[0].models_ca_files, vec![path]);
+    }
+
+    #[test]
+    fn apply_entry_ca_normalizes_default_https_port_for_matching() {
+        let (profile, id, path) = managed_ca_fixture();
+        let binding = |origin: &str| {
+            serde_json::json!({
+                "add_ingress": [{
+                    "http_proxy": {"proxy_listen": {}, "dst_filters": [
+                        {"domain": "inference.example.com"}
+                    ]},
+                    "ohttp": {"tls": true},
+                    "client_outward": {"host": "127.0.0.1", "port": 18080},
+                    "client_entry_ca": {"id": id, "name": "ca.crt", "origin": origin}
+                }]
+            })
+        };
+
+        for origin in [
+            "https://inference.example.com",
+            "https://inference.example.com:443",
+        ] {
+            let mut config = binding(origin);
+            apply_entry_cas(&mut config, profile.path()).unwrap();
+            assert_eq!(
+                config
+                    .pointer("/add_ingress/0/ohttp/tls_ca_certs/0")
+                    .and_then(Value::as_str),
+                Some(path.as_str())
+            );
+        }
+
+        let mut wrong = binding("https://inference.example.com:8443");
+        assert!(
+            apply_entry_cas(&mut wrong, profile.path())
+                .unwrap_err()
+                .to_string()
+                .contains("不匹配")
+        );
     }
 
     #[test]

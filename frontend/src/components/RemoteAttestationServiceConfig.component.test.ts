@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { mount } from "@vue/test-utils";
 import { Card, Form, Input, InputGroup } from "ant-design-vue";
+import { DOMAIN_PLACEHOLDER } from "../formspec";
 import RemoteAttestationServiceConfig from "./RemoteAttestationServiceConfig.vue";
 
 const globalComponents = {
@@ -55,7 +56,7 @@ describe("RemoteAttestationServiceConfig", () => {
     const wrapper = mountConfig({ value: "https://rvs.cloud.misuan.com" });
 
     expect(hostInput(wrapper).value).toBe("https://rvs.cloud.misuan.com");
-    expect(hostInput(wrapper).placeholder).toBe("https://rvs.cloud.misuan.com");
+    expect(hostInput(wrapper).placeholder).toBe(DOMAIN_PLACEHOLDER);
     expect(portInput(wrapper).value).toBe("");
   });
 
@@ -92,6 +93,7 @@ describe("RemoteAttestationServiceConfig", () => {
 
     expect(hostInput(wrapper).value).toBe("https://rvs.example.com/prefix");
     expect(portInput(wrapper).value).toBe("");
+    expect(portInput(wrapper).disabled).toBe(true);
     expect(wrapper.find('[data-test="rvs-path-warning"]').exists()).toBe(true);
   });
 

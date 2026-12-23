@@ -347,7 +347,7 @@ function shortDateLabel(value: number) {
                 :y="plotTop + ((plotBottom - plotTop) * (i - 1)) / 4 + 3"
                 text-anchor="end"
                 fill="#93a8c2"
-                font-size="11"
+                font-size="12"
               >
                 {{
                   chartMax < 10
@@ -518,7 +518,7 @@ function shortDateLabel(value: number) {
   align-items: center;
   justify-content: space-between;
   gap: 5px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .metric-card b {
@@ -532,13 +532,13 @@ function shortDateLabel(value: number) {
 
 .metric-card b small {
   margin-left: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: #8aa0ba;
 }
 
 .metric-card small {
-  font-size: 10px;
+  font-size: 12px;
   color: #91a9c6;
   line-height: 1.7;
 }
@@ -562,7 +562,7 @@ function shortDateLabel(value: number) {
 }
 
 .history-header h3 {
-  font-size: 13px;
+  font-size: 14px;
   margin: 0;
   color: #4d709b;
   font-weight: 500;
@@ -573,7 +573,7 @@ function shortDateLabel(value: number) {
 .unit,
 .metric-note,
 .bucket-slider {
-  font-size: 10px;
+  font-size: 12px;
   color: #91a9c6;
 }
 
@@ -621,7 +621,7 @@ function shortDateLabel(value: number) {
   place-items: center;
   text-align: center;
   color: #788faa;
-  font-size: 12px;
+  font-size: 13px;
   background: #ffffffd9;
   pointer-events: none;
 }
@@ -632,7 +632,7 @@ function shortDateLabel(value: number) {
 
 .history-axis text {
   fill: #91a9c6;
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .period-detail {
@@ -644,7 +644,7 @@ function shortDateLabel(value: number) {
   border-radius: 5px;
   background: #f6faff;
   color: #7292b7;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .period-detail strong {

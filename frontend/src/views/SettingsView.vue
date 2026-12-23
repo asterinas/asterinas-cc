@@ -47,8 +47,9 @@ import {
 const { model, rvsApiKey, serializeCurrent } = useTngConfig();
 const { apiKey } = useInferenceConfig();
 const { cacheSalt, updateCacheSalt, applyCacheSaltValue, fetchCurrentSalt } = useCacheSaltConfig();
-// 设置页只剩密态推理一张功能卡，计数口径不再包含已移出的全链路远程证明。
-const enabledFeatureCount = 1;
+// 功能配置区的功能卡清单：已启用数量由实际卡片数量推导，避免硬编码。
+const featureCards = ["inference"] as const;
+const enabledFeatureCount = featureCards.length;
 
 // 盐配置改动即时下发反代：不进 TNG dirty，不触发重启；策略字段随统一 commit 写入设置缓存
 // tng.cacheSalt，改动只把定时与定量记录重置。
@@ -106,8 +107,10 @@ const cleanupConfirmation = computed(() => {
   const pending = pendingCleanup.value;
   if (!saved || !pending) return "";
   if (!pending.enabled) return "确认后将停止自动清理，客户端会继续记录调用日志。";
-  if (enablingCleanup.value)
-    return `保留 ${MIN_CALL_LOG_RETENTION_DAYS} 到 ${MAX_CALL_LOG_RETENTION_DAYS} 天。确认后，后台将按调用开始时间分批删除过期日志。`;
+  if (enablingCleanup.value) {
+    const days = pending.retentionDays ?? saved.retentionDays;
+    return `保留 ${days} 天。确认后，后台将按调用开始时间分批删除过期日志。`;
+  }
   if (pending.retentionDays === null) return "";
   if (pending.retentionDays < saved.retentionDays) {
     return "确认后保留 " + pending.retentionDays + " 天，后台将按调用开始时间分批删除过期日志。";
@@ -190,7 +193,8 @@ async function onSaltBlur() {
   const current = await fetchCurrentSalt();
   if (current === null) return;
   if (saltDraft.value !== "" && saltDraft.value !== current) {
-    void applyCacheSaltValue(saltDraft.value);
+    await applyCacheSaltValue(saltDraft.value);
+    message.success("已更新盐值");
     return;
   }
   saltDraft.value = current;
@@ -200,6 +204,7 @@ function generateSaltValue() {
   const value = randomSaltValue();
   saltDraft.value = value;
   void applyCacheSaltValue(value);
+  message.success("已生成并应用新盐值");
 }
 
 onMounted(() => {
@@ -224,6 +229,7 @@ const raEnabled = computed<boolean>({
 });
 const activeTab = ref<"form" | "raw">("form");
 const rawEditing = ref(serializeCurrent());
+const rawDraftDirty = ref(false);
 const configLocked = ref(true);
 const exportingLog = ref(false);
 const openingDataDirectory = ref(false);
@@ -304,10 +310,15 @@ const runtimeView = computed(() => {
 
 function syncRaw() {
   rawEditing.value = serializeCurrent();
+  rawDraftDirty.value = false;
 }
 function onTabChange(key: string | number) {
-  if (key === "raw") syncRaw();
+  if (key === "raw" && !rawDraftDirty.value) syncRaw();
   activeTab.value = key as "form" | "raw";
+}
+function onRawInput(value: string) {
+  rawEditing.value = value;
+  rawDraftDirty.value = true;
 }
 function removeManagedEntryCa(id: string) {
   void Promise.resolve()
@@ -329,6 +340,7 @@ function applyRaw() {
     return;
   }
   model.value = r.model!;
+  rawDraftDirty.value = false;
   cleanupReplacedEntryCa(previousCaId);
   if (r.warnings?.length)
     message.warning("已回填（部分条目被丢弃: " + r.warnings.join("; ") + "）");
@@ -359,6 +371,7 @@ async function onImport() {
       return;
     }
     model.value = r.model!;
+    rawDraftDirty.value = false;
     cleanupReplacedEntryCa(previousCaId);
     syncRaw();
     if (r.warnings?.length)
@@ -474,16 +487,16 @@ watch(
           </a-input-password>
         </a-form-item>
 
-        <div
-          style="height: 1px; background: var(--border-subtle, #f0f0f0); margin: 2px 0 16px"
-        ></div>
-
         <a-form-item label="缓存盐模式">
           <a-radio-group v-model:value="saltMode" button-style="solid" data-test="salt-mode">
             <a-radio-button value="ignore">忽略</a-radio-button>
             <a-radio-button value="add">添加</a-radio-button>
             <a-radio-button value="overwrite">覆盖</a-radio-button>
           </a-radio-group>
+          <div class="subblock-subtitle" data-test="salt-mode-hint">
+            忽略：不介入请求体中的 cache_salt；添加：请求体缺少 cache_salt
+            时补入当前盐；覆盖：把请求体原有 cache_salt 替换为当前盐。
+          </div>
         </a-form-item>
 
         <template v-if="saltMode !== 'ignore'">
@@ -502,6 +515,9 @@ watch(
               />
               <a-button data-test="salt-generate" @click="generateSaltValue">生成随机值</a-button>
             </a-input-group>
+            <div class="subblock-subtitle" data-test="salt-blur-hint">
+              修改盐值后失焦即生效，并重置定时与定量刷新记录。
+            </div>
           </a-form-item>
 
           <a-form-item label="定时刷新">
@@ -576,11 +592,15 @@ watch(
       <template #extra>
         <span style="display: flex; gap: 8px; align-items: center">
           <a-switch v-model:checked="configLocked" aria-label="锁定可信服务配置" />
-          <span style="color: var(--text-secondary); font-size: 13px; white-space: nowrap"
+          <span style="color: var(--text-secondary); font-size: 14px; white-space: nowrap"
             >配置锁定</span
           >
         </span>
       </template>
+
+      <div v-if="configLocked" class="settings-lock-hint" data-test="settings-lock-hint">
+        配置已锁定，关闭标题行「配置锁定」开关后才能编辑可信网关与参考值服务配置。
+      </div>
 
       <a-card size="small" class="settings-subblock" data-test="tng-config-block">
         <template #title>
@@ -593,7 +613,7 @@ watch(
         </template>
         <template #extra>
           <span style="display: flex; gap: 12px; align-items: center">
-            <span style="font-size: 12px; color: var(--text-secondary); white-space: nowrap"
+            <span style="font-size: 13px; color: var(--text-secondary); white-space: nowrap"
               >远程证明</span
             >
             <a-switch v-model:checked="raEnabled" :disabled="configLocked" aria-label="远程证明" />
@@ -612,18 +632,19 @@ watch(
                 >应用回填表单</a-button
               >
             </a-space>
-            <div style="color: var(--text-secondary); margin-bottom: 8px">
-              编辑后点"应用"回填；未结构化字段（RA 等）在此编辑不丢；add_egress 与 ohttp
-              会被丢弃并由锁定值替代。导入/导出只涉及 TNG 配置，不含参考值服务地址。
+            <div style="color: var(--text-secondary); margin-bottom: 8px" data-test="raw-json-hint">
+              编辑后点“应用回填表单”回填；自定义 verify 字段会被丢弃并重置为默认值，add_egress 与
+              ohttp 会被丢弃并由锁定值替代。导入/导出只涉及 TNG 配置，不含参考值服务地址。
             </div>
             <a-textarea
-              v-model:value="rawEditing"
+              :value="rawEditing"
               :disabled="configLocked"
               :rows="18"
               class="json-editor"
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
+              @update:value="onRawInput"
             />
           </a-tab-pane>
         </a-tabs>

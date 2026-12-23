@@ -408,7 +408,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 .verdict-text p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .verdict-meta {
@@ -418,13 +418,13 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   text-align: right;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .verdict-meta dd {
   margin: 2px 0 0;
   color: var(--muted-strong);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -447,7 +447,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 .overview-cell dt {
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .overview-cell dd {
@@ -461,7 +461,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   display: block;
   margin-top: 3px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -472,7 +472,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   border-radius: 6px;
   background: #f7fbff;
   color: var(--muted-strong);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .hop {
@@ -517,7 +517,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 .hop-sub,
 .hop-counts {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* 表格外的标识完整展示：允许换行，不截断。 */
@@ -547,14 +547,14 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 
 .layer-head h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .layer-sum {
   margin-left: auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 /* 参考值文档按分组显示在独立列里：每份一行，完整换行，不截断为省略号。 */
@@ -564,7 +564,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   gap: 2px;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   text-align: left;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -582,7 +582,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   border-block: 1px solid var(--border);
   background: #f7fafd;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .col-result {
@@ -620,7 +620,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   display: inline-block;
   width: 12px;
   color: #9cb8d7;
-  font-size: 10px;
+  font-size: 12px;
   transition: transform 0.12s ease;
 }
 
@@ -633,7 +633,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   grid-column: 1 / -1;
   color: var(--muted-strong);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   text-align: left;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -652,7 +652,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   width: 100%;
   border-collapse: collapse;
   border: 1px solid #e8f0f9;
-  font-size: 12px;
+  font-size: 13px;
   table-layout: auto;
 }
 
@@ -667,7 +667,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 .items-table thead th {
   background: #f7fafd;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -678,7 +678,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 .item-name {
   color: var(--muted-strong);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -686,7 +686,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
 .item-value {
   color: #3f648f;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -711,7 +711,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   display: inline-block;
   padding: 1px 8px;
   border-radius: 10px;
-  font-size: 11.5px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -737,7 +737,7 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   display: block;
   margin-top: 3px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: 12px;
 }
 
 @media (max-width: 860px) {

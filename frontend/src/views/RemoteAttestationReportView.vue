@@ -59,7 +59,7 @@ const openedSnapshot = ref<unknown>();
 const loading = ref(false);
 const snapshotError = ref(false);
 
-const { running, runError, runComparison } = useAttestationComparison();
+const { running, runError, progressStage, runComparison } = useAttestationComparison();
 const bundleInfo = ref<TraceBundleInfo>();
 const bundleError = ref<string>();
 const importing = ref(false);
@@ -122,6 +122,20 @@ const compareBlockedReason = computed(() => {
   if (model.value.trim() === "") return "请选择一个模型后再发起对比";
   if (apiKey.value.trim() === "") return "请先在「设置」的密态推理卡填写 API Key";
   return "";
+});
+
+/** 对比进度横幅的四个阶段：蓝色表示进行中，绿色表示已完成。 */
+const comparisonSteps = [
+  { key: "sending", label: "发送追踪请求" },
+  { key: "collectingEvidence", label: "采集证明记录" },
+  { key: "loadingReferences", label: "加载参考值" },
+  { key: "comparing", label: "度量对比" },
+];
+
+const progressStepIndex = computed(() => {
+  if (progressStage.value === "idle") return -1;
+  const index = comparisonSteps.findIndex((step) => step.key === progressStage.value);
+  return index >= 0 ? index : 0;
 });
 
 /** 报告页自己完成模型发现：不再要求用户先访问密态推理调试页。 */
@@ -592,6 +606,32 @@ onBeforeUnmount(() => {
         </a-button>
       </a-tooltip>
     </header>
+
+    <div
+      v-if="progressStage !== 'idle'"
+      class="compare-progress"
+      data-test="compare-progress"
+      role="status"
+    >
+      <span class="compare-progress-title">对比进度</span>
+      <span
+        v-for="(step, index) in comparisonSteps"
+        :key="step.key"
+        class="compare-progress-step"
+        :class="{
+          'is-active': index === progressStepIndex,
+          'is-done': index < progressStepIndex,
+        }"
+      >
+        {{ step.label }}
+        <span
+          v-if="index < comparisonSteps.length - 1"
+          class="compare-progress-arrow"
+          aria-hidden="true"
+          >→</span
+        >
+      </span>
+    </div>
 
     <p v-if="compareBlockedReason" class="compare-hint" data-test="compare-hint">
       {{ compareBlockedReason }}
@@ -1113,7 +1153,7 @@ onBeforeUnmount(() => {
 .page-heading p {
   margin: 4px 0 0;
   color: var(--report-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .compare-hint {
@@ -1123,7 +1163,46 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: #fdf6e7;
   color: #8a5a00;
-  font-size: 12px;
+  font-size: 13px;
+}
+
+.compare-progress {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: -6px 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #b7d3f5;
+  border-radius: 8px;
+  background: #eef6ff;
+  color: #355d8a;
+  font-size: 13px;
+}
+
+.compare-progress-title {
+  color: #1d4f91;
+  font-weight: 600;
+}
+
+.compare-progress-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #6b86a8;
+}
+
+.compare-progress-step.is-done {
+  color: #2f7d4f;
+}
+
+.compare-progress-step.is-active {
+  color: #1677ff;
+  font-weight: 600;
+}
+
+.compare-progress-arrow {
+  color: #9db4d0;
 }
 
 .report-workspace {
@@ -1145,7 +1224,7 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: #fff;
   color: var(--report-muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 
 /* 三块配置区都不带标题，只靠卡片与间距分组。 */
@@ -1176,7 +1255,7 @@ onBeforeUnmount(() => {
   gap: 5px;
   min-width: 0;
   color: #4b6687;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1209,7 +1288,7 @@ onBeforeUnmount(() => {
 .config-hint {
   margin: 0;
   color: var(--report-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .config-inline input {
@@ -1314,20 +1393,20 @@ onBeforeUnmount(() => {
 .baseline-heading {
   margin-bottom: 13px;
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .baseline-heading h2 {
   margin: 0;
   color: #3c5d80;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
 }
 
 .report-source small,
 .snapshot-row p {
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .report-tabs {
@@ -1360,7 +1439,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: #fff8ea;
   color: #845d29;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .report-sources {
@@ -1380,13 +1459,13 @@ onBeforeUnmount(() => {
   align-items: baseline;
   gap: 6px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .report-source h3 {
   margin: 0;
   color: #567ca7;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -1411,7 +1490,7 @@ onBeforeUnmount(() => {
 .snapshot-row h3 {
   margin: 0;
   color: #3f648f;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1439,7 +1518,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   margin-top: 10px;
   color: var(--report-muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .history-detail-meta {
@@ -1451,12 +1530,12 @@ onBeforeUnmount(() => {
 
 .history-detail-meta dt {
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .history-detail-meta dd {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
@@ -1470,7 +1549,7 @@ onBeforeUnmount(() => {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .report-table th,
@@ -1487,7 +1566,7 @@ onBeforeUnmount(() => {
   border-block: 1px solid var(--report-border);
   background: #f6f8fc;
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -1519,7 +1598,7 @@ onBeforeUnmount(() => {
 
 .snapshot-row :deep(.ant-btn) {
   padding: 3px 9px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .report-view :deep(.ant-btn:not(.ant-btn-primary):enabled:hover) {
@@ -1615,7 +1694,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: #f5f9ff;
   color: var(--report-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .panel-note:first-child {
@@ -1651,7 +1730,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin-bottom: 17px;
   color: #4b6687;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -1707,6 +1786,6 @@ onBeforeUnmount(() => {
   border-radius: 8px;
   background: #fff2f0;
   color: #a8071a;
-  font-size: 13px;
+  font-size: 14px;
 }
 </style>

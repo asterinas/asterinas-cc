@@ -29,6 +29,11 @@ export const DEFAULT_HTTP_PROXY_DST_PORT = 443;
 export const PORT_MIN = 1;
 export const PORT_MAX = 65535;
 
+/** 设置页各域名/端口控件共用的占位文案，保证两个子分区观感一致。 */
+export const DOMAIN_PLACEHOLDER = "如 https://example.com（http:// 或 https:// 前缀决定 TLS）";
+export const REQUIRED_PORT_PLACEHOLDER = "端口（必填）";
+export const OPTIONAL_PORT_PLACEHOLDER = "端口（可留空）";
+
 export function isValidPort(value: unknown): value is number {
   return (
     typeof value === "number" && Number.isInteger(value) && value >= PORT_MIN && value <= PORT_MAX
@@ -208,7 +213,7 @@ export function isRemoteConfigured(model: ConfigModel): boolean {
 
 /** 与 `std::net::Ipv4Addr::from_str`（后端 `out.host.parse::<Ipv4Addr>()`）行为一致：
  * 恰好 4 段、每段 0-255、**拒绝前导零**（单段 "0" 允许、"01"/"010" 不允许）。入参须已 trim。 */
-function isValidIpv4(s: string): boolean {
+export function isValidIpv4(s: string): boolean {
   const parts = s.split(".");
   if (parts.length !== 4) return false;
   for (const p of parts) {

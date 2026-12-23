@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   traceBegin: vi.fn(),
   traceProbe: vi.fn(),
   traceReport: vi.fn(),
+  setTraceProgressListener: vi.fn(),
   traceHistoryLatest: vi.fn(),
   traceHistoryLatestScheduled: vi.fn(),
   discoverModels: vi.fn(),

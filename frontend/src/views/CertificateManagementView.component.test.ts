@@ -12,7 +12,7 @@ const storage = vi.hoisted(() => ({
 }));
 vi.mock("../certificates", () => storage);
 
-const record = { id: "native-id", name: "<script>.crt", format: "PEM", importedAt: 1700000000000 };
+const record = { id: "native-id", name: "<script>.pem", format: "PEM", importedAt: 1700000000000 };
 const draft = { name: record.name, format: record.format, size: 24, contentBase64: "fixture" };
 
 describe("证书管理", () => {
@@ -30,7 +30,7 @@ describe("证书管理", () => {
     expect(view.text()).toContain("暂无证书");
     await view.get("[data-test=import-certificate]").trigger("click");
     const picker = view.get("input[type=file]");
-    expect(picker.attributes("accept")).toBeUndefined();
+    expect(picker.attributes("accept")).toBe(".pem");
     Object.defineProperty(picker.element, "files", { value: [new File(["test"], record.name)] });
     await picker.trigger("change");
     await flushPromises();
@@ -97,7 +97,7 @@ describe("证书管理", () => {
     const view = mount(CertificateManagementView, { attachTo: document.body });
     await flushPromises();
     await view.get("[data-test=import-certificate]").trigger("click");
-    const file = new File(["certificate"], "example.cer");
+    const file = new File(["certificate"], "example.pem");
     await view.get(".file-picker").trigger("drop", { dataTransfer: { files: [file] } });
     await flushPromises();
     expect(storage.prepareCertificate).toHaveBeenCalledWith(file);
@@ -105,6 +105,20 @@ describe("证书管理", () => {
     await view.get("[data-test=save-certificate]").trigger("submit");
     await flushPromises();
     expect(storage.saveCertificate).toHaveBeenCalledWith(draft);
+    view.unmount();
+  });
+
+  it("非 PEM 文件被拒绝且不进入导入流程", async () => {
+    const view = mount(CertificateManagementView, { attachTo: document.body });
+    await flushPromises();
+    await view.get("[data-test=import-certificate]").trigger("click");
+    const file = new File(["certificate"], "example.cer");
+    await view.get(".file-picker").trigger("drop", { dataTransfer: { files: [file] } });
+    await flushPromises();
+
+    expect(view.text()).toContain("仅支持 .pem");
+    expect(storage.prepareCertificate).not.toHaveBeenCalled();
+    expect(view.get("[data-test=save-certificate] .primary").attributes("disabled")).toBeDefined();
     view.unmount();
   });
 

@@ -205,7 +205,7 @@ textarea {
 }
 .brand-subtitle {
   width: 100%;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 15px;
   color: var(--text-tertiary);
   letter-spacing: 0.2px;
@@ -280,7 +280,7 @@ textarea {
   width: 100%;
 }
 .small-text {
-  font-size: 12px;
+  font-size: 13px;
 }
 .mono,
 .code-block {
@@ -324,7 +324,7 @@ textarea {
 .zone-heading small {
   margin-top: 2px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
 }
 .zone-icon {
   width: 34px;
@@ -355,19 +355,19 @@ textarea {
   border-radius: 7px;
   background: white;
   border: 1px solid var(--split);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 550;
 }
 .zone-components i {
   font-style: normal;
   color: var(--text-tertiary);
-  font-size: 9px;
+  font-size: 12px;
   white-space: nowrap;
 }
 .trust-zone p {
   margin: 13px 0 0;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 .secure-segment {
@@ -382,12 +382,12 @@ textarea {
 }
 .secure-segment b {
   color: var(--primary);
-  font-size: 12px;
+  font-size: 13px;
 }
 .secure-segment small {
   min-height: 30px;
   color: var(--text-secondary);
-  font-size: 9px;
+  font-size: 12px;
   line-height: 14px;
 }
 .segment-badge {
@@ -395,7 +395,7 @@ textarea {
   border-radius: 12px;
   color: var(--primary);
   background: var(--primary-soft);
-  font-size: 10px;
+  font-size: 12px;
 }
 .segment-line {
   width: 100%;
@@ -502,7 +502,7 @@ textarea {
 .client-subtitle {
   display: block;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 14px;
 }
 .client-home-link {
   color: var(--primary);
@@ -513,7 +513,7 @@ textarea {
   margin: 6px 0 0;
   max-width: 620px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.7;
 }
 .client-screenshot-wrap {
@@ -539,7 +539,7 @@ textarea {
   margin-top: 7px;
   color: var(--text-tertiary);
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
 }
 .config-title {
   margin: 2px 0 10px;
@@ -560,7 +560,7 @@ textarea {
   color: #d6e4ff;
   overflow: auto;
   line-height: 1.65;
-  font-size: 12px;
+  font-size: 13px;
   white-space: pre-wrap;
 }
 .section-card {
@@ -647,7 +647,7 @@ textarea {
 }
 .boundary-row span {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
 }
 .compare-grid {
   display: grid;
@@ -690,6 +690,27 @@ textarea {
   border: 1px solid var(--split);
   border-radius: 12px;
   background: #fff;
+}
+/* 推理页模型加载状态横幅：与远程证明报告页 compare-hint 保持同一视觉。 */
+.model-discovery-hint {
+  margin: -6px 0 12px;
+  padding: 8px 12px;
+  border: 1px solid #f3d9a4;
+  border-radius: 8px;
+  background: #fdf6e7;
+  color: #8a5a00;
+  font-size: 13px;
+}
+.model-hint-link {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  cursor: pointer;
+}
+.model-hint-link:hover {
+  text-decoration: underline;
 }
 .chat-toolbar {
   flex: 0 0 auto;
@@ -770,7 +791,7 @@ textarea {
 }
 .control-label {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 550;
   white-space: nowrap;
 }
@@ -857,13 +878,13 @@ textarea {
   gap: 8px;
   margin-bottom: 10px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
 }
 .section-label {
   display: block;
   margin-bottom: 5px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 0.3px;
 }
@@ -877,7 +898,7 @@ textarea {
 .reasoning-text {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.75;
   white-space: pre-line;
 }
@@ -894,7 +915,7 @@ textarea {
 .empty-assistant-text {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 13px;
+  font-size: 14px;
 }
 /* 新会话：顶部工具条内、模型下拉左侧的唯一会话重置入口。 */
 .new-session-button {
@@ -951,14 +972,14 @@ textarea {
 }
 .tool-step-name {
   font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 650;
 }
 .tool-step-args,
 .tool-step-summary {
   margin: 6px 0 0;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-all;
@@ -998,7 +1019,7 @@ textarea {
   min-width: 0;
 }
 .new-conversation-label {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   color: var(--text-tertiary);
 }
@@ -1006,7 +1027,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-tertiary);
 }
 .conversation-boundary::before,
@@ -1076,6 +1097,15 @@ textarea {
   margin-top: 20px;
   margin-bottom: 12px;
 }
+.settings-lock-hint {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: rgba(250, 173, 20, 0.1);
+  color: rgba(0, 0, 0, 0.65);
+  font-size: 13px;
+  line-height: 1.5;
+}
 /* 外层分区内的两个子分区（可信网关配置 / 参考值服务配置）共用同一套基线，
    避免卡片尺寸、内容内边距与标题字号各自分叉导致输入框左边缘对不齐。 */
 .settings-subblock {
@@ -1113,14 +1143,14 @@ textarea {
   display: block;
   margin-top: 2px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.5;
 }
 /* 子分区内的降级提示：地址无法拆成域名 + 端口时说明原因。 */
 .subblock-warning {
   margin-top: 6px;
   color: var(--warning);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 /* 子分区标题：标题 + 说明两行，字号与行距由这里统一，模板内不再写 inline 样式。 */
@@ -1133,7 +1163,7 @@ textarea {
   display: block;
   margin-top: 2px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.5;
 }
 .feature-card .ant-card-head {
@@ -1153,6 +1183,9 @@ textarea {
   margin-top: 0;
 }
 .feature-card .ant-form-item {
+  margin-bottom: 12px;
+}
+.feature-card .ant-form-item:last-child {
   margin-bottom: 0;
 }
 .feature-card .ant-form-item-control-input {
@@ -1169,6 +1202,32 @@ textarea {
   font-size: 14px;
   line-height: 32px;
   color: rgba(0, 0, 0, 0.88);
+}
+/* 端口输入：外层容器承载宽度与错误文案，在 compact 输入组内仍按 inline-block 顶部对齐。 */
+.port-input-field {
+  display: inline-block;
+  vertical-align: top;
+}
+.port-input-field .ant-input {
+  width: 100%;
+}
+.ant-input-group-compact > .port-input-field > .ant-input {
+  border-radius: 0;
+}
+.ant-input-group-compact > .port-input-field:first-child > .ant-input {
+  border-start-start-radius: 8px;
+  border-end-start-radius: 8px;
+}
+.ant-input-group-compact > .port-input-field:last-child > .ant-input {
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+}
+.port-input-error {
+  margin-top: 2px;
+  color: var(--error);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
 }
 .feature-icon {
   width: 38px;
@@ -1278,13 +1337,13 @@ textarea {
 }
 .ingress-state-sub {
   margin-top: 6px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-tertiary);
 }
 .ingress-info-list {
   display: grid;
   gap: 6px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--text-secondary);
   margin-top: 12px;
 }
@@ -1338,7 +1397,7 @@ textarea {
   border: 1px solid var(--split);
   border-radius: 8px;
   background: var(--bg-secondary, #fafafa);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   white-space: nowrap;
 }
@@ -1355,7 +1414,7 @@ textarea {
 .proxy-stats-state {
   min-width: 32px;
   text-align: center;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 650;
 }
 .proxy-stats-running {

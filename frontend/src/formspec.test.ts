@@ -8,6 +8,7 @@ import {
   defaultModel,
   isRemoteAttestationEnabled,
   isRemoteConfigured,
+  isValidIpv4,
   isValidPort,
   PORT_MAX,
   PORT_MIN,
@@ -94,6 +95,18 @@ describe("远程证明与启动前配置状态", () => {
     const model = mappingModel("");
     model.ingress.fields["rules"] = [];
     expect(isRemoteConfigured(model)).toBe(true);
+  });
+});
+
+describe("IPv4 有效性判定", () => {
+  it("接受合法 IPv4 并拒绝前导零、越界与主机名", () => {
+    expect(isValidIpv4("10.0.0.1")).toBe(true);
+    expect(isValidIpv4("0.0.0.0")).toBe(true);
+    expect(isValidIpv4("255.255.255.255")).toBe(true);
+    expect(isValidIpv4("010.0.0.1")).toBe(false);
+    expect(isValidIpv4("256.1.1.1")).toBe(false);
+    expect(isValidIpv4("cluster.example.com")).toBe(false);
+    expect(isValidIpv4("10.0.0")).toBe(false);
   });
 });
 

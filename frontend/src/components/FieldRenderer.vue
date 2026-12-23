@@ -1,10 +1,26 @@
 <script setup lang="ts">
-import { LOCALHOST, PORT_MAX, PORT_MIN, type FieldSpec } from "../formspec";
+import { computed } from "vue";
+import {
+  DOMAIN_PLACEHOLDER,
+  isValidIpv4,
+  LOCALHOST,
+  OPTIONAL_PORT_PLACEHOLDER,
+  PORT_MAX,
+  PORT_MIN,
+  REQUIRED_PORT_PLACEHOLDER,
+  type FieldSpec,
+} from "../formspec";
 import PortInput from "./PortInput.vue";
 const props = withDefaults(
   defineProps<{ fields: Record<string, any>; spec: FieldSpec; disabled?: boolean }>(),
   { disabled: false },
 );
+
+const hostInvalid = computed(() => {
+  if (props.spec.type !== "outHostPort") return false;
+  const host = String(props.fields.host ?? "").trim();
+  return host !== "" && !isValidIpv4(host);
+});
 
 /** http_proxy 域名 / 主机名输入统一扣首尾空白；字符串内部字符与大小写保持原样。 */
 function updateDomain(value: string): void {
@@ -51,9 +67,12 @@ function updateDomain(value: string): void {
         required
         :disabled="disabled"
         width="112px"
-        placeholder="远端端口（必填）"
+        :placeholder="REQUIRED_PORT_PLACEHOLDER"
       />
     </a-input-group>
+    <div v-if="hostInvalid" class="subblock-warning" data-test="out-host-error">
+      远端 IP 须为合法 IPv4 地址（如 10.0.0.1）
+    </div>
 
     <!-- 远端域名端口：主机名(domain) + 端口，分两控件、主机名不含端口 -->
     <a-input-group v-else-if="spec.type === 'domainHostPort'" compact>
@@ -61,7 +80,7 @@ function updateDomain(value: string): void {
         :value="fields.domain"
         :disabled="disabled"
         style="width: calc(100% - 112px)"
-        placeholder="如 https://inference.cloud.misuan.com（http:// 或 https:// 前缀决定 TLS）"
+        :placeholder="DOMAIN_PLACEHOLDER"
         autocapitalize="off"
         autocorrect="off"
         spellcheck="false"
@@ -71,7 +90,7 @@ function updateDomain(value: string): void {
         v-model="fields.port"
         :disabled="disabled"
         width="112px"
-        placeholder="远端端口（可留空）"
+        :placeholder="OPTIONAL_PORT_PLACEHOLDER"
       />
     </a-input-group>
   </a-form-item>

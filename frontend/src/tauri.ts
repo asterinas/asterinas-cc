@@ -511,8 +511,21 @@ export interface TraceReport {
   diagnostics: { level: string; code: string; message: string }[];
 }
 
+export type TraceProgressStage = "collectingEvidence" | "loadingReferences" | "comparing";
+
+let traceProgressListener: ((stage: TraceProgressStage) => void) | undefined;
+
+/** 订阅当前对比任务的阶段进度；任务结束由调用方清空。 */
+export function setTraceProgressListener(
+  listener: ((stage: TraceProgressStage) => void) | undefined,
+): void {
+  traceProgressListener = listener;
+}
+
 export async function traceReport(request: TraceReportRequest): Promise<TraceReport> {
-  return invoke<TraceReport>("trace_report", { request });
+  const channel = new Channel<{ stage: TraceProgressStage }>();
+  channel.onmessage = (event) => traceProgressListener?.(event.stage);
+  return invoke<TraceReport>("trace_report", { request, onProgress: channel });
 }
 
 export interface TraceBundleInfo {

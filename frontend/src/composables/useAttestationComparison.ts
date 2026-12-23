@@ -4,6 +4,7 @@
 import { ref, type Ref } from "vue";
 import {
   proxyEndpoint,
+  setTraceProgressListener,
   traceBegin,
   traceHistoryLatest,
   traceProbe,
@@ -27,8 +28,16 @@ export interface ComparisonOutcome {
   busy?: boolean;
 }
 
+export type ComparisonProgressStage =
+  "idle" | "sending" | "collectingEvidence" | "loadingReferences" | "comparing";
+
 const running = ref(false);
 const runError: Ref<string | undefined> = ref();
+const progressStage: Ref<ComparisonProgressStage> = ref("idle");
+
+function resetProgress(): void {
+  progressStage.value = "idle";
+}
 
 function errorText(error: unknown): string {
   return typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
@@ -60,6 +69,7 @@ function buildRequest(nonce: string, trigger: TraceHistoryTrigger): TraceReportR
 function resetAttestationComparison(): void {
   running.value = false;
   runError.value = undefined;
+  resetProgress();
 }
 
 /**
@@ -71,6 +81,8 @@ async function runComparison(trigger: TraceHistoryTrigger): Promise<ComparisonOu
   if (running.value) return { busy: true, error: "已有对比正在进行" };
   running.value = true;
   runError.value = undefined;
+  resetProgress();
+  progressStage.value = "sending";
   const { model, apiKey } = useInferenceConfig();
   try {
     const started = await traceBegin();
@@ -83,7 +95,18 @@ async function runComparison(trigger: TraceHistoryTrigger): Promise<ComparisonOu
       headerName: started.header_name,
       headerValue: started.header_value,
     });
+    progressStage.value = "collectingEvidence";
+    setTraceProgressListener((stage) => {
+      if (
+        stage === "collectingEvidence" ||
+        stage === "loadingReferences" ||
+        stage === "comparing"
+      ) {
+        progressStage.value = stage;
+      }
+    });
     const report = await traceReport(buildRequest(started.nonce, trigger));
+    progressStage.value = "idle";
     // 记录由后端在对比成功时写入；摘要只用于展示完成时间，读不到也不影响结果。
     let record: TraceHistorySummary | undefined;
     try {
@@ -96,12 +119,14 @@ async function runComparison(trigger: TraceHistoryTrigger): Promise<ComparisonOu
   } catch (error) {
     const message = errorText(error);
     runError.value = message;
+    resetProgress();
     return { error: message };
   } finally {
+    setTraceProgressListener(undefined);
     running.value = false;
   }
 }
 
 export function useAttestationComparison() {
-  return { running, runError, runComparison, resetAttestationComparison };
+  return { running, runError, progressStage, runComparison, resetAttestationComparison };
 }

@@ -153,16 +153,11 @@ const { refreshModels: discoverModels, retryModelDiscovery } = useModelDiscovery
 /**
  * 刷新模型清单。
  *
- * 发现逻辑与报告页共用（同一份清单、选中模型与在途锁）；本页只负责失败提示：
- * `silent` 用于后台重试，不切加载态也不弹提示，避免服务端短暂不可用期间刷屏。
+ * 发现逻辑与报告页共用（同一份清单、选中模型与在途锁）；失败状态由页面内横幅呈现，
+ * 与远程证明报告页保持一致，不额外弹出提示。
  */
 function refreshModels(silent = false): Promise<void> {
-  return discoverModels({
-    silent,
-    onError: (text) => {
-      if (!silent) message.error(`模型列表加载失败: ${text}`);
-    },
-  });
+  return discoverModels({ silent });
 }
 
 async function fetchProxy() {
@@ -233,6 +228,23 @@ const modelStateMessage = computed(() => {
       return "";
   }
 });
+
+const modelDiscoveryHint = computed(() => {
+  switch (modelDiscoveryState.value) {
+    case "loading":
+      return "正在加载模型清单…";
+    case "failed":
+      return "模型清单加载失败，请检查入口配置后重试";
+    case "loaded-empty":
+      return "未检测到密态模型";
+    default:
+      return "";
+  }
+});
+
+const canRetryDiscovery = computed(
+  () => modelDiscoveryState.value === "failed" || modelDiscoveryState.value === "loaded-empty",
+);
 
 const canSelectModel = computed(() => modelDiscoveryState.value === "loaded-nonempty");
 const usable = computed(
@@ -642,6 +654,19 @@ function assistantBubbleClass(status: RunStatus): string {
       <a-tag><InfoCircleOutlined /> 演示与接入工具</a-tag>
     </div>
 
+    <p v-if="modelDiscoveryHint" class="model-discovery-hint" data-test="model-discovery-hint">
+      {{ modelDiscoveryHint }}
+      <button
+        v-if="canRetryDiscovery"
+        type="button"
+        class="model-hint-link"
+        data-test="retry-discovery"
+        @click="refreshModels()"
+      >
+        重新加载模型
+      </button>
+    </p>
+
     <a-card class="debug-workbench" :bordered="false">
       <a-tabs v-model:activeKey="activeTab" size="large">
         <template #rightExtra>
@@ -1017,7 +1042,7 @@ function assistantBubbleClass(status: RunStatus): string {
           >
             <div>
               <h4 style="margin: 0 0 4px; font-size: 16px">密态安全如何发生</h4>
-              <span style="color: var(--text-secondary); font-size: 13px"
+              <span style="color: var(--text-secondary); font-size: 14px"
                 >从客户本地到云端推理引擎，查看传输中与使用中的保护过程。</span
               >
             </div>

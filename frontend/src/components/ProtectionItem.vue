@@ -11,7 +11,7 @@ defineProps<{ icon?: any; title: string; description: string; tag: string }>();
       </div>
       <div
         class="small-text"
-        style="color: var(--text-secondary); font-size: 12px; margin-top: 5px; line-height: 1.6"
+        style="color: var(--text-secondary); font-size: 13px; margin-top: 5px; line-height: 1.6"
       >
         {{ description }}
       </div>

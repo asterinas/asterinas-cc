@@ -3,7 +3,7 @@
 // 「可信网关配置」的远端域名端口保持一致。卡片边界与锁定状态由宿主统一提供。
 import { computed } from "vue";
 import { ApiOutlined } from "@ant-design/icons-vue";
-import { DEFAULT_RVS_URL } from "../formspec";
+import { DOMAIN_PLACEHOLDER, OPTIONAL_PORT_PLACEHOLDER } from "../formspec";
 import { joinRvsUrl, splitRvsUrl } from "../rvsAddress";
 import PortInput from "./PortInput.vue";
 
@@ -46,7 +46,7 @@ function updatePort(port: number | null): void {
           <a-input
             :value="parts.host"
             :disabled="disabled"
-            :placeholder="DEFAULT_RVS_URL"
+            :placeholder="DOMAIN_PLACEHOLDER"
             data-test="rvs-host"
             style="width: calc(100% - 112px)"
             autocapitalize="off"
@@ -56,9 +56,9 @@ function updatePort(port: number | null): void {
           />
           <PortInput
             :model-value="parts.port"
-            :disabled="disabled"
+            :disabled="disabled || parts.hasPath"
             width="112px"
-            placeholder="端口（可留空）"
+            :placeholder="OPTIONAL_PORT_PLACEHOLDER"
             data-test="rvs-port"
             @update:model-value="updatePort"
           />

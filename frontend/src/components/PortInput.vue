@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { Input } from "ant-design-vue";
 import { isValidPortDraft, nextPortDraft } from "../portInput";
 
@@ -25,6 +25,11 @@ const emit = defineEmits<{
 
 const draft = ref(toDraft(props.modelValue));
 const error = ref(props.required && draft.value === "");
+const errorMessage = computed(() => {
+  if (!error.value) return "";
+  if (draft.value === "" && props.required) return "端口必填";
+  return "端口范围 1~65535";
+});
 
 function toDraft(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
@@ -87,21 +92,24 @@ function onUpdateValue(value: string): void {
 </script>
 
 <template>
-  <Input
-    :value="draft"
-    :placeholder="placeholder"
-    :status="error ? 'error' : undefined"
-    :disabled="disabled"
-    :maxlength="5"
-    :aria-invalid="error ? 'true' : undefined"
-    type="text"
-    inputmode="numeric"
-    autocomplete="off"
-    autocapitalize="off"
-    autocorrect="off"
-    spellcheck="false"
-    :style="{ width }"
-    @beforeinput="onBeforeinput"
-    @update:value="onUpdateValue"
-  />
+  <div class="port-input-field" :style="{ width }">
+    <Input
+      :value="draft"
+      :placeholder="placeholder"
+      :status="error ? 'error' : undefined"
+      :disabled="disabled"
+      :maxlength="5"
+      :aria-invalid="error ? 'true' : undefined"
+      type="text"
+      inputmode="numeric"
+      autocomplete="off"
+      autocapitalize="off"
+      autocorrect="off"
+      spellcheck="false"
+      style="width: 100%"
+      @beforeinput="onBeforeinput"
+      @update:value="onUpdateValue"
+    />
+    <div v-if="errorMessage" class="port-input-error" role="alert">{{ errorMessage }}</div>
+  </div>
 </template>

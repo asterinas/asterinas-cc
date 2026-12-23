@@ -60,7 +60,7 @@ describe("EntryEditor", () => {
       (wrapper.find('input[placeholder^="如 https://"]').element as HTMLInputElement).value,
     ).toBe(DEFAULT_HTTP_PROXY_DOMAIN);
     expect(
-      (wrapper.find('input[placeholder="远端端口（可留空）"]').element as HTMLInputElement).value,
+      (wrapper.find('input[placeholder="端口（可留空）"]').element as HTMLInputElement).value,
     ).toBe("443");
     expect(wrapper.text()).not.toContain("mapping");
     expect(wrapper.text()).not.toContain("http_proxy");
@@ -142,6 +142,87 @@ describe("EntryEditor", () => {
     expect(entry.entryCa).toBeUndefined();
     expect(removeEntryCa).toHaveBeenCalledWith("a".repeat(64));
     expect(wrapper.text()).toContain("默认信任库");
+  });
+
+  it("端口留空的 HTTPS 域名代理仍显示并可选 CA", async () => {
+    pickAndImportEntryCa.mockResolvedValueOnce({ id: "f".repeat(64), name: "empty-port.crt" });
+    const entry = defaultModel().ingress;
+    entry.fields = {
+      ...entry.fields,
+      dst_filters: { domain: "https://inference.cloud.misuan.com", port: null },
+    };
+    const wrapper = mount(EntryEditor, {
+      props: { entry },
+      global: globalComponents,
+    });
+    const choose = wrapper
+      .findAllComponents(Button)
+      .find((button) => button.text() === "选择证书")!;
+    expect(choose.attributes("disabled")).toBeUndefined();
+
+    await choose.trigger("click");
+    await flushPromises();
+
+    expect(entry.entryCa).toEqual({
+      id: "f".repeat(64),
+      name: "empty-port.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    });
+  });
+
+  it("非 HTTPS 域名代理显示 CA 行但禁用并说明原因", async () => {
+    const entry = defaultModel().ingress;
+    entry.fields = {
+      ...entry.fields,
+      dst_filters: { domain: "http://inference.cloud.misuan.com", port: 443 },
+    };
+    const wrapper = mount(EntryEditor, {
+      props: { entry },
+      global: globalComponents,
+    });
+
+    expect(wrapper.find('[data-test="entry-ca-disabled-reason"]').text()).toContain("HTTP");
+    const choose = wrapper
+      .findAllComponents(Button)
+      .find((button) => button.text() === "选择证书")!;
+    expect(choose.attributes("disabled")).toBeDefined();
+  });
+
+  it("端点映射模式不显示 CA 行", () => {
+    const entry = defaultModel().ingress;
+    entry.mode = "mapping";
+    entry.fields = { rules: [] };
+    const wrapper = mount(EntryEditor, {
+      props: { entry },
+      global: globalComponents,
+    });
+
+    expect(wrapper.text()).not.toContain("自定义入口 CA");
+  });
+
+  it("入口变化时提示原证书已不适用", async () => {
+    const { wrapper, entry } = mountEditor();
+    const ca = {
+      id: "d".repeat(64),
+      name: "old.crt",
+      origin: "https://inference.cloud.misuan.com:443",
+    };
+    await wrapper.setProps({ entry: { ...entry, entryCa: ca } });
+    await nextTick();
+
+    const changed = {
+      ...entry,
+      entryCa: ca,
+      fields: {
+        ...entry.fields,
+        dst_filters: { domain: "https://inference.cloud.misuan.com", port: 30733 },
+      },
+    };
+    await wrapper.setProps({ entry: changed });
+    await nextTick();
+
+    expect(wrapper.find('[data-test="entry-ca-mismatch"]').text()).toContain("重新选择");
+    expect(wrapper.find('[data-test="entry-ca-mismatch"]').text()).toContain("old.crt");
   });
 
   it("入口 origin 中间变化不立即清除引用与受管文件，恢复后仍可继续使用", async () => {

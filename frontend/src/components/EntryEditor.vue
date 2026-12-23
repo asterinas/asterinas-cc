@@ -3,7 +3,7 @@
 // 由宿主（设置页「可信网关配置」子分区）提供，避免出现三层嵌套卡片。
 import { computed, ref } from "vue";
 import { message } from "ant-design-vue";
-import { httpsEntryOrigin } from "../configmodel";
+import { entryCaDisabledReason, entryCaMatchesOrigin, httpsEntryOrigin } from "../configmodel";
 import { pickAndImportEntryCa, removeEntryCa } from "../tauri";
 import {
   INGRESS_FIELDS,
@@ -11,6 +11,7 @@ import {
   DEFAULT_MAPPING_OUT_PORT,
   DEFAULT_LISTEN_PORT,
   LOCALHOST,
+  REQUIRED_PORT_PLACEHOLDER,
   type EntryModel,
   type IngressMode,
 } from "../formspec";
@@ -27,8 +28,13 @@ const remoteTypeOptions = [
 
 const remoteSpec = computed(() => INGRESS_FIELDS[props.entry.mode][1]);
 const caOrigin = computed(() => httpsEntryOrigin(props.entry));
+const caDisabledReason = computed(() => entryCaDisabledReason(props.entry));
+const caAvailable = computed(() => caOrigin.value !== undefined);
 const selectedCa = computed(() =>
-  props.entry.entryCa?.origin === caOrigin.value ? props.entry.entryCa : undefined,
+  entryCaMatchesOrigin(props.entry.entryCa, caOrigin.value) ? props.entry.entryCa : undefined,
+);
+const mismatchedCa = computed(() =>
+  props.entry.entryCa && !selectedCa.value ? props.entry.entryCa : undefined,
 );
 const selectingCa = ref(false);
 
@@ -129,40 +135,39 @@ function onRemTypeChange(val: string | number) {
           required
           :disabled="disabled"
           width="112px"
-          placeholder="端口（必填）"
+          :placeholder="REQUIRED_PORT_PLACEHOLDER"
         />
-        <span style="color: var(--text-secondary); font-size: 12px">{{
+        <span style="color: var(--text-secondary); font-size: 13px">{{
           outwardExternal ? "对外网卡（0.0.0.0，须在受信网络下使用）" : "仅本机访问（127.0.0.1）"
         }}</span>
       </div>
     </a-form-item>
 
-    <!-- 行2：远端类型 + 当前远端字段 同一横排 -->
-    <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start">
-      <div style="flex: 0 0 150px; max-width: 150px">
-        <a-form-item label="远端类型">
-          <a-select
-            :value="entry.mode"
-            style="width: 100%"
-            :options="remoteTypeOptions"
-            :disabled="disabled"
-            @update:value="onRemTypeChange"
-          />
-        </a-form-item>
-      </div>
-      <div style="flex: 1; min-width: 220px">
-        <FieldRenderer :fields="remoteFields" :spec="remoteSpec" :disabled="disabled" />
-      </div>
-    </div>
+    <!-- 行2：远端类型独占一行，当前远端字段独占一行占满内容宽度 -->
+    <a-form-item label="远端类型">
+      <a-select
+        :value="entry.mode"
+        style="width: 200px"
+        :options="remoteTypeOptions"
+        :disabled="disabled"
+        @update:value="onRemTypeChange"
+      />
+    </a-form-item>
+    <FieldRenderer :fields="remoteFields" :spec="remoteSpec" :disabled="disabled" />
 
-    <a-form-item v-if="caOrigin" label="自定义入口 CA">
+    <a-form-item v-if="entry.mode === 'http_proxy'" label="自定义入口 CA">
       <a-space wrap>
         <span>{{ selectedCa?.name ?? "默认信任库" }}</span>
-        <a-button size="small" :disabled="disabled" :loading="selectingCa" @click="selectEntryCa">
+        <a-button
+          size="small"
+          :disabled="disabled || !caAvailable"
+          :loading="selectingCa"
+          @click="selectEntryCa"
+        >
           {{ selectedCa ? "更换证书" : "选择证书" }}
         </a-button>
         <a-button
-          v-if="selectedCa"
+          v-if="selectedCa || mismatchedCa"
           size="small"
           :disabled="disabled || selectingCa"
           @click="clearEntryCa"
@@ -170,6 +175,16 @@ function onRemTypeChange(val: string | number) {
           清除配置
         </a-button>
       </a-space>
+      <div
+        v-if="!caAvailable && caDisabledReason"
+        class="subblock-warning"
+        data-test="entry-ca-disabled-reason"
+      >
+        {{ caDisabledReason }}
+      </div>
+      <div v-if="mismatchedCa" class="subblock-warning" data-test="entry-ca-mismatch">
+        原证书 {{ mismatchedCa.name }} 绑定 {{ mismatchedCa.origin }}，当前入口已变化，请重新选择。
+      </div>
     </a-form-item>
   </a-form>
 </template>

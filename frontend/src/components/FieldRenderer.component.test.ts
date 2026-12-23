@@ -53,4 +53,19 @@ describe("FieldRenderer", () => {
 
     expect(fields.host).toBe(" 10.0.0.1 ");
   });
+
+  it("shows an immediate IPv4 hint for an invalid mapping host", async () => {
+    const fields: Record<string, unknown> = { host: "", port: 80 };
+    const wrapper = mountField(
+      { key: "remote", label: "远端地址端口", type: "outHostPort", required: true },
+      fields,
+    );
+    const host = wrapper.find('input[placeholder="远端 IP（按 TNG 约束须为 IP）"]');
+
+    await host.setValue("cluster.example.com");
+    expect(wrapper.find('[data-test="out-host-error"]').text()).toContain("IPv4");
+
+    await host.setValue("10.0.0.1");
+    expect(wrapper.find('[data-test="out-host-error"]').exists()).toBe(false);
+  });
 });

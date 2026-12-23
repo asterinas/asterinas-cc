@@ -26,6 +26,7 @@ const api = vi.hoisted(() => ({
   traceBegin: vi.fn(),
   traceProbe: vi.fn(),
   traceReport: vi.fn(),
+  setTraceProgressListener: vi.fn(),
   traceInspectBundle: vi.fn(),
   discoverModels: vi.fn(),
   flushSettingsCache: vi.fn(),
@@ -321,6 +322,60 @@ describe("远程证明报告", () => {
     expect(api.traceReport).toHaveBeenCalledWith(
       expect.objectContaining({ nonce: "ab".repeat(32), referenceMode: "bundle" }),
     );
+    view.unmount();
+  });
+
+  it("对比过程中展示四阶段进度横幅，完成后收起", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    let finish!: (value: ReturnType<typeof report>) => void;
+    api.traceReport.mockImplementationOnce(
+      () =>
+        new Promise<ReturnType<typeof report>>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = await mountView();
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    const banner = view.get("[data-test=compare-progress]");
+    expect(banner.text()).toContain("发送追踪请求");
+    expect(banner.text()).toContain("采集证明记录");
+    expect(banner.text()).toContain("加载参考值");
+    expect(banner.text()).toContain("度量对比");
+    expect(banner.text()).not.toContain("追踪请求返回");
+    expect(banner.text()).not.toContain("对比完成");
+
+    finish(report());
+    await flushPromises();
+    expect(view.find("[data-test=compare-progress]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("在线参考值对比也使用同一组四阶段进度", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "rvs",
+      bundlePath: "",
+    });
+    let finish!: (value: ReturnType<typeof report>) => void;
+    api.traceReport.mockImplementationOnce(
+      () =>
+        new Promise<ReturnType<typeof report>>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = await mountView();
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    const banner = view.get("[data-test=compare-progress]");
+    expect(banner.text()).toContain("发送追踪请求");
+    expect(banner.text()).toContain("采集证明记录");
+    expect(banner.text()).toContain("加载参考值");
+    expect(banner.text()).toContain("度量对比");
+    finish(report());
+    await flushPromises();
     view.unmount();
   });
 
