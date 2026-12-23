@@ -1,5 +1,5 @@
 use confidential_inference_chat::{
-    InferenceEffort, InferenceMessage, InferenceRole, InferenceStreamOutcome,
+    InferenceMessage, InferenceRole, InferenceStreamOutcome, ReasoningSelection,
     send_inference_stream_tracked,
 };
 use confidential_inference_core::{
@@ -85,7 +85,9 @@ async fn ui_chat_usage_is_recorded_from_the_stream_by_the_proxy() {
         "secret",
         &[InferenceMessage::new(InferenceRole::User, "private prompt")],
         None,
-        InferenceEffort::default(),
+        Some(ReasoningSelection::Discrete {
+            value: "medium".to_string(),
+        }),
         Some(log.source_marker()),
         None,
         |_| {},

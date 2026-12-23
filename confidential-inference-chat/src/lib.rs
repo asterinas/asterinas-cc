@@ -37,15 +37,16 @@ pub enum InferenceRole {
     Tool,
 }
 
-/// 思考强度。默认值为 medium，与 GUI 默认“中”保持一致。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum InferenceEffort {
-    None,
-    Low,
-    #[default]
-    Medium,
-    High,
+/// 思考参数选择：由模型能力与用户选择共同决定请求字段。
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ReasoningSelection {
+    /// 顶层 `reasoning_effort`（含显式 `"none"`）。
+    Discrete { value: String },
+    /// `chat_template_kwargs.<key> = bool`。
+    Toggle { key: String, enabled: bool },
+    /// `chat_template_kwargs.<key> = number`。
+    Float { key: String, value: f64 },
 }
 
 /// 工具调用类型；当前只支持 `function`（OpenAI compatible 唯一形态）。
@@ -426,7 +427,7 @@ pub async fn send_inference_stream<F>(
     api_key: &str,
     messages: &[InferenceMessage],
     system_prompt: Option<&str>,
-    reasoning_effort: InferenceEffort,
+    reasoning: Option<ReasoningSelection>,
     on_delta: F,
 ) -> Result<InferenceStreamOutcome, String>
 where
@@ -438,7 +439,7 @@ where
         api_key,
         messages,
         system_prompt,
-        reasoning_effort,
+        reasoning,
         None,
         None,
         on_delta,
@@ -510,6 +511,40 @@ pub async fn send_probe_request(
         .ok_or_else(|| connect_error(&request, "响应缺少状态行".to_string(), None))
 }
 
+fn build_request_body(
+    model: &str,
+    messages: &[InferenceMessage],
+    system_prompt: Option<&str>,
+    reasoning: Option<ReasoningSelection>,
+) -> Result<String, String> {
+    let request_messages = build_request_messages(system_prompt, messages)?;
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": request_messages,
+        "stream": true,
+        "stream_options": { "include_usage": true },
+    });
+    match reasoning {
+        Some(ReasoningSelection::Discrete { value }) => {
+            body["reasoning_effort"] = serde_json::Value::String(value);
+        }
+        Some(ReasoningSelection::Toggle { key, enabled }) => {
+            let mut kwargs = serde_json::Map::new();
+            kwargs.insert(key, serde_json::Value::Bool(enabled));
+            body["chat_template_kwargs"] = serde_json::Value::Object(kwargs);
+        }
+        Some(ReasoningSelection::Float { key, value }) => {
+            let number = serde_json::Number::from_f64(value)
+                .ok_or_else(|| "思考强度浮点值非法".to_string())?;
+            let mut kwargs = serde_json::Map::new();
+            kwargs.insert(key, serde_json::Value::Number(number));
+            body["chat_template_kwargs"] = serde_json::Value::Object(kwargs);
+        }
+        None => {}
+    }
+    Ok(body.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn send_inference_stream_tracked<F>(
     port: u16,
@@ -517,7 +552,7 @@ pub async fn send_inference_stream_tracked<F>(
     api_key: &str,
     messages: &[InferenceMessage],
     system_prompt: Option<&str>,
-    reasoning_effort: InferenceEffort,
+    reasoning: Option<ReasoningSelection>,
     log_source: Option<&str>,
     log_call_id: Option<&str>,
     mut on_delta: F,
@@ -525,15 +560,7 @@ pub async fn send_inference_stream_tracked<F>(
 where
     F: FnMut(InferenceDelta),
 {
-    let request_messages = build_request_messages(system_prompt, messages)?;
-    let body = serde_json::json!({
-        "model": model,
-        "messages": request_messages,
-        "stream": true,
-        "stream_options": { "include_usage": true },
-        "reasoning_effort": reasoning_effort,
-    })
-    .to_string();
+    let body = build_request_body(model, messages, system_prompt, reasoning)?;
 
     let addr = format!("127.0.0.1:{port}");
     let authorization = format!("Bearer {api_key}");
@@ -975,21 +1002,39 @@ mod tests {
     }
 
     #[test]
-    fn typed_contracts_serialize_and_reject_invalid_roles_and_efforts() {
+    fn typed_contracts_serialize_and_reject_invalid_roles_and_reasoning() {
         let turn = message("你好");
         let json = serde_json::to_value(&turn).unwrap();
         assert_eq!(json, serde_json::json!({"role":"user","content":"你好"}));
         assert_eq!(turn, serde_json::from_value(json).unwrap());
 
         assert_eq!(
-            serde_json::to_value(InferenceEffort::Medium).unwrap(),
-            serde_json::json!("medium")
+            serde_json::to_value(ReasoningSelection::Discrete {
+                value: "none".to_string(),
+            })
+            .unwrap(),
+            serde_json::json!({"kind":"discrete","value":"none"})
         );
-        assert_eq!(InferenceEffort::default(), InferenceEffort::Medium);
+        assert_eq!(
+            serde_json::to_value(ReasoningSelection::Toggle {
+                key: "enable_thinking".to_string(),
+                enabled: true,
+            })
+            .unwrap(),
+            serde_json::json!({"kind":"toggle","key":"enable_thinking","enabled":true})
+        );
+        assert_eq!(
+            serde_json::to_value(ReasoningSelection::Float {
+                key: "reasoning_effort".to_string(),
+                value: 0.5,
+            })
+            .unwrap(),
+            serde_json::json!({"kind":"float","key":"reasoning_effort","value":0.5})
+        );
         assert!(
             serde_json::from_str::<InferenceMessage>(r#"{"role":"system","content":"x"}"#).is_err()
         );
-        assert!(serde_json::from_str::<InferenceEffort>("\"extreme\"").is_err());
+        assert!(serde_json::from_str::<ReasoningSelection>(r#"{"kind":"weird"}"#).is_err());
 
         let delta = InferenceDelta {
             kind: InferenceDeltaKind::Reasoning,
@@ -1175,7 +1220,9 @@ mod tests {
             "key",
             &messages,
             None,
-            InferenceEffort::default(),
+            Some(ReasoningSelection::Discrete {
+                value: "medium".to_string(),
+            }),
             |_| {},
         )
         .await;
@@ -1275,6 +1322,83 @@ mod tests {
         );
     }
 
+    /// 思考编码：显式档位写顶层 reasoning_effort（含显式 none），toggle/float 写
+    /// chat_template_kwargs，None 省略全部思考字段；非法浮点值报错。
+    #[test]
+    fn request_body_encodes_reasoning_selection_by_kind() {
+        let messages = vec![message("你好")];
+
+        let omitted: Value =
+            serde_json::from_str(&build_request_body("m", &messages, None, None).unwrap()).unwrap();
+        assert!(omitted.get("reasoning_effort").is_none());
+        assert!(omitted.get("chat_template_kwargs").is_none());
+
+        let explicit_none: Value = serde_json::from_str(
+            &build_request_body(
+                "m",
+                &messages,
+                None,
+                Some(ReasoningSelection::Discrete {
+                    value: "none".to_string(),
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(explicit_none["reasoning_effort"], serde_json::json!("none"));
+
+        let toggle: Value = serde_json::from_str(
+            &build_request_body(
+                "m",
+                &messages,
+                None,
+                Some(ReasoningSelection::Toggle {
+                    key: "enable_thinking".to_string(),
+                    enabled: true,
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            toggle["chat_template_kwargs"],
+            serde_json::json!({"enable_thinking": true})
+        );
+        assert!(toggle.get("reasoning_effort").is_none());
+
+        let float: Value = serde_json::from_str(
+            &build_request_body(
+                "m",
+                &messages,
+                None,
+                Some(ReasoningSelection::Float {
+                    key: "reasoning_effort".to_string(),
+                    value: 0.5,
+                }),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            float["chat_template_kwargs"],
+            serde_json::json!({"reasoning_effort": 0.5})
+        );
+        assert!(float.get("reasoning_effort").is_none());
+
+        assert!(
+            build_request_body(
+                "m",
+                &messages,
+                None,
+                Some(ReasoningSelection::Float {
+                    key: "k".to_string(),
+                    value: f64::NAN,
+                }),
+            )
+            .is_err()
+        );
+    }
+
     /// 多轮 body + 思考强度 + 流式契约：模型身份只在 body（由反代转 path），绝不注入
     /// 不注入 `x-model`；body 恒带 stream:true 与 reasoning_effort；成功流逐 delta 顺序回调。
     #[tokio::test]
@@ -1320,7 +1444,9 @@ mod tests {
             "key",
             &request_messages,
             Some(identity_prompt),
-            InferenceEffort::default(),
+            Some(ReasoningSelection::Discrete {
+                value: "medium".to_string(),
+            }),
             move |delta| {
                 d2.lock().unwrap().push(delta);
             },
@@ -1413,7 +1539,9 @@ mod tests {
             "k",
             &messages,
             None,
-            InferenceEffort::High,
+            Some(ReasoningSelection::Discrete {
+                value: "high".to_string(),
+            }),
             move |delta| {
                 d2.lock().unwrap().push(delta);
             },
@@ -1462,7 +1590,9 @@ mod tests {
             "k",
             &messages,
             None,
-            InferenceEffort::Low,
+            Some(ReasoningSelection::Discrete {
+                value: "low".to_string(),
+            }),
             move |delta| {
                 d2.lock().unwrap().push(delta);
             },
@@ -1502,16 +1632,7 @@ mod tests {
             s.flush().await.unwrap();
             drop(s); // 无 0 终帧、无 [DONE] 直接断
         });
-        let r = send_inference_stream(
-            port,
-            "m",
-            "k",
-            &[message("p")],
-            None,
-            InferenceEffort::None,
-            |_| {},
-        )
-        .await;
+        let r = send_inference_stream(port, "m", "k", &[message("p")], None, None, |_| {}).await;
         let e = r.unwrap_err();
         assert!(e.contains("流中断"), "{e}");
         assert!(e.contains("未收到 [DONE]"), "{e}");
@@ -1533,16 +1654,7 @@ mod tests {
             s.write_all(resp.as_bytes()).await.unwrap();
             s.flush().await.unwrap();
         });
-        let r = send_inference_stream(
-            port,
-            "m",
-            "k",
-            &[message("p")],
-            None,
-            InferenceEffort::None,
-            |_| {},
-        )
-        .await;
+        let r = send_inference_stream(port, "m", "k", &[message("p")], None, None, |_| {}).await;
         let e = r.unwrap_err();
         assert!(e.contains("SSE data JSON 解析失败"), "{e}");
         assert!(e.contains("{not-json}"), "{e}");
@@ -1566,16 +1678,7 @@ mod tests {
             s.write_all(resp.as_bytes()).await.unwrap();
             s.flush().await.unwrap();
         });
-        let r = send_inference_stream(
-            port,
-            "m",
-            "k",
-            &[message("p")],
-            None,
-            InferenceEffort::None,
-            |_| {},
-        )
-        .await;
+        let r = send_inference_stream(port, "m", "k", &[message("p")], None, None, |_| {}).await;
         let e = r.unwrap_err();
         assert!(e.contains("WAF block"), "错误应带 body 摘要: {e}");
         assert!(e.contains("不是 SSE 数据流"), "{e}");
@@ -1600,16 +1703,7 @@ mod tests {
             s.write_all(resp.as_bytes()).await.unwrap();
             s.flush().await.unwrap();
         });
-        let r = send_inference_stream(
-            port,
-            "m",
-            "k",
-            &[message("p")],
-            None,
-            InferenceEffort::None,
-            |_| {},
-        )
-        .await;
+        let r = send_inference_stream(port, "m", "k", &[message("p")], None, None, |_| {}).await;
         let e = r.unwrap_err();
         assert!(e.starts_with("发送失败: HTTP 502"), "{e}");
         assert!(e.contains("HttpCipherTextBadResponse"), "{e}");
@@ -1633,16 +1727,7 @@ mod tests {
                 }
             }
         });
-        let r = send_inference_stream(
-            port,
-            "m",
-            "k",
-            &[message("p")],
-            None,
-            InferenceEffort::None,
-            |_| {},
-        )
-        .await;
+        let r = send_inference_stream(port, "m", "k", &[message("p")], None, None, |_| {}).await;
         let e = r.unwrap_err();
         assert!(e.contains("上限"), "{e}");
     }

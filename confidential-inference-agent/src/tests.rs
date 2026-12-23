@@ -39,7 +39,7 @@ fn registers_exactly_the_read_only_tools() {
 
 #[test]
 fn base_url_is_loopback_root_so_rpi_appends_v1_chat_completions() {
-    let model = config::build_model(18080, "my-model");
+    let model = config::build_model(18080, "my-model", None);
     assert_eq!(model.base_url, "http://127.0.0.1:18080");
     assert!(!model.base_url.ends_with("/v1"));
     assert_eq!(model.id, "my-model");
@@ -49,15 +49,33 @@ fn base_url_is_loopback_root_so_rpi_appends_v1_chat_completions() {
 }
 
 #[test]
-fn thinking_level_map_pins_all_four_levels() {
+fn thinking_level_map_pins_all_seven_levels_and_default_omission() {
     assert!(matches!(
         config::thinking_level(AgentEffort::None),
         rpi_ai::types::ThinkingLevel::Off
     ));
     assert_eq!(config::reasoning_effort_for(AgentEffort::None), "none");
+    assert_eq!(
+        config::reasoning_effort_for(AgentEffort::Minimal),
+        "minimal"
+    );
     assert_eq!(config::reasoning_effort_for(AgentEffort::Low), "low");
     assert_eq!(config::reasoning_effort_for(AgentEffort::Medium), "medium");
     assert_eq!(config::reasoning_effort_for(AgentEffort::High), "high");
+    assert_eq!(config::reasoning_effort_for(AgentEffort::Xhigh), "xhigh");
+    assert_eq!(config::reasoning_effort_for(AgentEffort::Max), "max");
+
+    // 默认（不传）映射让 Off 返回 None，从而由 provider 省略字段；显式 none 仍发送 "none"。
+    let default_map = config::thinking_level_map_for(None);
+    assert_eq!(
+        default_map.get(&rpi_ai::types::ThinkingLevel::Off),
+        Some(&None)
+    );
+    let explicit_map = config::thinking_level_map_for(Some(AgentEffort::None));
+    assert_eq!(
+        explicit_map.get(&rpi_ai::types::ThinkingLevel::Off),
+        Some(&Some("none".to_string()))
+    );
 }
 
 #[test]
@@ -392,7 +410,7 @@ async fn runs_multiround_tool_loop_and_replays_context_without_distortion() {
             model_id: "m1".to_string(),
             api_key: "secret-key".to_string(),
             system_prompt: Some("你是测试助手".to_string()),
-            effort: AgentEffort::Medium,
+            effort: Some(AgentEffort::Medium),
         },
         AgentRunRequest {
             context: vec![],
@@ -474,7 +492,7 @@ async fn runs_multiround_tool_loop_and_replays_context_without_distortion() {
             model_id: "m1".to_string(),
             api_key: "secret-key".to_string(),
             system_prompt: None,
-            effort: AgentEffort::Low,
+            effort: Some(AgentEffort::Low),
         },
         AgentRunRequest {
             context,
@@ -529,7 +547,7 @@ async fn reasoning_effort_none_is_sent_for_off() {
             model_id: "m1".to_string(),
             api_key: "k".to_string(),
             system_prompt: None,
-            effort: AgentEffort::None,
+            effort: Some(AgentEffort::None),
         },
         AgentRunRequest {
             context: vec![],
@@ -542,6 +560,36 @@ async fn reasoning_effort_none_is_sent_for_off() {
     .unwrap();
     let captured = server.captured.lock().unwrap();
     assert_eq!(captured[0].body["reasoning_effort"], "none");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn default_effort_omits_reasoning_effort() {
+    let server = spawn_fake_openai(vec![Round::Frames(vec![
+        text_chunk("ok"),
+        finish_chunk("stop"),
+    ])])
+    .await;
+    let (sink, _events) = collector();
+    let (_tx, rx) = oneshot::channel();
+    runner::run_agent_turn(
+        AgentRunConfig {
+            port: server.port,
+            model_id: "m1".to_string(),
+            api_key: "k".to_string(),
+            system_prompt: None,
+            effort: None,
+        },
+        AgentRunRequest {
+            context: vec![],
+            prompt: AgentMessage::new(AgentRole::User, "hi"),
+        },
+        rx,
+        sink,
+    )
+    .await
+    .unwrap();
+    let captured = server.captured.lock().unwrap();
+    assert!(captured[0].body.get("reasoning_effort").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -570,7 +618,7 @@ async fn provider_ignores_system_proxy_for_loopback() {
             model_id: "m1".to_string(),
             api_key: "k".to_string(),
             system_prompt: None,
-            effort: AgentEffort::Medium,
+            effort: Some(AgentEffort::Medium),
         },
         AgentRunRequest {
             context: vec![],
@@ -634,7 +682,7 @@ async fn cancellation_aborts_the_tool_loop_and_reports_stopped() {
             model_id: "m1".to_string(),
             api_key: "k".to_string(),
             system_prompt: None,
-            effort: AgentEffort::Medium,
+            effort: Some(AgentEffort::Medium),
         },
         AgentRunRequest {
             context: vec![],

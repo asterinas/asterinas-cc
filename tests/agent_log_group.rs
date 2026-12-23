@@ -160,7 +160,7 @@ async fn verify_agent_retry_metrics(prior_output: bool) {
             model_id: "model-a".into(),
             api_key: "secret".into(),
             system_prompt: None,
-            effort: AgentEffort::Medium,
+            effort: Some(AgentEffort::Medium),
         },
         AgentRunRequest {
             context: vec![],
@@ -297,7 +297,7 @@ async fn verify_agent_cancellation(during_backoff: bool) {
                 model_id: "model-a".into(),
                 api_key: "secret".into(),
                 system_prompt: None,
-                effort: AgentEffort::Medium,
+                effort: Some(AgentEffort::Medium),
             },
             AgentRunRequest {
                 context: vec![],

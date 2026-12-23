@@ -13,10 +13,11 @@ use confidential_inference_agent::{
     AgentToolCallKind,
 };
 use confidential_inference_chat::{
-    InferenceDelta, InferenceDeltaKind, InferenceEffort, InferenceEvent, InferenceMessage,
-    InferenceRole, InferenceStreamOutcome,
+    InferenceDelta, InferenceDeltaKind, InferenceEvent, InferenceMessage, InferenceRole,
+    InferenceStreamOutcome, ReasoningSelection,
     send_inference_stream_tracked as send_chat_inference_stream,
 };
+use confidential_inference_core::ModelDescriptor;
 use confidential_inference_core::call_log::{AgentCall, CallLog, ClientSend};
 
 use crate::state::{
@@ -106,13 +107,23 @@ fn from_agent_message(message: &AgentRunMessage) -> InferenceMessage {
     }
 }
 
-/// 思考强度（两种模式共用一套档位语义）。
-fn to_agent_effort(effort: InferenceEffort) -> AgentEffort {
-    match effort {
-        InferenceEffort::None => AgentEffort::None,
-        InferenceEffort::Low => AgentEffort::Low,
-        InferenceEffort::Medium => AgentEffort::Medium,
-        InferenceEffort::High => AgentEffort::High,
+/// Agent 模式思考参数：`None` 表示“默认（不传）”，只接受显式离散档位。
+fn to_agent_effort(reasoning: Option<&ReasoningSelection>) -> Result<Option<AgentEffort>, String> {
+    match reasoning {
+        None => Ok(None),
+        Some(ReasoningSelection::Discrete { value }) => match value.as_str() {
+            "none" => Ok(Some(AgentEffort::None)),
+            "minimal" => Ok(Some(AgentEffort::Minimal)),
+            "low" => Ok(Some(AgentEffort::Low)),
+            "medium" => Ok(Some(AgentEffort::Medium)),
+            "high" => Ok(Some(AgentEffort::High)),
+            "xhigh" => Ok(Some(AgentEffort::Xhigh)),
+            "max" => Ok(Some(AgentEffort::Max)),
+            other => Err(format!("Agent 模式不支持思考档位: {other}")),
+        },
+        Some(ReasoningSelection::Toggle { .. } | ReasoningSelection::Float { .. }) => {
+            Err("Agent 模式不支持该思考参数".to_string())
+        }
     }
 }
 
@@ -137,7 +148,7 @@ async fn run_send_inference_stream(
     api_key: String,
     messages: Vec<InferenceMessage>,
     system_prompt: Option<String>,
-    reasoning_effort: InferenceEffort,
+    reasoning: Option<ReasoningSelection>,
     on_event: Channel<InferenceEvent>,
 ) -> Result<InferenceStreamOutcome, String> {
     let cancellation =
@@ -153,7 +164,7 @@ async fn run_send_inference_stream(
             &api_key,
             &messages,
             system_prompt.as_deref(),
-            reasoning_effort,
+            reasoning,
             log.as_ref().map(|log| log.source_marker()),
             send_token.as_deref(),
             |delta| {
@@ -188,7 +199,7 @@ pub(crate) async fn send_inference_stream(
     api_key: String,
     messages: Vec<InferenceMessage>,
     system_prompt: Option<String>,
-    reasoning_effort: InferenceEffort,
+    reasoning: Option<ReasoningSelection>,
     on_event: Channel<InferenceEvent>,
 ) -> Result<InferenceStreamOutcome, String> {
     run_send_inference_stream(
@@ -199,7 +210,7 @@ pub(crate) async fn send_inference_stream(
         api_key,
         messages,
         system_prompt,
-        reasoning_effort,
+        reasoning,
         on_event,
     )
     .await
@@ -290,7 +301,7 @@ pub(crate) async fn run_agent_message(
     api_key: String,
     messages: Vec<InferenceMessage>,
     system_prompt: Option<String>,
-    reasoning_effort: InferenceEffort,
+    reasoning: Option<ReasoningSelection>,
     on_event: Channel<confidential_inference_agent::InferenceEvent>,
 ) -> Result<AgentRunResult, String> {
     let Some((prompt, context)) = messages.split_last() else {
@@ -299,6 +310,7 @@ pub(crate) async fn run_agent_message(
     if prompt.role != InferenceRole::User {
         return Err("Agent 模式本轮输入必须是 user 消息".to_string());
     }
+    let effort = to_agent_effort(reasoning.as_ref())?;
     let cancellation =
         register_inference_cancellation(&state.inference_cancellations, &request_id)?;
     let sink: EventSink = Arc::new(move |event| {
@@ -310,7 +322,7 @@ pub(crate) async fn run_agent_message(
             model_id: model,
             api_key,
             system_prompt,
-            effort: to_agent_effort(reasoning_effort),
+            effort,
         },
         AgentRunRequest {
             context: context.iter().map(to_agent_message).collect(),
@@ -349,7 +361,7 @@ pub(crate) fn stop_inference_stream(
 pub(crate) async fn discover_models(
     app: AppHandle,
     config_json: String,
-) -> Result<Option<Vec<String>>, String> {
+) -> Result<Option<Vec<ModelDescriptor>>, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -371,8 +383,8 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::{
-        InferenceDelta, InferenceDeltaKind, InferenceEffort, InferenceEvent, InferenceMessage,
-        InferenceRole, InferenceStreamOutcome, chat_event_for_delta, from_agent_message,
+        InferenceDelta, InferenceDeltaKind, InferenceEvent, InferenceMessage, InferenceRole,
+        InferenceStreamOutcome, ReasoningSelection, chat_event_for_delta, from_agent_message,
         race_inference_stream_with_cancellation, run_send_inference_stream, to_agent_effort,
         to_agent_message,
     };
@@ -499,7 +511,7 @@ mod tests {
                 "command-key".to_string(),
                 messages,
                 system_prompt.map(str::to_string),
-                InferenceEffort::Medium,
+                None,
                 channel,
             )
             .await
@@ -570,7 +582,9 @@ mod tests {
             "command-key".to_string(),
             vec![InferenceMessage::new(InferenceRole::User, "hi")],
             None,
-            InferenceEffort::High,
+            Some(ReasoningSelection::Discrete {
+                value: "high".to_string(),
+            }),
             channel,
         )
         .await
@@ -616,7 +630,7 @@ mod tests {
             "secret-api-key".into(),
             vec![InferenceMessage::new(InferenceRole::User, "private prompt")],
             None,
-            InferenceEffort::Medium,
+            None,
             channel,
         )
         .await
@@ -683,7 +697,7 @@ mod tests {
                 "secret".into(),
                 vec![InferenceMessage::new(InferenceRole::User, "hello")],
                 None,
-                InferenceEffort::Medium,
+                None,
                 channel,
             )
             .await
@@ -836,20 +850,74 @@ mod tests {
             );
         }
         assert_eq!(
-            to_agent_effort(InferenceEffort::None),
-            confidential_inference_agent::AgentEffort::None
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "none".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::None)
         );
         assert_eq!(
-            to_agent_effort(InferenceEffort::Low),
-            confidential_inference_agent::AgentEffort::Low
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "minimal".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::Minimal)
         );
         assert_eq!(
-            to_agent_effort(InferenceEffort::Medium),
-            confidential_inference_agent::AgentEffort::Medium
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "low".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::Low)
         );
         assert_eq!(
-            to_agent_effort(InferenceEffort::High),
-            confidential_inference_agent::AgentEffort::High
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "medium".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::Medium)
+        );
+        assert_eq!(
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "high".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::High)
+        );
+        assert_eq!(
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "xhigh".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::Xhigh)
+        );
+        assert_eq!(
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "max".to_string()
+            }))
+            .unwrap(),
+            Some(confidential_inference_agent::AgentEffort::Max)
+        );
+        assert_eq!(to_agent_effort(None).unwrap(), None);
+        assert!(
+            to_agent_effort(Some(&ReasoningSelection::Toggle {
+                key: "enable_thinking".to_string(),
+                enabled: true
+            }))
+            .is_err()
+        );
+        assert!(
+            to_agent_effort(Some(&ReasoningSelection::Float {
+                key: "reasoning_effort".to_string(),
+                value: 0.5
+            }))
+            .is_err()
+        );
+        assert!(
+            to_agent_effort(Some(&ReasoningSelection::Discrete {
+                value: "extreme".to_string()
+            }))
+            .is_err()
         );
     }
 }

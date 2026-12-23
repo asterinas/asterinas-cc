@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type { AttestationScheduleSettings } from "./attestationSchedule";
 import type { CacheSaltSettings } from "./cacheSaltConfig";
 import type { TraceRecheckSettings } from "./traceRecheckConfig";
+import type { DiscoveredModel, ReasoningSelection } from "./reasoning";
 import { resumeSettingsCommit, suspendSettingsCommit } from "./dialogGuard";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
@@ -64,9 +65,6 @@ export interface InferenceMessage {
   tool_call_id?: string;
 }
 
-/** vLLM 0.26 thinking 强度。 */
-export type InferenceEffort = "none" | "low" | "medium" | "high";
-
 /** SSE 增量类型。 */
 /** 工具调用在前端的执行状态。 */
 export type ToolStatus = "running" | "ok" | "error" | "cancelled";
@@ -113,7 +111,7 @@ export async function sendInferenceStream(
   apiKey: string,
   messages: InferenceMessage[],
   systemPrompt: string | null,
-  reasoningEffort: InferenceEffort,
+  reasoning: ReasoningSelection | null,
   onEvent: (event: InferenceEvent) => void,
 ): Promise<InferenceStreamOutcome> {
   const channel = new Channel<InferenceEvent>();
@@ -125,7 +123,7 @@ export async function sendInferenceStream(
     apiKey,
     messages,
     systemPrompt,
-    reasoningEffort,
+    reasoning,
     onEvent: channel,
   });
 }
@@ -143,7 +141,7 @@ export async function runAgentMessage(
   apiKey: string,
   messages: InferenceMessage[],
   systemPrompt: string | null,
-  reasoningEffort: InferenceEffort,
+  reasoning: ReasoningSelection | null,
   onEvent: (event: InferenceEvent) => void,
 ): Promise<AgentRunResult> {
   const channel = new Channel<InferenceEvent>();
@@ -155,7 +153,7 @@ export async function runAgentMessage(
     apiKey,
     messages,
     systemPrompt,
-    reasoningEffort,
+    reasoning,
     onEvent: channel,
   });
 }
@@ -170,8 +168,8 @@ export function stopInferenceStream(requestId: string): Promise<boolean> {
  *
  * 返回 `null` 表示当前配置还没有可用的入口地址（未配置，不是失败）。
  */
-export async function discoverModels(configJson: string): Promise<string[] | null> {
-  return invoke<string[] | null>("discover_models", { configJson });
+export async function discoverModels(configJson: string): Promise<DiscoveredModel[] | null> {
+  return invoke<DiscoveredModel[] | null>("discover_models", { configJson });
 }
 
 /**

@@ -2,6 +2,14 @@
 // apiKey 可由启动 bootstrap 从设置缓存恢复；会话与模式只存在于 GUI 进程内存。
 import { ref, type Ref } from "vue";
 import type { InferenceMessage, ToolCall } from "../tauri";
+import {
+  defaultReasoningSelection,
+  normalizeDiscoveredModels,
+  selectionSupportedByCapability,
+  type DiscoveredModel,
+  type ReasoningCapability,
+  type ReasoningUiSelection,
+} from "../reasoning";
 
 export type ModelDiscoveryState = "loading" | "loaded-nonempty" | "loaded-empty" | "failed";
 
@@ -10,6 +18,8 @@ export type RunMode = "chat" | "agent";
 
 const model: Ref<string> = ref("");
 const modelIds: Ref<string[]> = ref([]);
+const modelCatalog: Ref<DiscoveredModel[]> = ref([]);
+const reasoningSelections: Ref<Record<string, ReasoningUiSelection>> = ref({});
 const modelDiscoveryState: Ref<ModelDiscoveryState> = ref("loading");
 const apiKey: Ref<string> = ref("");
 
@@ -18,23 +28,55 @@ function startModelDiscovery(): void {
 }
 
 /** 以服务端返回清单驱动选择器，保持“当前选择必须属于最新清单”的不变量。 */
-function replaceModelList(nextModelIds: string[]): void {
-  modelIds.value = [...nextModelIds];
-  if (nextModelIds.length === 0) {
+function replaceModelList(nextModels: Array<string | DiscoveredModel>): void {
+  const normalized = normalizeDiscoveredModels(nextModels);
+  modelCatalog.value = normalized;
+  modelIds.value = normalized.map((entry) => entry.id);
+
+  const nextSelections: Record<string, ReasoningUiSelection> = {};
+  for (const [id, selection] of Object.entries(reasoningSelections.value)) {
+    const capability = normalized.find((entry) => entry.id === id)?.reasoning;
+    if (capability && selectionSupportedByCapability(selection, capability)) {
+      nextSelections[id] = selection;
+    }
+  }
+  reasoningSelections.value = nextSelections;
+
+  if (normalized.length === 0) {
     model.value = "";
     modelDiscoveryState.value = "loaded-empty";
     return;
   }
-  if (!nextModelIds.includes(model.value)) {
-    model.value = nextModelIds[0];
+  if (!modelIds.value.includes(model.value)) {
+    model.value = modelIds.value[0];
   }
   modelDiscoveryState.value = "loaded-nonempty";
 }
 
 function failModelDiscovery(): void {
+  modelCatalog.value = [];
   modelIds.value = [];
+  reasoningSelections.value = {};
   model.value = "";
   modelDiscoveryState.value = "failed";
+}
+
+function reasoningCapabilityFor(modelId: string): ReasoningCapability | undefined {
+  return modelCatalog.value.find((entry) => entry.id === modelId)?.reasoning;
+}
+
+function reasoningSelectionFor(modelId: string): ReasoningUiSelection {
+  return reasoningSelections.value[modelId] ?? defaultReasoningSelection();
+}
+
+function setReasoningSelection(modelId: string, selection: ReasoningUiSelection): void {
+  const next = { ...reasoningSelections.value };
+  if (selection.kind === "default") {
+    delete next[modelId];
+  } else {
+    next[modelId] = selection;
+  }
+  reasoningSelections.value = next;
 }
 
 /** 只接受当前模型清单中的值；搜索筛选产生的任意文本不能进入状态。 */
@@ -94,11 +136,16 @@ export function useInferenceConfig() {
     initializeApiKey,
     model,
     modelIds,
+    modelCatalog,
+    reasoningSelections,
     modelDiscoveryState,
     selectModel,
     replaceModelList,
     startModelDiscovery,
     failModelDiscovery,
+    reasoningCapabilityFor,
+    reasoningSelectionFor,
+    setReasoningSelection,
     runMode,
     selectRunMode,
     sessionMessages,

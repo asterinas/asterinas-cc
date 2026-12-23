@@ -7,6 +7,9 @@ import { useTngConfig } from "./useTngConfig";
 /** 模型发现的重试间隔：远端模型可能比网关晚就绪，空清单不是终态。 */
 export const MODEL_DISCOVERY_RETRY_MS = 10_000;
 
+/** 已加载清单后的静默刷新间隔：能力可能从 unknown 变为 known。 */
+export const MODEL_DISCOVERY_REFRESH_MS = 60_000;
+
 let inFlight = false;
 let lastAttemptAt = 0;
 
@@ -39,25 +42,31 @@ export function useModelDiscovery() {
     lastAttemptAt = Date.now();
     if (!options.silent) startModelDiscovery();
     try {
-      const ids = await discoverModels(serializeCurrent());
-      if (ids === null) {
+      const models = await discoverModels(serializeCurrent());
+      if (models === null) {
         // 还没有可用入口：这是配置状态，不是请求失败。
         failModelDiscovery();
       } else {
-        replaceModelList(ids);
+        replaceModelList(models);
       }
     } catch (error) {
-      failModelDiscovery();
+      if (!(options.silent && modelDiscoveryState.value === "loaded-nonempty")) {
+        failModelDiscovery();
+      }
       options.onError?.(String(error));
     } finally {
       inFlight = false;
     }
   }
 
-  /** 清单为空或失败时按间隔重试：服务端恢复后无需用户手动刷新或重启页面。 */
+  /** 清单为空或失败时按重试间隔补取；已加载清单后按刷新间隔静默更新能力。 */
   function retryModelDiscovery(): void {
     if (inFlight) return;
-    if (modelDiscoveryState.value === "loaded-nonempty") return;
+    if (modelDiscoveryState.value === "loaded-nonempty") {
+      if (Date.now() - lastAttemptAt < MODEL_DISCOVERY_REFRESH_MS) return;
+      void refreshModels({ silent: true });
+      return;
+    }
     if (Date.now() - lastAttemptAt < MODEL_DISCOVERY_RETRY_MS) return;
     void refreshModels({ silent: true });
   }

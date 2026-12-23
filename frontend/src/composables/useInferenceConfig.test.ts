@@ -61,6 +61,98 @@ describe("useInferenceConfig model discovery state", () => {
   });
 });
 
+describe("useInferenceConfig reasoning capabilities and selections", () => {
+  beforeEach(() => {
+    const state = useInferenceConfig();
+    state.failModelDiscovery();
+    state.selectModel("");
+  });
+
+  it("stores model capabilities and defaults reasoning selection to default", () => {
+    const state = useInferenceConfig();
+    state.replaceModelList([
+      {
+        id: "model-a",
+        reasoning: {
+          mode: "discrete",
+          values: ["low", "high", "none"],
+          default: "none",
+          disable_supported: false,
+        },
+      },
+    ]);
+    expect(state.reasoningCapabilityFor("model-a")).toEqual({
+      mode: "discrete",
+      values: ["low", "high", "none"],
+      default: "none",
+      disable_supported: false,
+    });
+    expect(state.reasoningSelectionFor("model-a")).toEqual({ kind: "default" });
+  });
+
+  it("remembers selections per model and prunes unsupported ones on refresh", () => {
+    const state = useInferenceConfig();
+    const modelA = {
+      id: "model-a",
+      reasoning: {
+        mode: "discrete" as const,
+        values: ["low", "high", "none"],
+        default: "none",
+        disable_supported: false,
+      },
+    };
+    const modelB = {
+      id: "model-b",
+      reasoning: {
+        mode: "discrete" as const,
+        values: ["low"],
+        default: "low",
+        disable_supported: false,
+      },
+    };
+    state.replaceModelList([modelA, modelB]);
+    state.setReasoningSelection("model-a", { kind: "discrete", value: "high" });
+    state.setReasoningSelection("model-b", { kind: "discrete", value: "high" });
+    expect(state.reasoningSelectionFor("model-a")).toEqual({ kind: "discrete", value: "high" });
+
+    state.replaceModelList([modelA, modelB]);
+    expect(state.reasoningSelectionFor("model-a")).toEqual({ kind: "discrete", value: "high" });
+    expect(state.reasoningSelectionFor("model-b")).toEqual({ kind: "default" });
+
+    state.replaceModelList([
+      {
+        ...modelA,
+        reasoning: { ...modelA.reasoning, values: ["low"] },
+      },
+      modelB,
+    ]);
+    expect(state.reasoningSelectionFor("model-a")).toEqual({ kind: "default" });
+  });
+
+  it("drops selections for removed models and on failed discovery", () => {
+    const state = useInferenceConfig();
+    state.replaceModelList([
+      {
+        id: "model-a",
+        reasoning: { mode: "toggle", via: "chat_template_kwargs.enable_thinking" },
+      },
+    ]);
+    state.setReasoningSelection("model-a", { kind: "toggle", enabled: true });
+    state.replaceModelList([]);
+    expect(state.reasoningSelectionFor("model-a")).toEqual({ kind: "default" });
+
+    state.replaceModelList([
+      {
+        id: "model-a",
+        reasoning: { mode: "toggle", via: "chat_template_kwargs.enable_thinking" },
+      },
+    ]);
+    state.setReasoningSelection("model-a", { kind: "toggle", enabled: true });
+    state.failModelDiscovery();
+    expect(state.reasoningSelectionFor("model-a")).toEqual({ kind: "default" });
+  });
+});
+
 describe("useInferenceConfig shared session", () => {
   beforeEach(() => {
     useInferenceConfig().newSession();

@@ -73,15 +73,18 @@ pub enum AgentRole {
     Tool,
 }
 
-/// 思考强度，取值与 GUI 的"关/低/中/高"一一对应。
+/// 思考强度，与 API 层七档枚举一一对应。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentEffort {
     None,
+    Minimal,
     Low,
     #[default]
     Medium,
     High,
+    Xhigh,
+    Max,
 }
 
 /// 工具调用在前端的执行状态。

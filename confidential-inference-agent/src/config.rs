@@ -39,24 +39,41 @@ pub const TOOL_SUMMARY_LIMIT: usize = 4000;
 pub fn thinking_level(effort: AgentEffort) -> ThinkingLevel {
     match effort {
         AgentEffort::None => ThinkingLevel::Off,
+        AgentEffort::Minimal => ThinkingLevel::Minimal,
         AgentEffort::Low => ThinkingLevel::Low,
         AgentEffort::Medium => ThinkingLevel::Medium,
         AgentEffort::High => ThinkingLevel::High,
+        AgentEffort::Xhigh => ThinkingLevel::Xhigh,
+        AgentEffort::Max => ThinkingLevel::Max,
     }
 }
 
 /// 思考强度 → 请求里的 `reasoning_effort` 取值。
 ///
-/// rpi 在 `ThinkingLevel::Off` 时默认**省略** `reasoning_effort`，而规格要求"关"必须
-/// 发 `"none"`；`thinking_level_map` 的 `Off` 项正是为此而钉，其余档位同时钉住以免
-/// 依赖 provider 默认值。
+/// rpi 在 `ThinkingLevel::Off` 时默认**省略** `reasoning_effort`；显式 `none` 档位必须
+/// 发 `"none"`，由 `thinking_level_map` 的 `Off` 项钉住；其余档位同时钉住以免依赖
+/// provider 默认值。
 pub fn thinking_level_map() -> ThinkingLevelMap {
     BTreeMap::from([
         (ThinkingLevel::Off, Some("none".to_string())),
+        (ThinkingLevel::Minimal, Some("minimal".to_string())),
         (ThinkingLevel::Low, Some("low".to_string())),
         (ThinkingLevel::Medium, Some("medium".to_string())),
         (ThinkingLevel::High, Some("high".to_string())),
+        (ThinkingLevel::Xhigh, Some("xhigh".to_string())),
+        (ThinkingLevel::Max, Some("max".to_string())),
     ])
+}
+
+/// 按本次运行选择构造映射：`None`（默认不传）令 `Off` 映射为 `None` 以省略字段，
+/// 显式档位（含显式 `none`）使用完整映射。
+pub fn thinking_level_map_for(effort: Option<AgentEffort>) -> ThinkingLevelMap {
+    if effort.is_some() {
+        return thinking_level_map();
+    }
+    let mut map = thinking_level_map();
+    map.insert(ThinkingLevel::Off, None);
+    map
 }
 
 /// `reasoning_effort` 的取值（供单测与文档核对映射）。
@@ -74,7 +91,7 @@ pub fn base_url(port: u16) -> String {
 }
 
 /// 构造 OpenAI-compatible 模型：模型身份由 `id` 决定（对应 `body.model`）。
-pub fn build_model(port: u16, model_id: &str) -> Model {
+pub fn build_model(port: u16, model_id: &str, effort: Option<AgentEffort>) -> Model {
     let mut model = Model::new(
         model_id.to_string(),
         model_id.to_string(),
@@ -83,7 +100,7 @@ pub fn build_model(port: u16, model_id: &str) -> Model {
         base_url(port),
     );
     model.reasoning = true;
-    model.thinking_level_map = Some(thinking_level_map());
+    model.thinking_level_map = Some(thinking_level_map_for(effort));
     model.compat = Some(StreamingProtocolCompat::OpenaiCompletions(
         OpenaiCompletionsCompat {
             supports_reasoning_effort: Some(true),
@@ -156,7 +173,7 @@ pub fn build_session() -> Session {
 /// 组装 `AgentHarnessOptions`：只读工具、空 resources、关闭 compaction、事件走 emitter。
 pub fn build_options(
     model: Model,
-    effort: AgentEffort,
+    effort: Option<AgentEffort>,
     system_prompt: Option<String>,
     provider: Arc<dyn Provider>,
     session: Session,
@@ -164,7 +181,7 @@ pub fn build_options(
 ) -> AgentHarnessOptions {
     AgentHarnessOptions {
         model,
-        thinking_level: thinking_level(effort),
+        thinking_level: effort.map(thinking_level).unwrap_or(ThinkingLevel::Off),
         active_tool_names: active_tool_names(),
         tools: build_tools(),
         system_prompt,

@@ -3,7 +3,36 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+/// Normalized reasoning capability for the OpenAI chat protocol bucket.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+pub enum ReasoningCapability {
+    Unknown,
+    None,
+    Discrete {
+        values: Vec<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        default: Option<String>,
+        disable_supported: bool,
+    },
+    Toggle {
+        via: String,
+    },
+    Continuous {
+        via: String,
+        probed_values: Vec<f64>,
+    },
+}
+
+/// One discovered model with its normalized reasoning capability.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelDescriptor {
+    pub id: String,
+    pub reasoning: ReasoningCapability,
+}
 
 /// 直接从 capi origin 拉取模型清单，不经过本地反代，也不依赖 TNG 是否运行。
 ///
@@ -17,7 +46,7 @@ use serde_json::Value;
 pub async fn discover_models(
     config_json: &str,
     app_data: &Path,
-) -> Result<Option<Vec<String>>, String> {
+) -> Result<Option<Vec<ModelDescriptor>>, String> {
     let config: Value =
         serde_json::from_str(config_json).map_err(|e| format!("TNG 配置不是有效 JSON: {e}"))?;
     let Some(entry) = config
@@ -55,7 +84,7 @@ pub async fn discover_models(
         .bytes()
         .await
         .map_err(|e| format!("读取模型列表响应失败: {e}"))?;
-    parse_model_list(status, &body).map(Some)
+    parse_model_catalog(status, &body).map(Some)
 }
 
 /// 解析入口绑定的 CA：优先用已展开的 `ohttp.tls_ca_certs`，否则按 `client_entry_ca.id` 解析。
@@ -95,8 +124,8 @@ fn entry_ca_certificates(
     Ok(certificates)
 }
 
-/// 解析 OpenAI-compatible `/v1/models` 响应，返回不重复、非空白的模型 ID。
-pub fn parse_model_list(status: u16, body: &[u8]) -> Result<Vec<String>, String> {
+/// 解析 OpenAI-compatible `/v1/models` 响应，返回不重复、非空白的模型及其归一化能力。
+pub fn parse_model_catalog(status: u16, body: &[u8]) -> Result<Vec<ModelDescriptor>, String> {
     if !(200..300).contains(&status) {
         return Err(format!("GET /v1/models HTTP {status}"));
     }
@@ -111,7 +140,7 @@ pub fn parse_model_list(status: u16, body: &[u8]) -> Result<Vec<String>, String>
         .get("data")
         .and_then(Value::as_array)
         .ok_or("模型列表响应缺少 data 数组")?;
-    let mut model_ids = Vec::new();
+    let mut models: Vec<ModelDescriptor> = Vec::new();
     for item in data {
         if !item.is_object() {
             return Err("模型列表响应 data 项必须是 JSON object".to_string());
@@ -123,28 +152,182 @@ pub fn parse_model_list(status: u16, body: &[u8]) -> Result<Vec<String>, String>
         if id_value.trim().is_empty() {
             continue;
         }
-        if !model_ids.iter().any(|existing| existing == id_value) {
-            model_ids.push(id_value.to_string());
+        if models.iter().any(|existing| existing.id == id_value) {
+            continue;
         }
+        models.push(ModelDescriptor {
+            id: id_value.to_string(),
+            reasoning: parse_reasoning_capability(item),
+        });
     }
-    Ok(model_ids)
+    Ok(models)
+}
+
+/// 解析 `/v1/models` 并仅返回模型 ID（保留既有调用方与契约）。
+pub fn parse_model_list(status: u16, body: &[u8]) -> Result<Vec<String>, String> {
+    Ok(parse_model_catalog(status, body)?
+        .into_iter()
+        .map(|model| model.id)
+        .collect())
+}
+
+/// Parse `capabilities.reasoning` into the UI-facing normalized shape.
+/// Missing, malformed or `status: "unknown"` values all collapse to `Unknown`.
+fn parse_reasoning_capability(item: &Value) -> ReasoningCapability {
+    let Some(reasoning) = item
+        .get("capabilities")
+        .and_then(|capabilities| capabilities.get("reasoning"))
+    else {
+        return ReasoningCapability::Unknown;
+    };
+    let Some(object) = reasoning.as_object() else {
+        return ReasoningCapability::Unknown;
+    };
+    if object.get("status").and_then(Value::as_str) != Some("known") {
+        return ReasoningCapability::Unknown;
+    }
+    let Some(mode) = object.get("mode").and_then(Value::as_str) else {
+        return ReasoningCapability::Unknown;
+    };
+    let protocol = object
+        .get("protocols")
+        .and_then(|protocols| protocols.get("openai_chat"));
+    match mode {
+        "none" => ReasoningCapability::None,
+        "discrete" => parse_discrete(object, protocol),
+        "toggle" => parse_toggle(protocol),
+        "continuous" => parse_continuous(protocol),
+        _ => ReasoningCapability::Unknown,
+    }
+}
+
+fn parse_discrete(
+    object: &serde_json::Map<String, Value>,
+    protocol: Option<&Value>,
+) -> ReasoningCapability {
+    let Some(protocol) = protocol.and_then(Value::as_object) else {
+        return ReasoningCapability::Unknown;
+    };
+    let Some(values) = protocol.get("values").and_then(Value::as_array) else {
+        return ReasoningCapability::Unknown;
+    };
+    let mut parsed = Vec::with_capacity(values.len());
+    for value in values {
+        let Some(value) = value.as_str() else {
+            return ReasoningCapability::Unknown;
+        };
+        if value.trim().is_empty() || parsed.iter().any(|existing| existing == value) {
+            return ReasoningCapability::Unknown;
+        }
+        parsed.push(value.to_string());
+    }
+    if parsed.is_empty() {
+        return ReasoningCapability::Unknown;
+    }
+    let default = match protocol.get("default") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) if parsed.iter().any(|existing| existing == value) => {
+            Some(value.clone())
+        }
+        _ => return ReasoningCapability::Unknown,
+    };
+    let disable_supported = match object.get("disable") {
+        None | Some(Value::Null) => false,
+        Some(disable) => match disable.get("supported").and_then(Value::as_bool) {
+            Some(supported) => supported,
+            None => return ReasoningCapability::Unknown,
+        },
+    };
+    ReasoningCapability::Discrete {
+        values: parsed,
+        default,
+        disable_supported,
+    }
+}
+
+fn parse_toggle(protocol: Option<&Value>) -> ReasoningCapability {
+    let Some(toggle) = protocol
+        .and_then(Value::as_object)
+        .and_then(|protocol| protocol.get("toggle"))
+    else {
+        return ReasoningCapability::Unknown;
+    };
+    if toggle.get("supported").and_then(Value::as_bool) != Some(true) {
+        return ReasoningCapability::Unknown;
+    }
+    let Some(via) = toggle
+        .get("via")
+        .and_then(Value::as_str)
+        .filter(|via| !via.trim().is_empty())
+    else {
+        return ReasoningCapability::Unknown;
+    };
+    ReasoningCapability::Toggle {
+        via: via.to_string(),
+    }
+}
+
+fn parse_continuous(protocol: Option<&Value>) -> ReasoningCapability {
+    let Some(float) = protocol
+        .and_then(Value::as_object)
+        .and_then(|protocol| protocol.get("float"))
+    else {
+        return ReasoningCapability::Unknown;
+    };
+    if float.get("supported").and_then(Value::as_bool) != Some(true) {
+        return ReasoningCapability::Unknown;
+    }
+    let Some(via) = float
+        .get("via")
+        .and_then(Value::as_str)
+        .filter(|via| !via.trim().is_empty())
+    else {
+        return ReasoningCapability::Unknown;
+    };
+    let Some(probed_values) = float.get("probed_values").and_then(Value::as_array) else {
+        return ReasoningCapability::Unknown;
+    };
+    let mut parsed = Vec::with_capacity(probed_values.len());
+    for value in probed_values {
+        let Some(value) = value.as_f64() else {
+            return ReasoningCapability::Unknown;
+        };
+        if !value.is_finite() {
+            return ReasoningCapability::Unknown;
+        }
+        parsed.push(value);
+    }
+    if parsed.is_empty() {
+        return ReasoningCapability::Unknown;
+    }
+    ReasoningCapability::Continuous {
+        via: via.to_string(),
+        probed_values: parsed,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn ids(models: &[ModelDescriptor]) -> Vec<&str> {
+        models.iter().map(|model| model.id.as_str()).collect()
+    }
+
     #[test]
     fn parse_model_list_success_and_non_2xx() {
         let body = r#"{"object":"list","data":[{"id":"model-a"},{"id":" model-b "},{"id":"model-a"},{"id":""},{"id":"   "}]}"#;
+        let models = parse_model_catalog(200, body.as_bytes()).unwrap();
+        assert_eq!(ids(&models), vec!["model-a", " model-b "]);
+        assert_eq!(models[0].reasoning, ReasoningCapability::Unknown);
         assert_eq!(
             parse_model_list(200, body.as_bytes()).unwrap(),
-            vec!["model-a", " model-b "]
+            vec!["model-a".to_string(), " model-b ".to_string()]
         );
-        assert!(parse_model_list(200, br#"{"data":["model-a"]}"#).is_err());
-        assert!(parse_model_list(200, br#"{"data":[{"foo":"model-a"}]}"#).is_err());
+        assert!(parse_model_catalog(200, br#"{"data":["model-a"]}"#).is_err());
+        assert!(parse_model_catalog(200, br#"{"data":[{"foo":"model-a"}]}"#).is_err());
         assert!(
-            parse_model_list(400, b"{}")
+            parse_model_catalog(400, b"{}")
                 .unwrap_err()
                 .contains("HTTP 400")
         );
@@ -159,16 +342,107 @@ mod tests {
             r#"[]"#,
             "not-json",
         ] {
-            assert!(parse_model_list(200, body.as_bytes()).is_err());
+            assert!(parse_model_catalog(200, body.as_bytes()).is_err());
         }
     }
 
     #[test]
     fn parse_model_list_accepts_empty_data() {
         assert_eq!(
-            parse_model_list(200, br#"{"data":[]}"#).unwrap(),
-            Vec::<String>::new()
+            parse_model_catalog(200, br#"{"data":[]}"#).unwrap(),
+            Vec::<ModelDescriptor>::new()
         );
+    }
+
+    #[test]
+    fn parses_deployed_1061_discrete_capability() {
+        let body = r#"{
+            "object": "list",
+            "data": [{
+                "id": "glm-5-3-flash",
+                "object": "model",
+                "owned_by": "175f86e8-2696-45fb-9636-42bc538254b0",
+                "capabilities": {
+                    "reasoning": {
+                        "status": "known",
+                        "mode": "discrete",
+                        "protocols": {
+                            "openai_chat": {
+                                "values": ["low", "high", "none"],
+                                "default": "none",
+                                "aliases": {},
+                                "toggle": {"supported": false, "via": null},
+                                "float": {"supported": false, "via": null, "probed_values": [0.0, 0.5, 0.9]}
+                            }
+                        },
+                        "disable": {"supported": false, "via": null},
+                        "token_budget": null,
+                        "probe": {
+                            "version": 1,
+                            "config_fingerprint": "sha256:7e85ec2ef2f62c746245349c997c0594d7aa7bfd5d812c5766be74290858dc43",
+                            "observed_at": "2026-12-23T12:58:53Z"
+                        }
+                    }
+                }
+            }]
+        }"#;
+        let models = parse_model_catalog(200, body.as_bytes()).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "glm-5-3-flash");
+        assert_eq!(
+            models[0].reasoning,
+            ReasoningCapability::Discrete {
+                values: vec!["low".to_string(), "high".to_string(), "none".to_string()],
+                default: Some("none".to_string()),
+                disable_supported: false,
+            }
+        );
+    }
+
+    #[test]
+    fn normalizes_unknown_and_invalid_capabilities() {
+        let body = r#"{"data":[
+            {"id":"missing"},
+            {"id":"unknown","capabilities":{"reasoning":{"status":"unknown","mode":"unknown"}}},
+            {"id":"bad-mode","capabilities":{"reasoning":{"status":"known","mode":"weird"}}},
+            {"id":"bad-values","capabilities":{"reasoning":{"status":"known","mode":"discrete","protocols":{"openai_chat":{"values":["low","low"]}}}}},
+            {"id":"bad-default","capabilities":{"reasoning":{"status":"known","mode":"discrete","protocols":{"openai_chat":{"values":["low"],"default":"high"}}}}},
+            {"id":"bad-disable","capabilities":{"reasoning":{"status":"known","mode":"discrete","protocols":{"openai_chat":{"values":["low"]}},"disable":{"supported":"yes"}}}}
+        ]}"#;
+        let models = parse_model_catalog(200, body.as_bytes()).unwrap();
+        assert_eq!(models.len(), 6);
+        for model in &models {
+            assert_eq!(
+                model.reasoning,
+                ReasoningCapability::Unknown,
+                "{}",
+                model.id
+            );
+        }
+    }
+
+    #[test]
+    fn parses_toggle_and_continuous_capabilities() {
+        let body = r#"{"data":[
+            {"id":"toggle-model","capabilities":{"reasoning":{"status":"known","mode":"toggle","protocols":{"openai_chat":{"toggle":{"supported":true,"via":"chat_template_kwargs.enable_thinking"}}}}}},
+            {"id":"float-model","capabilities":{"reasoning":{"status":"known","mode":"continuous","protocols":{"openai_chat":{"float":{"supported":true,"via":"chat_template_kwargs.reasoning_effort","probed_values":[0.0,0.5,0.9]}}}}}},
+            {"id":"none-model","capabilities":{"reasoning":{"status":"known","mode":"none","protocols":{"openai_chat":{"values":[]}}}}}
+        ]}"#;
+        let models = parse_model_catalog(200, body.as_bytes()).unwrap();
+        assert_eq!(
+            models[0].reasoning,
+            ReasoningCapability::Toggle {
+                via: "chat_template_kwargs.enable_thinking".to_string()
+            }
+        );
+        assert_eq!(
+            models[1].reasoning,
+            ReasoningCapability::Continuous {
+                via: "chat_template_kwargs.reasoning_effort".to_string(),
+                probed_values: vec![0.0, 0.5, 0.9],
+            }
+        );
+        assert_eq!(models[2].reasoning, ReasoningCapability::None);
     }
 
     /// 起一个只应答一次的最小 HTTP 服务，返回端口与收到的请求行。
@@ -219,7 +493,13 @@ mod tests {
         let models = discover_models(&config_for(port), &std::env::temp_dir())
             .await
             .unwrap();
-        assert_eq!(models, Some(vec!["model-a".to_string()]));
+        assert_eq!(
+            models,
+            Some(vec![ModelDescriptor {
+                id: "model-a".to_string(),
+                reasoning: ReasoningCapability::Unknown,
+            }])
+        );
 
         let request = server.await.expect("server");
         assert!(request.starts_with("GET /v1/models "), "{request}");

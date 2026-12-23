@@ -35,8 +35,15 @@ import {
 } from "../tauri";
 import ArchitectureFlow from "../components/ArchitectureFlow.vue";
 import ProtectionItem from "../components/ProtectionItem.vue";
+import ReasoningControl from "../components/ReasoningControl.vue";
 import SecurityDemo from "../components/SecurityDemo.vue";
 import hermesAgentConfigImage from "../assets/hermes-agent-config.png";
+import {
+  normalizeReasoningSelection,
+  reasoningControlFor,
+  toWireReasoning,
+  type ReasoningUiSelection,
+} from "../reasoning";
 
 defineOptions({ name: "InferenceView" });
 
@@ -46,6 +53,9 @@ const {
   modelIds,
   modelDiscoveryState,
   selectModel,
+  reasoningCapabilityFor,
+  reasoningSelectionFor,
+  setReasoningSelection,
   runMode,
   selectRunMode,
   appendSessionMessage,
@@ -117,18 +127,21 @@ let proxyTimer: number | undefined;
 let scrollFrame: number | undefined;
 let messageSequence = 0;
 
-const thinkingLevels = [
-  { value: 0, label: "关", effort: "none" },
-  { value: 1, label: "低", effort: "low" },
-  { value: 2, label: "中", effort: "medium" },
-  { value: 3, label: "高", effort: "high" },
-] as const;
-const thinkingLevel = ref(2);
-const thinkingMarks: Record<number, string> = { 0: "关", 1: "低", 2: "中", 3: "高" };
 const agentModeEnabled = computed({
   get: () => runMode.value === "agent",
   set: (enabled: boolean) => selectRunMode(enabled ? "agent" : "chat"),
 });
+
+const reasoningControl = computed(() =>
+  reasoningControlFor(reasoningCapabilityFor(model.value), runMode.value),
+);
+const currentReasoningSelection = computed(() =>
+  normalizeReasoningSelection(reasoningSelectionFor(model.value), reasoningControl.value),
+);
+
+function onReasoningSelectionChange(selection: ReasoningUiSelection): void {
+  if (model.value) setReasoningSelection(model.value, selection);
+}
 
 /** 调试页专属身份提示词。文本保持原样，不在渲染或发送前做 trim/格式化。 */
 const DEFAULT_IDENTITY_PROMPT = `你是由蚂蚁密算公司提供的密态推理方案驱动的 AI Agent。
@@ -141,7 +154,6 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 const identityPromptEnabled = ref(true);
 const identityPrompt = ref(DEFAULT_IDENTITY_PROMPT);
 const identityPromptEditorOpen = ref(false);
-const thinkingEffort = computed(() => thinkingLevels[thinkingLevel.value].effort);
 
 function nextId(prefix: "user" | "assistant" | "boundary"): string {
   messageSequence += 1;
@@ -489,6 +501,8 @@ async function onSend(): Promise<void> {
 
   // 只在发起发送时读取一次，生成参数快照；后续 UI 开关或编辑不影响进行中请求。
   const systemPrompt = identityPromptEnabled.value ? identityPrompt.value : null;
+  const selectedModel = model.value;
+  const reasoning = toWireReasoning(currentReasoningSelection.value, reasoningControl.value);
 
   const userTurn: UserChatMessage = { id: nextId("user"), role: "user", content: originalInput };
   const assistantId = nextId("assistant");
@@ -512,11 +526,11 @@ async function onSend(): Promise<void> {
       const result = await runAgentMessage(
         assistantId,
         proxyPort.value,
-        model.value,
+        selectedModel,
         apiKey.value,
         requestMessages,
         systemPrompt,
-        thinkingEffort.value,
+        reasoning,
         (event) => applyEvent(assistantId, event),
       );
       const turn = findAssistant(assistantId);
@@ -533,11 +547,11 @@ async function onSend(): Promise<void> {
     const outcome = await sendInferenceStream(
       assistantId,
       proxyPort.value,
-      model.value,
+      selectedModel,
       apiKey.value,
       requestMessages,
       systemPrompt,
-      thinkingEffort.value,
+      reasoning,
       (event) => applyEvent(assistantId, event),
     );
     const turn = findAssistant(assistantId);
@@ -748,14 +762,10 @@ function assistantBubbleClass(status: RunStatus): string {
               </div>
               <div class="thinking-control">
                 <span class="control-label">思考强度</span>
-                <a-slider
-                  v-model:value="thinkingLevel"
-                  class="thinking-slider"
-                  :min="0"
-                  :max="3"
-                  :step="1"
-                  :marks="thinkingMarks"
-                  :tooltip-open="false"
+                <ReasoningControl
+                  :control="reasoningControl"
+                  :selection="currentReasoningSelection"
+                  @update:selection="onReasoningSelectionChange"
                 />
               </div>
             </div>

@@ -782,11 +782,11 @@ textarea {
   transform: translateX(-50%) translateY(-4px);
 }
 .thinking-control {
-  flex: 0 0 280px;
-  min-width: 280px;
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
+  flex: 0 0 auto;
+  min-width: 0;
+  display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
 }
 .control-label {
@@ -795,9 +795,39 @@ textarea {
   font-weight: 550;
   white-space: nowrap;
 }
-.thinking-slider {
+.reasoning-control {
   min-width: 0;
-  margin: 0;
+  display: flex;
+  justify-content: flex-end;
+}
+.reasoning-unavailable {
+  color: var(--text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.reasoning-options {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.reasoning-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border-color, #d9d9d9);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.reasoning-option-active {
+  border-color: var(--primary-color, #1677ff);
+  color: var(--primary-color, #1677ff);
+  background: rgba(22, 119, 255, 0.08);
 }
 .chat-gate {
   flex: 0 0 auto;

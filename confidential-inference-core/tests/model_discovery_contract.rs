@@ -80,10 +80,13 @@ async fn proxy_and_core_discovery_agree() {
     let app_data = std::env::temp_dir();
 
     let via_proxy = models_via_proxy(capi_port).await;
-    let via_core = discover_models(&config_for(capi_port), &app_data)
+    let via_core: Vec<String> = discover_models(&config_for(capi_port), &app_data)
         .await
         .expect("discover")
-        .expect("origin available");
+        .expect("origin available")
+        .into_iter()
+        .map(|model| model.id)
+        .collect();
 
     let mut from_proxy = via_proxy;
     let mut from_core = via_core;

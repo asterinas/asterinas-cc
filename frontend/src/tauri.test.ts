@@ -121,7 +121,7 @@ describe("sendInferenceStream Tauri wrapper", () => {
         "key-t",
         messages,
         "  身份快照\n包含空白保留  ",
-        "medium",
+        { kind: "discrete", value: "medium" },
         (event) => events.push(event),
       ),
     ).resolves.toBe("completed");
@@ -141,7 +141,7 @@ describe("sendInferenceStream Tauri wrapper", () => {
       apiKey: "key-t",
       messages,
       systemPrompt: "  身份快照\n包含空白保留  ",
-      reasoningEffort: "medium",
+      reasoning: { kind: "discrete", value: "medium" },
       onEvent: expect.anything(),
     });
     // stream 由后端负责组装；调用层绝不发送 x-model。
@@ -151,7 +151,7 @@ describe("sendInferenceStream Tauri wrapper", () => {
       "model",
       "onEvent",
       "port",
-      "reasoningEffort",
+      "reasoning",
       "requestId",
       "systemPrompt",
     ]);
@@ -171,7 +171,7 @@ describe("sendInferenceStream Tauri wrapper", () => {
         "k",
         [{ role: "user", content: "p" }],
         null,
-        "low",
+        { kind: "discrete", value: "low" },
         () => {},
       ),
     ).rejects.toThrow("发送失败: HTTP 502");
@@ -204,8 +204,15 @@ describe("runAgentMessage Tauri wrapper", () => {
 
     const messages = [{ role: "user" as const, content: "读文件" }];
     await expect(
-      runAgentMessage("assistant-1", 18080, "model-a", "key-t", messages, null, "high", (event) =>
-        events.push(event),
+      runAgentMessage(
+        "assistant-1",
+        18080,
+        "model-a",
+        "key-t",
+        messages,
+        null,
+        { kind: "discrete", value: "high" },
+        (event) => events.push(event),
       ),
     ).resolves.toEqual({
       stopped: false,
@@ -227,7 +234,7 @@ describe("runAgentMessage Tauri wrapper", () => {
       apiKey: "key-t",
       messages,
       systemPrompt: null,
-      reasoningEffort: "high",
+      reasoning: { kind: "discrete", value: "high" },
       onEvent: expect.anything(),
     });
     expect(Object.keys(payload).sort()).toEqual([
@@ -236,7 +243,7 @@ describe("runAgentMessage Tauri wrapper", () => {
       "model",
       "onEvent",
       "port",
-      "reasoningEffort",
+      "reasoning",
       "requestId",
       "systemPrompt",
     ]);

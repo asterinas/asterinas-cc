@@ -75,7 +75,7 @@ pub struct AgentRunConfig {
     pub model_id: String,
     pub api_key: String,
     pub system_prompt: Option<String>,
-    pub effort: AgentEffort,
+    pub effort: Option<AgentEffort>,
 }
 
 /// 运行结果：`stopped` 为 true 时 `messages` 必为空（停止的消息不进入上下文）。
@@ -253,7 +253,7 @@ pub async fn run_agent_turn_tracked(
     tracking: Option<Arc<AgentCallTracking>>,
 ) -> Result<AgentRunOutcome, String> {
     let emitter = Arc::new(InferenceEventEmitter::with_tracking(sink, tracking.clone()));
-    let mut model = assembly::build_model(config.port, &config.model_id);
+    let mut model = assembly::build_model(config.port, &config.model_id, config.effort);
     if let Some(tracking) = &tracking {
         model.headers.get_or_insert_with(Default::default).insert(
             "x-confidential-inference-log-source".to_string(),

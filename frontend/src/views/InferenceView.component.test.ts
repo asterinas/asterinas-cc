@@ -16,7 +16,6 @@ import {
   Row,
   Col,
   Select,
-  Slider,
   Step,
   Steps,
   TabPane,
@@ -27,9 +26,40 @@ import {
   Switch,
 } from "ant-design-vue";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
-import { resetModelDiscovery } from "../composables/useModelDiscovery";
+import { resetModelDiscovery, useModelDiscovery } from "../composables/useModelDiscovery";
+import type { DiscoveredModel, ReasoningCapability } from "../reasoning";
 import type { InferenceMessage } from "../tauri";
 import InferenceView from "./InferenceView.vue";
+
+function modelWith(id: string, reasoning: ReasoningCapability): DiscoveredModel {
+  return { id, reasoning };
+}
+
+function discreteModel(
+  id: string,
+  values = ["low", "high", "none"],
+  default_ = "none",
+  disableSupported = false,
+): DiscoveredModel {
+  return modelWith(id, {
+    mode: "discrete",
+    values,
+    default: default_,
+    disable_supported: disableSupported,
+  });
+}
+
+function toggleModel(id: string, via = "chat_template_kwargs.enable_thinking"): DiscoveredModel {
+  return modelWith(id, { mode: "toggle", via });
+}
+
+function continuousModel(
+  id: string,
+  via = "chat_template_kwargs.reasoning_effort",
+  probed = [0.0, 0.5, 0.9],
+): DiscoveredModel {
+  return modelWith(id, { mode: "continuous", via, probed_values: probed });
+}
 
 /** Collapses formatting whitespace so CSS assertions survive reformatting. */
 function flatCss(css: string): string {
@@ -80,7 +110,6 @@ const globalComponents = {
     "a-result": Result,
     "a-row": Row,
     "a-select": Select,
-    "a-slider": Slider,
     "a-step": Step,
     "a-switch": Switch,
     "a-steps": Steps,
@@ -141,11 +170,26 @@ function mountView() {
   return trackWrapper(mount(InferenceView, { global: globalComponents }));
 }
 
-async function mountAndLoadModels(models: string[]) {
+async function mountAndLoadModels(models: Array<string | DiscoveredModel>) {
   tauriMocks.discoverModels.mockResolvedValueOnce(models);
   const wrapper = mountView();
   await flushPromises();
   return wrapper;
+}
+
+function reasoningOption(wrapper: VueWrapper, value: string) {
+  const option = wrapper.find(`.reasoning-option[data-value="${value}"]`);
+  expect(option.exists(), `缺少思考强度选项 ${value}`).toBe(true);
+  return option;
+}
+
+function reasoningOptionTexts(wrapper: VueWrapper): string[] {
+  return wrapper.findAll(".reasoning-option").map((option) => option.text().replace(/\s+/g, ""));
+}
+
+function activeReasoningText(wrapper: VueWrapper): string {
+  const active = wrapper.find(".reasoning-option-active");
+  return active.exists() ? active.text().replace(/\s+/g, "") : "";
 }
 
 function useSynchronousAnimationFrame(): void {
@@ -264,7 +308,7 @@ const KeepAliveHarness = defineComponent({
 });
 
 function mountKeepAliveHarness(): VueWrapper {
-  tauriMocks.discoverModels.mockResolvedValueOnce(["keepalive-model"]);
+  tauriMocks.discoverModels.mockResolvedValueOnce([discreteModel("keepalive-model")]);
   return trackWrapper(
     mount(KeepAliveHarness, {
       props: { show: true },
@@ -612,17 +656,17 @@ describe("InferenceView", () => {
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
   });
 
-  it("sends one untrimmed turn with default medium effort and renders both bubbles immediately", async () => {
+  it("sends one untrimmed turn with default omitted reasoning and renders both bubbles immediately", async () => {
     useSynchronousAnimationFrame();
     const capture = mockStreamOnce();
-    const wrapper = await mountAndLoadModels(["capi-model"]);
+    const wrapper = await mountAndLoadModels([discreteModel("capi-model")]);
 
-    expect(wrapper.findComponent(Slider).props("value")).toBe(2);
+    expect(activeReasoningText(wrapper)).toBe("");
     expect(wrapper.findComponent(Textarea).props("autoSize")).toEqual({ minRows: 1, maxRows: 8 });
     await sendDraft(wrapper, "  保留首尾空白  ");
 
     expect(tauriMocks.sendInferenceStream).toHaveBeenCalledTimes(1);
-    const [requestId, port, modelId, apiKey, requestMessages, systemPrompt, effort, onEvent] =
+    const [requestId, port, modelId, apiKey, requestMessages, systemPrompt, reasoning, onEvent] =
       tauriMocks.sendInferenceStream.mock.calls[0];
     expect(requestId).toBe("assistant-2");
     expect(port).toBe(18080);
@@ -630,13 +674,13 @@ describe("InferenceView", () => {
     expect(apiKey).toBe("test-key");
     expect(requestMessages).toEqual([{ role: "user", content: "  保留首尾空白  " }]);
     expect(systemPrompt).toBe(expectedIdentityPrompt);
-    expect(effort).toBe("medium");
+    expect(reasoning).toBeNull();
     expect(typeof onEvent).toBe("function");
 
-    // 滑块调整只影响下一轮，不改已发出请求。
-    wrapper.findComponent(Slider).vm.$emit("update:value", 3);
+    // 控件调整只影响下一轮，不改已发出请求。
+    await reasoningOption(wrapper, "high").trigger("click");
     await nextTick();
-    expect(effort).toBe("medium");
+    expect(reasoning).toBeNull();
 
     expect(composerValue(wrapper)).toBe("");
 
@@ -859,30 +903,160 @@ describe("InferenceView", () => {
     expect(wrapper.text()).toContain("200 OK");
   });
 
-  it("maps all four thinking levels and keeps an in-flight request unchanged", async () => {
+  it("renders discrete capability options and sends explicit values while keeping in-flight unchanged", async () => {
     useSynchronousAnimationFrame();
-    const wrapper = await mountAndLoadModels(["thinking-model"]);
-    const efforts: string[] = [];
-    const inputs = ["off", "low", "medium-default", "high"];
-    const levels = [0, 1, 2, 3];
-    const expected = ["none", "low", "medium", "high"];
+    const wrapper = await mountAndLoadModels([discreteModel("thinking-model")]);
 
-    for (let index = 0; index < 4; index += 1) {
+    expect(activeReasoningText(wrapper)).toBe("");
+    expect(reasoningOptionTexts(wrapper)).toEqual(["low", "high"]);
+    expect(wrapper.text()).not.toContain("关");
+
+    const firstCapture = mockStreamOnce();
+    await sendDraft(wrapper, "默认档");
+    const firstCall = tauriMocks.sendInferenceStream.mock.calls[0];
+    expect(firstCall[6]).toBeNull();
+    await reasoningOption(wrapper, "high").trigger("click");
+    await nextTick();
+    expect(firstCall[6]).toBeNull();
+    firstCapture.resolveChat();
+    await flushPromises();
+    await nextTick();
+
+    const expected = [
+      { kind: "discrete", value: "low" },
+      { kind: "discrete", value: "high" },
+    ];
+    for (let index = 0; index < 2; index += 1) {
       mockResolvedStreamOnce(`回答-${index}`);
-      wrapper.findComponent(Slider).vm.$emit("update:value", levels[index]);
+      await reasoningOption(wrapper, ["low", "high"][index]).trigger("click");
       await nextTick();
-      await sendDraft(wrapper, inputs[index]);
-      const call = tauriMocks.sendInferenceStream.mock.calls[index];
-      efforts.push(call[6]);
+      await sendDraft(wrapper, `显式-${index}`);
+      const call = tauriMocks.sendInferenceStream.mock.calls[index + 1];
+      expect(call[6]).toEqual(expected[index]);
     }
+    expect(activeReasoningText(wrapper)).toBe("high");
 
-    expect(efforts).toEqual(expected);
-    expect(wrapper.findComponent(Slider).props("value")).toBe(3);
+    // 再次点击已选中的 tag 取消选中，请求恢复为不传。
+    await reasoningOption(wrapper, "high").trigger("click");
+    await nextTick();
+    expect(activeReasoningText(wrapper)).toBe("");
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "取消选中");
+    expect(tauriMocks.sendInferenceStream.mock.calls[3][6]).toBeNull();
     expect(wrapper.text()).not.toContain("thinking_token_budget");
     expect(wrapper.text()).not.toContain("本客户端不是聊天工具");
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
     expect(tauriMocks.saveConfig).not.toHaveBeenCalled();
     expect(tauriMocks.launchTng).not.toHaveBeenCalled();
+  });
+
+  it("shows unavailable for unknown or mode-none capabilities and omits reasoning fields", async () => {
+    useSynchronousAnimationFrame();
+    const wrapper = await mountAndLoadModels([
+      "legacy-model",
+      modelWith("none-model", { mode: "none" }),
+      modelWith("unknown-model", { mode: "unknown" }),
+    ]);
+
+    expect(wrapper.get(".reasoning-unavailable").text()).toBe("思考强度不可调");
+    expect(wrapper.find(".reasoning-option").exists()).toBe(false);
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "未知能力");
+    expect(tauriMocks.sendInferenceStream.mock.calls[0][6]).toBeNull();
+
+    useInferenceConfig().selectModel("none-model");
+    await nextTick();
+    expect(wrapper.get(".reasoning-unavailable").text()).toBe("思考强度不可调");
+    expect(wrapper.find(".reasoning-option").exists()).toBe(false);
+  });
+
+  it("adds raw none when disable is supported and hides the default option", async () => {
+    useSynchronousAnimationFrame();
+    const wrapper = await mountAndLoadModels([
+      discreteModel("disable-model", ["low", "none"], "low", true),
+    ]);
+    expect(reasoningOptionTexts(wrapper)).toEqual(["none"]);
+    await reasoningOption(wrapper, "none").trigger("click");
+    await nextTick();
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "显式 none");
+    expect(tauriMocks.sendInferenceStream.mock.calls[0][6]).toEqual({
+      kind: "discrete",
+      value: "none",
+    });
+  });
+
+  it("renders toggle and continuous controls in chat mode and disables them in agent mode", async () => {
+    useSynchronousAnimationFrame();
+    const wrapper = await mountAndLoadModels([
+      toggleModel("toggle-model"),
+      continuousModel("float-model"),
+    ]);
+
+    expect(reasoningOptionTexts(wrapper)).toEqual(["on", "off"]);
+    await reasoningOption(wrapper, "true").trigger("click");
+    await nextTick();
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "toggle 开");
+    expect(tauriMocks.sendInferenceStream.mock.calls[0][6]).toEqual({
+      kind: "toggle",
+      key: "enable_thinking",
+      enabled: true,
+    });
+
+    await switchToAgentMode();
+    await nextTick();
+    expect(wrapper.get(".reasoning-unavailable").text()).toBe("思考强度不可调");
+    expect(wrapper.find(".reasoning-option").exists()).toBe(false);
+    const agentCapture = mockAgentRunOnce();
+    await sendDraft(wrapper, "agent toggle");
+    expect(tauriMocks.runAgentMessage.mock.calls[0][6]).toBeNull();
+    agentCapture.resolveAgent({ stopped: false, messages: [] });
+    await flushPromises();
+
+    useInferenceConfig().selectModel("float-model");
+    useInferenceConfig().selectRunMode("chat");
+    await nextTick();
+    expect(reasoningOptionTexts(wrapper)).toEqual(["0", "0.5", "0.9"]);
+    await reasoningOption(wrapper, "0.5").trigger("click");
+    await nextTick();
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "float");
+    expect(tauriMocks.sendInferenceStream.mock.calls[1][6]).toEqual({
+      kind: "float",
+      key: "reasoning_effort",
+      value: 0.5,
+    });
+  });
+
+  it("remembers reasoning per model and falls back when a capability no longer supports it", async () => {
+    useSynchronousAnimationFrame();
+    const wrapper = await mountAndLoadModels([
+      discreteModel("model-a", ["low", "high", "none"], "none"),
+      discreteModel("model-b", ["low", "high"], "low"),
+    ]);
+    await reasoningOption(wrapper, "high").trigger("click");
+    await nextTick();
+    expect(activeReasoningText(wrapper)).toBe("high");
+
+    useInferenceConfig().selectModel("model-b");
+    await nextTick();
+    expect(activeReasoningText(wrapper)).toBe("");
+
+    useInferenceConfig().selectModel("model-a");
+    await nextTick();
+    expect(activeReasoningText(wrapper)).toBe("high");
+
+    // 静默刷新把 A 的高档移除后回退默认，不重置模型、会话与草稿。
+    tauriMocks.discoverModels.mockResolvedValueOnce([
+      discreteModel("model-a", ["low"], "low"),
+      discreteModel("model-b", ["low"], "low"),
+    ]);
+    await useModelDiscovery().refreshModels({ silent: true });
+    await flushPromises();
+    await nextTick();
+    expect(activeReasoningText(wrapper)).toBe("");
+    expect(useInferenceConfig().model.value).toBe("model-a");
   });
 
   it("builds later context from completed content only and serializes one request at a time", async () => {
@@ -908,7 +1082,7 @@ describe("InferenceView", () => {
       { role: "user", content: "  第二轮原文  " },
     ]);
     expect(JSON.stringify(secondMessages)).not.toContain("不进入上下文");
-    expect(effort).toBe("medium");
+    expect(effort).toBeNull();
 
     await setDraft(wrapper, "第三轮");
     await wrapper.find("button.send-button").trigger("click");
@@ -1078,14 +1252,14 @@ describe("InferenceView", () => {
     expect(tauriMocks.stopInferenceStream).toHaveBeenCalledWith(requestId);
   });
 
-  it("retains draft, slider, and in-flight stream through KeepAlive page switches", async () => {
+  it("retains draft, reasoning selection, and in-flight stream through KeepAlive page switches", async () => {
     useSynchronousAnimationFrame();
     const capture = mockStreamOnce();
     const wrapper = mountKeepAliveHarness();
     await flushPromises();
 
     await sendDraft(wrapper, "离开页面期间继续");
-    wrapper.findComponent(Slider).vm.$emit("update:value", 3);
+    await reasoningOption(wrapper, "high").trigger("click");
     await nextTick();
     await setDraft(wrapper, "保留的未发送草稿");
 
@@ -1104,7 +1278,7 @@ describe("InferenceView", () => {
 
     expect(tauriMocks.sendInferenceStream).toHaveBeenCalledTimes(1);
     expect(composerValue(wrapper)).toBe("保留的未发送草稿");
-    expect(wrapper.findComponent(Slider).props("value")).toBe(3);
+    expect(activeReasoningText(wrapper)).toBe("high");
     expect(wrapper.find(".reasoning-text").text()).toBe("后台思考");
     expect(wrapper.find(".response-text").text()).toBe("后台回答");
     expect(wrapper.text()).toContain("200 OK");
@@ -1114,19 +1288,22 @@ describe("InferenceView", () => {
   it("returns to fresh in-memory state after a process-like remount", async () => {
     useSynchronousAnimationFrame();
     const capture = mockStreamOnce();
-    const first = await mountAndLoadModels(["restart-model"]);
+    const first = await mountAndLoadModels([discreteModel("restart-model")]);
     await sendDraft(first, "旧进程消息");
+    await reasoningOption(first, "high").trigger("click");
+    await nextTick();
     capture.resolveChat();
     await flushPromises();
 
     first.unmount();
     activeWrapper = undefined;
-    // 模拟进程重启：模块级共享会话也应随之清空。
+    // 模拟进程重启：模块级共享会话与思考选择也应随之清空。
     useInferenceConfig().newSession();
-    const second = await mountAndLoadModels(["restart-model"]);
+    useInferenceConfig().failModelDiscovery();
+    const second = await mountAndLoadModels([discreteModel("restart-model")]);
     expect(second.find(".user-message").exists()).toBe(false);
     expect(composerValue(second)).toBe("");
-    expect(second.findComponent(Slider).props("value")).toBe(2);
+    expect(activeReasoningText(second)).toBe("");
     expect(second.text()).toContain("发送一条消息，开始多轮密态推理验证");
   });
 
@@ -1177,7 +1354,7 @@ describe("InferenceView", () => {
 
   it("inserts a 新对话 boundary on 新会话, cutting the request context but keeping history", async () => {
     useSynchronousAnimationFrame();
-    const wrapper = await mountAndLoadModels(["new-session-model"]);
+    const wrapper = await mountAndLoadModels([discreteModel("new-session-model")]);
     await completeChatTurn(wrapper, "旧用户", "旧回答");
 
     const newSessionButton = wrapper.get("button.new-session-button");
@@ -1185,7 +1362,7 @@ describe("InferenceView", () => {
     expect(newSessionButton.attributes("disabled")).toBeUndefined();
 
     await setDraft(wrapper, "保留的草稿");
-    wrapper.findComponent(Slider).vm.$emit("update:value", 3);
+    await reasoningOption(wrapper, "high").trigger("click");
     await nextTick();
     await newSessionButton.trigger("click");
     await nextTick();
@@ -1203,14 +1380,14 @@ describe("InferenceView", () => {
 
     // 调试参数与草稿保留。
     expect(wrapper.findComponent(Select).props("value")).toBe("new-session-model");
-    expect(wrapper.findComponent(Slider).props("value")).toBe(3);
+    expect(activeReasoningText(wrapper)).toBe("high");
     expect(composerValue(wrapper)).toBe("保留的草稿");
 
     mockStreamOnce();
     await sendDraft(wrapper, "新用户");
-    const [, , , , requestMessages, , effort] = tauriMocks.sendInferenceStream.mock.calls[1];
+    const [, , , , requestMessages, , reasoning] = tauriMocks.sendInferenceStream.mock.calls[1];
     expect(requestMessages).toEqual([{ role: "user", content: "新用户" }]);
-    expect(effort).toBe("high");
+    expect(reasoning).toEqual({ kind: "discrete", value: "high" });
     expect(wrapper.findAll(".conversation-boundary")).toHaveLength(1);
     expect(wrapper.text()).toContain("旧用户");
     expect(wrapper.text()).toContain("旧回答");
@@ -1289,7 +1466,7 @@ describe("InferenceView", () => {
       { role: "user", content: "Agent 轮" },
     ]);
     expect(systemPrompt).toBe(expectedIdentityPrompt);
-    expect(effort).toBe("medium");
+    expect(effort).toBeNull();
 
     capture.resolveAgent({
       stopped: false,
@@ -1458,8 +1635,11 @@ describe("InferenceView", () => {
 
     expect(modelControlCss?.[0]).toContain("flex: 0 0 200px");
     expect(modelControlCss?.[0]).toContain("min-width: 200px");
-    expect(thinkingControlCss?.[0]).toContain("flex: 0 0 280px");
-    expect(thinkingControlCss?.[0]).toContain("min-width: 280px");
+    expect(thinkingControlCss?.[0]).toContain("flex: 0 0 auto");
+    expect(thinkingControlCss?.[0]).toContain("min-width: 0");
+    expect(thinkingControlCss?.[0]).toContain("justify-content: flex-end");
+    const reasoningOptionsCss = themeCss.match(/\n\.reasoning-options \{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(reasoningOptionsCss).toContain("justify-content: flex-end");
     expect(flatCss(themeCss)).not.toContain(
       ".chat-toolbar { flex-direction: column; align-items: stretch; }",
     );
