@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import {
+  DEFAULT_FLOAT_PERCENT,
+  FLOAT_SLIDER_MAX_PERCENT,
+  FLOAT_SLIDER_MIN_PERCENT,
+  FLOAT_SLIDER_STEP_PERCENT,
   defaultReasoningSelection,
+  isValidFloatPercent,
   normalizeReasoningSelection,
   type DiscreteReasoningOption,
   type ReasoningControl,
@@ -35,11 +40,10 @@ function selectToggle(enabled: boolean): void {
   );
 }
 
-function selectFloat(value: number): void {
-  emit(
-    "update:selection",
-    isFloatActive(value) ? defaultReasoningSelection() : { kind: "float", value },
-  );
+function selectFloat(event: Event): void {
+  const percent = Number((event.target as HTMLInputElement).value);
+  if (!isValidFloatPercent(percent)) return;
+  emit("update:selection", { kind: "float", percent });
 }
 
 function isDiscreteActive(option: DiscreteReasoningOption): boolean {
@@ -50,9 +54,10 @@ function isToggleActive(enabled: boolean): boolean {
   return activeSelection.value.kind === "toggle" && activeSelection.value.enabled === enabled;
 }
 
-function isFloatActive(value: number): boolean {
-  return activeSelection.value.kind === "float" && activeSelection.value.value === value;
-}
+const floatPercent = computed(() => {
+  const active = activeSelection.value;
+  return active.kind === "float" ? active.percent : DEFAULT_FLOAT_PERCENT;
+});
 
 const toggleOptions = computed(() =>
   props.control.kind === "toggle"
@@ -63,11 +68,6 @@ const toggleOptions = computed(() =>
     : [],
 );
 
-const floatOptions = computed(() =>
-  props.control.kind === "continuous"
-    ? props.control.samples.map((value) => ({ value, label: String(value) }))
-    : [],
-);
 </script>
 
 <template>
@@ -113,24 +113,18 @@ const floatOptions = computed(() =>
         {{ option.label }}
       </button>
     </div>
-    <div
-      v-else-if="control.kind === 'continuous'"
-      class="reasoning-options"
-      role="radiogroup"
-      aria-label="思考强度"
-    >
-      <button
-        v-for="option in floatOptions"
-        :key="String(option.value)"
-        type="button"
-        class="reasoning-option"
-        :data-value="String(option.value)"
-        :class="{ 'reasoning-option-active': isFloatActive(option.value) }"
-        :aria-pressed="isFloatActive(option.value)"
-        @click="selectFloat(option.value)"
-      >
-        {{ option.label }}
-      </button>
+    <div v-else-if="control.kind === 'continuous'" class="reasoning-slider">
+      <input
+        class="reasoning-slider-input"
+        type="range"
+        :min="FLOAT_SLIDER_MIN_PERCENT"
+        :max="FLOAT_SLIDER_MAX_PERCENT"
+        :step="FLOAT_SLIDER_STEP_PERCENT"
+        :value="floatPercent"
+        aria-label="思考强度"
+        @input="selectFloat"
+      />
+      <span class="reasoning-slider-value">{{ floatPercent }}%</span>
     </div>
   </div>
 </template>

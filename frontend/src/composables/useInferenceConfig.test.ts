@@ -74,7 +74,7 @@ describe("useInferenceConfig reasoning capabilities and selections", () => {
       {
         id: "model-a",
         reasoning: {
-          mode: "discrete",
+          mode: "known",
           values: ["low", "high", "none"],
           default: "none",
           disable_supported: false,
@@ -82,7 +82,7 @@ describe("useInferenceConfig reasoning capabilities and selections", () => {
       },
     ]);
     expect(state.reasoningCapabilityFor("model-a")).toEqual({
-      mode: "discrete",
+      mode: "known",
       values: ["low", "high", "none"],
       default: "none",
       disable_supported: false,
@@ -95,7 +95,7 @@ describe("useInferenceConfig reasoning capabilities and selections", () => {
     const modelA = {
       id: "model-a",
       reasoning: {
-        mode: "discrete" as const,
+        mode: "known" as const,
         values: ["low", "high", "none"],
         default: "none",
         disable_supported: false,
@@ -104,7 +104,7 @@ describe("useInferenceConfig reasoning capabilities and selections", () => {
     const modelB = {
       id: "model-b",
       reasoning: {
-        mode: "discrete" as const,
+        mode: "known" as const,
         values: ["low"],
         default: "low",
         disable_supported: false,
@@ -134,7 +134,12 @@ describe("useInferenceConfig reasoning capabilities and selections", () => {
     state.replaceModelList([
       {
         id: "model-a",
-        reasoning: { mode: "toggle", via: "chat_template_kwargs.enable_thinking" },
+        reasoning: {
+          mode: "known",
+          values: [],
+          disable_supported: false,
+          toggle_via: "chat_template_kwargs.enable_thinking",
+        },
       },
     ]);
     state.setReasoningSelection("model-a", { kind: "toggle", enabled: true });
@@ -144,7 +149,12 @@ describe("useInferenceConfig reasoning capabilities and selections", () => {
     state.replaceModelList([
       {
         id: "model-a",
-        reasoning: { mode: "toggle", via: "chat_template_kwargs.enable_thinking" },
+        reasoning: {
+          mode: "known",
+          values: [],
+          disable_supported: false,
+          toggle_via: "chat_template_kwargs.enable_thinking",
+        },
       },
     ]);
     state.setReasoningSelection("model-a", { kind: "toggle", enabled: true });

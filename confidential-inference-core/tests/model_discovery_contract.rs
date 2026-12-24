@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use confidential_inference_core::{
-    CacheSaltHandle, CacheSaltPolicy, ProxyRoute, discover_models, parse_model_list, start_proxy,
+    CacheSaltHandle, CacheSaltPolicy, ProxyRoute, ReasoningCapability, discover_models,
+    parse_model_list, start_proxy,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -12,8 +13,46 @@ use tokio::net::TcpListener;
 const BODY: &str =
     r#"{"object":"list","data":[{"id":"model-b"},{"id":"model-a"},{"id":"model-a"}]}"#;
 
+const CAPABILITY_BODY: &str = r#"{"object":"list","data":[
+    {"id":"discrete-model","capabilities":{"reasoning":{
+        "protocols":{"openai_chat":{
+            "values":["low","high"],"default":"low",
+            "toggle":{"supported":false,"via":null},
+            "float":{"supported":false,"via":null,"probed_values":[0.0,0.5,0.9]}
+        }},
+        "disable":{"supported":true,"via":"reasoning_effort=none"},"token_budget":null
+    }}},
+    {"id":"float-model","capabilities":{"reasoning":{
+        "protocols":{"openai_chat":{
+            "values":[],"toggle":{"supported":false,"via":null},
+            "float":{"supported":true,"via":"chat_template_kwargs.reasoning_effort","probed_values":[0.5]}
+        }},
+        "disable":{"supported":false,"via":null},"token_budget":null
+    }}},
+    {"id":"toggle-model","capabilities":{"reasoning":{
+        "protocols":{"openai_chat":{
+            "values":[],"toggle":{"supported":true,"via":"chat_template_kwargs.enable_thinking"},
+            "float":{"supported":false,"via":null,"probed_values":[]}
+        }},
+        "disable":{"supported":false,"via":null},"token_budget":null
+    }}},
+    {"id":"unsupported-model","capabilities":{"reasoning":{
+        "protocols":{"openai_chat":{
+            "values":[],"toggle":{"supported":false,"via":null},
+            "float":{"supported":false,"via":null,"probed_values":[]}
+        }},
+        "disable":{"supported":false,"via":null},"token_budget":null
+    }}},
+    {"id":"unknown-model"}
+]}"#;
+
 /// 起一个只回固定清单的 capi 桩，服务 `requests` 次连接。
 async fn start_capi(requests: usize) -> u16 {
+    start_capi_with(requests, BODY).await
+}
+
+/// 起一个只回指定清单的 capi 桩，服务 `requests` 次连接。
+async fn start_capi_with(requests: usize, body: &'static str) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let port = listener.local_addr().expect("addr").port();
     tokio::spawn(async move {
@@ -24,8 +63,8 @@ async fn start_capi(requests: usize) -> u16 {
             let mut buffer = vec![0_u8; 4096];
             let _ = stream.read(&mut buffer).await;
             let response = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{BODY}",
-                BODY.len()
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
             );
             let _ = stream.write_all(response.as_bytes()).await;
             let _ = stream.flush().await;
@@ -97,5 +136,55 @@ async fn proxy_and_core_discovery_agree() {
     assert_eq!(
         from_proxy,
         vec!["model-a".to_string(), "model-b".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn discovers_models_with_new_capability_payload() {
+    let capi_port = start_capi_with(1, CAPABILITY_BODY).await;
+    let models = discover_models(&config_for(capi_port), &std::env::temp_dir())
+        .await
+        .expect("discover")
+        .expect("origin available");
+    let reasoning: Vec<(&str, ReasoningCapability)> = models
+        .iter()
+        .map(|model| (model.id.as_str(), model.reasoning.clone()))
+        .collect();
+    assert_eq!(
+        reasoning,
+        vec![
+            (
+                "discrete-model",
+                ReasoningCapability::Known {
+                    values: vec!["low".to_string(), "high".to_string()],
+                    default: Some("low".to_string()),
+                    disable_supported: true,
+                    toggle_via: None,
+                    float_via: None,
+                },
+            ),
+            (
+                "float-model",
+                ReasoningCapability::Known {
+                    values: Vec::new(),
+                    default: None,
+                    disable_supported: false,
+                    toggle_via: None,
+                    float_via: Some("chat_template_kwargs.reasoning_effort".to_string()),
+                },
+            ),
+            (
+                "toggle-model",
+                ReasoningCapability::Known {
+                    values: Vec::new(),
+                    default: None,
+                    disable_supported: false,
+                    toggle_via: Some("chat_template_kwargs.enable_thinking".to_string()),
+                    float_via: None,
+                },
+            ),
+            ("unsupported-model", ReasoningCapability::None),
+            ("unknown-model", ReasoningCapability::Unknown),
+        ]
     );
 }

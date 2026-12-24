@@ -12,18 +12,15 @@ use serde_json::Value;
 pub enum ReasoningCapability {
     Unknown,
     None,
-    Discrete {
+    Known {
         values: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         default: Option<String>,
         disable_supported: bool,
-    },
-    Toggle {
-        via: String,
-    },
-    Continuous {
-        via: String,
-        probed_values: Vec<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        toggle_via: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        float_via: Option<String>,
     },
 }
 
@@ -172,40 +169,21 @@ pub fn parse_model_list(status: u16, body: &[u8]) -> Result<Vec<String>, String>
 }
 
 /// Parse `capabilities.reasoning` into the UI-facing normalized shape.
-/// Missing, malformed or `status: "unknown"` values all collapse to `Unknown`.
+/// Missing or malformed values collapse to `Unknown`; a valid capability without
+/// any thinking support collapses to `None`.
 fn parse_reasoning_capability(item: &Value) -> ReasoningCapability {
-    let Some(reasoning) = item
+    let Some(object) = item
         .get("capabilities")
         .and_then(|capabilities| capabilities.get("reasoning"))
+        .and_then(Value::as_object)
     else {
         return ReasoningCapability::Unknown;
     };
-    let Some(object) = reasoning.as_object() else {
-        return ReasoningCapability::Unknown;
-    };
-    if object.get("status").and_then(Value::as_str) != Some("known") {
-        return ReasoningCapability::Unknown;
-    }
-    let Some(mode) = object.get("mode").and_then(Value::as_str) else {
-        return ReasoningCapability::Unknown;
-    };
-    let protocol = object
+    let Some(protocol) = object
         .get("protocols")
-        .and_then(|protocols| protocols.get("openai_chat"));
-    match mode {
-        "none" => ReasoningCapability::None,
-        "discrete" => parse_discrete(object, protocol),
-        "toggle" => parse_toggle(protocol),
-        "continuous" => parse_continuous(protocol),
-        _ => ReasoningCapability::Unknown,
-    }
-}
-
-fn parse_discrete(
-    object: &serde_json::Map<String, Value>,
-    protocol: Option<&Value>,
-) -> ReasoningCapability {
-    let Some(protocol) = protocol.and_then(Value::as_object) else {
+        .and_then(|protocols| protocols.get("openai_chat"))
+        .and_then(Value::as_object)
+    else {
         return ReasoningCapability::Unknown;
     };
     let Some(values) = protocol.get("values").and_then(Value::as_array) else {
@@ -221,9 +199,6 @@ fn parse_discrete(
         }
         parsed.push(value.to_string());
     }
-    if parsed.is_empty() {
-        return ReasoningCapability::Unknown;
-    }
     let default = match protocol.get("default") {
         None | Some(Value::Null) => None,
         Some(Value::String(value)) if parsed.iter().any(|existing| existing == value) => {
@@ -238,72 +213,33 @@ fn parse_discrete(
             None => return ReasoningCapability::Unknown,
         },
     };
-    ReasoningCapability::Discrete {
+    let toggle_via = parse_kwargs_via(protocol, "toggle");
+    let float_via = parse_kwargs_via(protocol, "float");
+    if parsed.is_empty() && toggle_via.is_none() && float_via.is_none() {
+        return ReasoningCapability::None;
+    }
+    ReasoningCapability::Known {
         values: parsed,
         default,
         disable_supported,
+        toggle_via,
+        float_via,
     }
 }
 
-fn parse_toggle(protocol: Option<&Value>) -> ReasoningCapability {
-    let Some(toggle) = protocol
-        .and_then(Value::as_object)
-        .and_then(|protocol| protocol.get("toggle"))
-    else {
-        return ReasoningCapability::Unknown;
-    };
-    if toggle.get("supported").and_then(Value::as_bool) != Some(true) {
-        return ReasoningCapability::Unknown;
+/// A protocol capability with `supported: true` is usable only when `via` is a
+/// non-empty `chat_template_kwargs.<key>`; an invalid `via` degrades that form only.
+fn parse_kwargs_via(protocol: &serde_json::Map<String, Value>, field: &str) -> Option<String> {
+    let capability = protocol.get(field)?.as_object()?;
+    if capability.get("supported").and_then(Value::as_bool) != Some(true) {
+        return None;
     }
-    let Some(via) = toggle
-        .get("via")
-        .and_then(Value::as_str)
-        .filter(|via| !via.trim().is_empty())
-    else {
-        return ReasoningCapability::Unknown;
-    };
-    ReasoningCapability::Toggle {
-        via: via.to_string(),
+    let via = capability.get("via").and_then(Value::as_str)?;
+    let key = via.strip_prefix("chat_template_kwargs.")?;
+    if key.trim().is_empty() {
+        return None;
     }
-}
-
-fn parse_continuous(protocol: Option<&Value>) -> ReasoningCapability {
-    let Some(float) = protocol
-        .and_then(Value::as_object)
-        .and_then(|protocol| protocol.get("float"))
-    else {
-        return ReasoningCapability::Unknown;
-    };
-    if float.get("supported").and_then(Value::as_bool) != Some(true) {
-        return ReasoningCapability::Unknown;
-    }
-    let Some(via) = float
-        .get("via")
-        .and_then(Value::as_str)
-        .filter(|via| !via.trim().is_empty())
-    else {
-        return ReasoningCapability::Unknown;
-    };
-    let Some(probed_values) = float.get("probed_values").and_then(Value::as_array) else {
-        return ReasoningCapability::Unknown;
-    };
-    let mut parsed = Vec::with_capacity(probed_values.len());
-    for value in probed_values {
-        let Some(value) = value.as_f64() else {
-            return ReasoningCapability::Unknown;
-        };
-        if !value.is_finite() {
-            return ReasoningCapability::Unknown;
-        }
-        parsed.push(value);
-    }
-    if parsed.is_empty() {
-        return ReasoningCapability::Unknown;
-    }
-    ReasoningCapability::Continuous {
-        via: via.to_string(),
-        probed_values: parsed,
-    }
+    Some(via.to_string())
 }
 
 #[cfg(test)]
@@ -364,8 +300,6 @@ mod tests {
                 "owned_by": "175f86e8-2696-45fb-9636-42bc538254b0",
                 "capabilities": {
                     "reasoning": {
-                        "status": "known",
-                        "mode": "discrete",
                         "protocols": {
                             "openai_chat": {
                                 "values": ["low", "high", "none"],
@@ -376,12 +310,7 @@ mod tests {
                             }
                         },
                         "disable": {"supported": false, "via": null},
-                        "token_budget": null,
-                        "probe": {
-                            "version": 1,
-                            "config_fingerprint": "sha256:7e85ec2ef2f62c746245349c997c0594d7aa7bfd5d812c5766be74290858dc43",
-                            "observed_at": "2026-12-23T12:58:53Z"
-                        }
+                        "token_budget": null
                     }
                 }
             }]
@@ -391,10 +320,37 @@ mod tests {
         assert_eq!(models[0].id, "glm-5-3-flash");
         assert_eq!(
             models[0].reasoning,
-            ReasoningCapability::Discrete {
+            ReasoningCapability::Known {
                 values: vec!["low".to_string(), "high".to_string(), "none".to_string()],
                 default: Some("none".to_string()),
                 disable_supported: false,
+                toggle_via: None,
+                float_via: None,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_legacy_payload_with_status_and_mode() {
+        let body = r#"{"data":[{
+            "id":"legacy-model",
+            "capabilities":{"reasoning":{
+                "status":"known",
+                "mode":"discrete",
+                "protocols":{"openai_chat":{"values":["low"],"default":"low","disable_supported":false}},
+                "disable":{"supported":true,"via":"reasoning_effort=none"},
+                "probe":{"version":1}
+            }}
+        }]}"#;
+        let models = parse_model_catalog(200, body.as_bytes()).unwrap();
+        assert_eq!(
+            models[0].reasoning,
+            ReasoningCapability::Known {
+                values: vec!["low".to_string()],
+                default: Some("low".to_string()),
+                disable_supported: true,
+                toggle_via: None,
+                float_via: None,
             }
         );
     }
@@ -403,11 +359,11 @@ mod tests {
     fn normalizes_unknown_and_invalid_capabilities() {
         let body = r#"{"data":[
             {"id":"missing"},
-            {"id":"unknown","capabilities":{"reasoning":{"status":"unknown","mode":"unknown"}}},
-            {"id":"bad-mode","capabilities":{"reasoning":{"status":"known","mode":"weird"}}},
-            {"id":"bad-values","capabilities":{"reasoning":{"status":"known","mode":"discrete","protocols":{"openai_chat":{"values":["low","low"]}}}}},
-            {"id":"bad-default","capabilities":{"reasoning":{"status":"known","mode":"discrete","protocols":{"openai_chat":{"values":["low"],"default":"high"}}}}},
-            {"id":"bad-disable","capabilities":{"reasoning":{"status":"known","mode":"discrete","protocols":{"openai_chat":{"values":["low"]}},"disable":{"supported":"yes"}}}}
+            {"id":"unknown-status","capabilities":{"reasoning":{"status":"unknown","mode":"unknown"}}},
+            {"id":"missing-protocol","capabilities":{"reasoning":{"values":["low"]}}},
+            {"id":"bad-values","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":["low","low"]}}}}},
+            {"id":"bad-default","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":["low"],"default":"high"}}}}},
+            {"id":"bad-disable","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":["low"]}},"disable":{"supported":"yes"}}}}
         ]}"#;
         let models = parse_model_catalog(200, body.as_bytes()).unwrap();
         assert_eq!(models.len(), 6);
@@ -422,27 +378,74 @@ mod tests {
     }
 
     #[test]
-    fn parses_toggle_and_continuous_capabilities() {
+    fn parses_toggle_float_and_unsupported_capabilities() {
         let body = r#"{"data":[
-            {"id":"toggle-model","capabilities":{"reasoning":{"status":"known","mode":"toggle","protocols":{"openai_chat":{"toggle":{"supported":true,"via":"chat_template_kwargs.enable_thinking"}}}}}},
-            {"id":"float-model","capabilities":{"reasoning":{"status":"known","mode":"continuous","protocols":{"openai_chat":{"float":{"supported":true,"via":"chat_template_kwargs.reasoning_effort","probed_values":[0.0,0.5,0.9]}}}}}},
-            {"id":"none-model","capabilities":{"reasoning":{"status":"known","mode":"none","protocols":{"openai_chat":{"values":[]}}}}}
+            {"id":"toggle-model","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":[],"default":null,"toggle":{"supported":true,"via":"chat_template_kwargs.enable_thinking"},"float":{"supported":false,"via":null,"probed_values":[0.0]}}}}}},
+            {"id":"float-model","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":[],"toggle":{"supported":false,"via":null},"float":{"supported":true,"via":"chat_template_kwargs.reasoning_effort","probed_values":[0.0,0.5,0.9]}}}}}},
+            {"id":"both-model","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":["low","high"],"toggle":{"supported":true,"via":"chat_template_kwargs.enable_thinking"},"float":{"supported":true,"via":"chat_template_kwargs.reasoning_effort","probed_values":[0.5]}}}}}},
+            {"id":"bad-float-via","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":["low"],"float":{"supported":true,"via":"not_kwargs.x"}}}}}},
+            {"id":"none-model","capabilities":{"reasoning":{"protocols":{"openai_chat":{"values":[],"toggle":{"supported":false,"via":null},"float":{"supported":false,"via":null,"probed_values":[]}}},"disable":{"supported":false,"via":null},"token_budget":null}}}
         ]}"#;
         let models = parse_model_catalog(200, body.as_bytes()).unwrap();
         assert_eq!(
             models[0].reasoning,
-            ReasoningCapability::Toggle {
-                via: "chat_template_kwargs.enable_thinking".to_string()
+            ReasoningCapability::Known {
+                values: Vec::new(),
+                default: None,
+                disable_supported: false,
+                toggle_via: Some("chat_template_kwargs.enable_thinking".to_string()),
+                float_via: None,
             }
         );
         assert_eq!(
             models[1].reasoning,
-            ReasoningCapability::Continuous {
-                via: "chat_template_kwargs.reasoning_effort".to_string(),
-                probed_values: vec![0.0, 0.5, 0.9],
+            ReasoningCapability::Known {
+                values: Vec::new(),
+                default: None,
+                disable_supported: false,
+                toggle_via: None,
+                float_via: Some("chat_template_kwargs.reasoning_effort".to_string()),
             }
         );
-        assert_eq!(models[2].reasoning, ReasoningCapability::None);
+        assert_eq!(
+            models[2].reasoning,
+            ReasoningCapability::Known {
+                values: vec!["low".to_string(), "high".to_string()],
+                default: None,
+                disable_supported: false,
+                toggle_via: Some("chat_template_kwargs.enable_thinking".to_string()),
+                float_via: Some("chat_template_kwargs.reasoning_effort".to_string()),
+            }
+        );
+        assert_eq!(
+            models[3].reasoning,
+            ReasoningCapability::Known {
+                values: vec!["low".to_string()],
+                default: None,
+                disable_supported: false,
+                toggle_via: None,
+                float_via: None,
+            }
+        );
+        assert_eq!(models[4].reasoning, ReasoningCapability::None);
+    }
+
+    #[test]
+    fn serializes_known_capability_with_optional_vias_omitted() {
+        let value = serde_json::to_value(ReasoningCapability::Known {
+            values: vec!["low".to_string()],
+            default: Some("low".to_string()),
+            disable_supported: true,
+            toggle_via: None,
+            float_via: Some("chat_template_kwargs.reasoning_effort".to_string()),
+        })
+        .unwrap();
+        assert_eq!(value["mode"], "known");
+        assert_eq!(value["values"], serde_json::json!(["low"]));
+        assert_eq!(value["default"], "low");
+        assert_eq!(value["disable_supported"], true);
+        assert!(value.get("toggle_via").is_none());
+        assert_eq!(value["float_via"], "chat_template_kwargs.reasoning_effort");
     }
 
     /// 起一个只应答一次的最小 HTTP 服务，返回端口与收到的请求行。

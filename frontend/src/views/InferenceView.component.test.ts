@@ -42,7 +42,7 @@ function discreteModel(
   disableSupported = false,
 ): DiscoveredModel {
   return modelWith(id, {
-    mode: "discrete",
+    mode: "known",
     values,
     default: default_,
     disable_supported: disableSupported,
@@ -50,15 +50,24 @@ function discreteModel(
 }
 
 function toggleModel(id: string, via = "chat_template_kwargs.enable_thinking"): DiscoveredModel {
-  return modelWith(id, { mode: "toggle", via });
+  return modelWith(id, {
+    mode: "known",
+    values: [],
+    disable_supported: false,
+    toggle_via: via,
+  });
 }
 
 function continuousModel(
   id: string,
   via = "chat_template_kwargs.reasoning_effort",
-  probed = [0.0, 0.5, 0.9],
 ): DiscoveredModel {
-  return modelWith(id, { mode: "continuous", via, probed_values: probed });
+  return modelWith(id, {
+    mode: "known",
+    values: [],
+    disable_supported: false,
+    float_via: via,
+  });
 }
 
 /** Collapses formatting whitespace so CSS assertions survive reformatting. */
@@ -986,7 +995,7 @@ describe("InferenceView", () => {
     });
   });
 
-  it("renders toggle and continuous controls in chat mode and disables them in agent mode", async () => {
+  it("renders toggle and float slider controls in chat mode and disables them in agent mode", async () => {
     useSynchronousAnimationFrame();
     const wrapper = await mountAndLoadModels([
       toggleModel("toggle-model"),
@@ -1017,16 +1026,80 @@ describe("InferenceView", () => {
     useInferenceConfig().selectModel("float-model");
     useInferenceConfig().selectRunMode("chat");
     await nextTick();
-    expect(reasoningOptionTexts(wrapper)).toEqual(["0", "0.5", "0.9"]);
-    await reasoningOption(wrapper, "0.5").trigger("click");
-    await nextTick();
+    expect(wrapper.find(".reasoning-option").exists()).toBe(false);
+    expect(wrapper.find(".reasoning-slider").exists()).toBe(true);
+    const slider = wrapper.find(".reasoning-slider-input");
+    expect(slider.attributes("min")).toBe("0");
+    expect(slider.attributes("max")).toBe("100");
+    expect(slider.attributes("step")).toBe("5");
+    expect(slider.attributes("value")).toBe("50");
+    expect(wrapper.get(".reasoning-slider-value").text()).toBe("50%");
+
     mockResolvedStreamOnce();
-    await sendDraft(wrapper, "float");
+    await sendDraft(wrapper, "float default");
     expect(tauriMocks.sendInferenceStream.mock.calls[1][6]).toEqual({
       kind: "float",
       key: "reasoning_effort",
       value: 0.5,
     });
+
+    await wrapper.find(".reasoning-slider-input").setValue("0");
+    await nextTick();
+    expect(wrapper.get(".reasoning-slider-value").text()).toBe("0%");
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "float 0");
+    expect(tauriMocks.sendInferenceStream.mock.calls[2][6]).toEqual({
+      kind: "float",
+      key: "reasoning_effort",
+      value: 0,
+    });
+
+    await wrapper.find(".reasoning-slider-input").setValue("100");
+    await nextTick();
+    expect(wrapper.get(".reasoning-slider-value").text()).toBe("100%");
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "float 100");
+    expect(tauriMocks.sendInferenceStream.mock.calls[3][6]).toEqual({
+      kind: "float",
+      key: "reasoning_effort",
+      value: 1,
+    });
+
+    await switchToAgentMode();
+    await nextTick();
+    expect(wrapper.get(".reasoning-unavailable").text()).toBe("思考强度不可调");
+    useInferenceConfig().selectRunMode("chat");
+    await nextTick();
+    expect(wrapper.get(".reasoning-slider-value").text()).toBe("100%");
+  });
+
+  it("prefers float over discrete and falls back when float via is invalid", async () => {
+    useSynchronousAnimationFrame();
+    const wrapper = await mountAndLoadModels([
+      modelWith("both-model", {
+        mode: "known",
+        values: ["low", "high"],
+        default: "low",
+        disable_supported: false,
+        toggle_via: "chat_template_kwargs.enable_thinking",
+        float_via: "chat_template_kwargs.reasoning_effort",
+      }),
+      modelWith("fallback-model", {
+        mode: "known",
+        values: ["low", "high"],
+        default: "low",
+        disable_supported: false,
+        float_via: "not_kwargs.reasoning_effort",
+      }),
+    ]);
+
+    expect(wrapper.find(".reasoning-slider").exists()).toBe(true);
+    expect(wrapper.find(".reasoning-option").exists()).toBe(false);
+
+    useInferenceConfig().selectModel("fallback-model");
+    await nextTick();
+    expect(wrapper.find(".reasoning-slider").exists()).toBe(false);
+    expect(reasoningOptionTexts(wrapper)).toEqual(["high"]);
   });
 
   it("remembers reasoning per model and falls back when a capability no longer supports it", async () => {

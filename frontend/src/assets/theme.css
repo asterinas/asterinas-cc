@@ -829,6 +829,23 @@ textarea {
   color: var(--primary-color, #1677ff);
   background: rgba(22, 119, 255, 0.08);
 }
+.reasoning-slider {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.reasoning-slider-input {
+  width: 160px;
+  accent-color: var(--primary-color, #1677ff);
+}
+.reasoning-slider-value {
+  color: var(--text-secondary);
+  font-size: 12px;
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .chat-gate {
   flex: 0 0 auto;
   margin-bottom: 12px;

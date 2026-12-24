@@ -30,7 +30,7 @@ describe("useModelDiscovery silent refresh", () => {
       {
         id: "model-a",
         reasoning: {
-          mode: "discrete",
+          mode: "known",
           values: ["low", "high", "none"],
           default: "none",
           disable_supported: false,
@@ -64,7 +64,7 @@ describe("useModelDiscovery silent refresh", () => {
       {
         id: "model-a",
         reasoning: {
-          mode: "discrete",
+          mode: "known",
           values: ["low"],
           default: "low",
           disable_supported: false,
