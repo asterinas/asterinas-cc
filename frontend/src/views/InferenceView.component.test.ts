@@ -327,9 +327,15 @@ function mountKeepAliveHarness(): VueWrapper {
 }
 
 describe("InferenceView", () => {
-  /** 身份注入开关：工具条里的第一个 Switch。 */
+  /** 身份注入开关：抽屉内的唯一 Switch。 */
   function identitySwitch(wrapper: VueWrapper) {
-    return wrapper.findAllComponents(Switch)[0];
+    return wrapper.findComponent(Switch);
+  }
+
+  async function openIdentityDrawer(wrapper: VueWrapper): Promise<void> {
+    if (wrapper.find(".identity-editor-backdrop").exists()) return;
+    await wrapper.get("button.identity-label-trigger").trigger("click");
+    await nextTick();
   }
 
   beforeEach(() => {
@@ -402,9 +408,9 @@ describe("InferenceView", () => {
 
   it("disables the dropdown and send button when no models are detected", async () => {
     const wrapper = await mountAndLoadModels([]);
-    const select = wrapper.findComponent(Select);
-    expect(select.props("disabled")).toBe(true);
-    expect(select.props("placeholder")).toBe("未检测到密态模型");
+    const trigger = wrapper.get("button.model-trigger");
+    expect(trigger.attributes("disabled")).toBeDefined();
+    expect(trigger.text()).toContain("未检测到密态模型");
     const sendButton = wrapper.find("button.send-button");
     expect(sendButton.attributes("disabled")).toBeDefined();
     await sendButton.trigger("click");
@@ -417,9 +423,9 @@ describe("InferenceView", () => {
     tauriMocks.discoverModels.mockRejectedValueOnce(new Error("gateway down"));
     const wrapper = mountView();
     await flushPromises();
-    const select = wrapper.findComponent(Select);
-    expect(select.props("disabled")).toBe(true);
-    expect(select.props("placeholder")).toBe("模型列表加载失败");
+    const trigger = wrapper.get("button.model-trigger");
+    expect(trigger.attributes("disabled")).toBeDefined();
+    expect(trigger.text()).toContain("模型列表加载失败");
     expect(wrapper.find('[data-test="model-discovery-hint"]').text()).toContain(
       "模型清单加载失败，请检查入口配置后重试",
     );
@@ -473,8 +479,8 @@ describe("InferenceView", () => {
   it("keeps model discovery independent when the proxy endpoint lookup fails", async () => {
     tauriMocks.proxyEndpoint.mockRejectedValue(new Error("endpoint unavailable"));
     const wrapper = await mountAndLoadModels(["model-a"]);
-    const select = wrapper.findComponent(Select);
-    expect(select.props("disabled")).toBe(false);
+    const trigger = wrapper.get("button.model-trigger");
+    expect(trigger.attributes("disabled")).toBeUndefined();
     const section = wrapper.find('[aria-label="代理状态"]');
     expect(section.text()).toContain("停止");
     expect(messageMocks.error).not.toHaveBeenCalledWith(
@@ -492,13 +498,13 @@ describe("InferenceView", () => {
     );
     const wrapper = mountView();
     await flushPromises();
-    const select = wrapper.findComponent(Select);
-    expect(select.props("disabled")).toBe(true);
-    expect(select.props("placeholder")).toBe("正在获取模型列表…");
+    const trigger = wrapper.get("button.model-trigger");
+    expect(trigger.attributes("disabled")).toBeDefined();
+    expect(trigger.text()).toContain("正在获取模型列表…");
     resolveModels(["loaded-model"]);
     await flushPromises();
-    expect(select.props("value")).toBe("loaded-model");
-    expect(select.props("disabled")).toBe(false);
+    expect(wrapper.get("button.model-trigger").text()).toContain("loaded-model");
+    expect(wrapper.get("button.model-trigger").attributes("disabled")).toBeUndefined();
   });
 
   it("shows the empty-list banner and retries without a toast", async () => {
@@ -512,30 +518,36 @@ describe("InferenceView", () => {
     tauriMocks.discoverModels.mockReset().mockResolvedValue(null);
     const wrapper = mountView();
     await flushPromises();
-    const select = wrapper.findComponent(Select);
-    expect(select.props("disabled")).toBe(true);
-    expect(select.props("placeholder")).toBe("模型列表加载失败");
+    const trigger = wrapper.get("button.model-trigger");
+    expect(trigger.attributes("disabled")).toBeDefined();
+    expect(trigger.text()).toContain("模型列表加载失败");
     expect(wrapper.find('[data-test="model-discovery-hint"]').text()).toContain("模型清单加载失败");
     expect(tauriMocks.discoverModels).toHaveBeenCalled();
     expect(messageMocks.error).not.toHaveBeenCalled();
   });
 
-  it("renders the identity controls with defaults, fixed overlay sizing, and no persisted state", async () => {
+  it("renders the identity controls with defaults, drawer sizing, and no persisted state", async () => {
     const wrapper = await mountAndLoadModels(["identity-model"]);
-    const toolbar = wrapper.get(".chat-toolbar");
-    const sectionClasses = toolbar
-      .findAll(".model-control, .identity-control, .thinking-control")
+    const footer = wrapper.get(".composer-footer");
+    const sectionClasses = footer
+      .findAll(".mode-control, .identity-control, .thinking-control, .model-control")
       .map((section) => section.element.className);
-    expect(sectionClasses).toEqual(["model-control", "identity-control", "thinking-control"]);
-    expect(toolbar.findComponent(Switch).props("checked")).toBe(true);
-    expect(toolbar.find(".identity-editor-backdrop").exists()).toBe(false);
-    expect(toolbar.find("button.identity-edit-button").exists()).toBe(false);
-    expect(toolbar.get("button.identity-label-trigger").text()).toBe("身份");
+    expect(sectionClasses).toEqual([
+      "control-anchor mode-control",
+      "control-anchor identity-control",
+      "control-anchor thinking-control",
+      "control-anchor model-control",
+    ]);
+    expect(footer.find(".identity-editor-backdrop").exists()).toBe(false);
+    expect(footer.find("button.identity-edit-button").exists()).toBe(false);
+    expect(footer.get("button.identity-label-trigger").text()).toBe("注入身份");
+    expect(footer.find(".identity-icon").exists()).toBe(true);
 
-    await toolbar.get("button.identity-label-trigger").trigger("click");
+    await footer.get("button.identity-label-trigger").trigger("click");
     await nextTick();
-    const editor = toolbar.get(".identity-editor-backdrop");
+    const editor = wrapper.get(".identity-editor-backdrop");
     expect(editor.attributes("role")).toBe("dialog");
+    expect(wrapper.findComponent(Switch).props("checked")).toBe(true);
     const identityTextarea = wrapper
       .findAllComponents(Textarea)
       .find((component) => component.element.classList.contains("identity-prompt-textarea"));
@@ -546,35 +558,34 @@ describe("InferenceView", () => {
     ).toBe(expectedIdentityPrompt);
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
-    const identityControlCss = themeCss.match(/\n\.identity-control \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const identityAnchorCss =
-      themeCss.match(/\n\.identity-editor-anchor \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const identityControlsRowCss =
-      themeCss.match(/\n\.identity-controls-row \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const overlayCss = themeCss.match(/\n\.identity-editor-overlay \{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(identityControlCss).toContain("flex: 1 1 auto");
-    expect(identityControlCss).toContain("min-width: 0");
-    expect(identityAnchorCss).toContain("justify-content: flex-end");
-    expect(identityControlsRowCss).toContain("justify-content: flex-end");
-    expect(overlayCss).toContain("width: 480px");
-    expect(overlayCss).toContain("position: absolute");
+    const identityDrawerCss = themeCss.match(/\n\.identity-drawer \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const drawerCss = themeCss.match(/\n\.drawer \{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(identityDrawerCss).toContain("width: 480px");
+    expect(identityDrawerCss).toContain("max-width: calc(100vw - 48px)");
+    expect(drawerCss).toContain("position: absolute");
+    expect(drawerCss).toContain("bottom: calc(100% + 10px)");
     expect(flatCss(readFileSync("src/assets/theme.css", "utf8"))).toContain(
       "body { min-width: 1120px;",
     );
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
     expect(tauriMocks.saveConfig).not.toHaveBeenCalled();
 
-    await toolbar.get("button.identity-label-trigger").trigger("click");
+    await footer.get("button.identity-label-trigger").trigger("click");
     await nextTick();
-    expect(toolbar.find(".identity-editor-backdrop").exists()).toBe(false);
+    expect(wrapper.find(".identity-editor-backdrop").exists()).toBe(false);
   });
 
   it("turns identity injection off without adding a system message to the debug request", async () => {
     const wrapper = await mountAndLoadModels(["identity-off"]);
+    await openIdentityDrawer(wrapper);
     identitySwitch(wrapper).vm.$emit("update:checked", false);
     await nextTick();
     expect(identitySwitch(wrapper).props("checked")).toBe(false);
-    expect(wrapper.find(".identity-editor-backdrop").exists()).toBe(false);
+    expect(wrapper.find(".identity-icon").exists()).toBe(false);
+    expect(wrapper.get("button.identity-label-trigger").text()).toBe("未注入身份");
+    expect(
+      (wrapper.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).disabled,
+    ).toBe(true);
 
     mockResolvedStreamOnce("无身份回答");
     await sendDraft(wrapper, "关闭身份");
@@ -633,9 +644,8 @@ describe("InferenceView", () => {
   it("retains identity state through KeepAlive and resets it after a process-like remount", async () => {
     const kept = mountKeepAliveHarness();
     await flushPromises();
+    await openIdentityDrawer(kept);
     identitySwitch(kept).vm.$emit("update:checked", false);
-    await nextTick();
-    await kept.get("button.identity-label-trigger").trigger("click");
     await nextTick();
     await kept.get("textarea.identity-prompt-textarea").setValue("  页内保留身份  ");
 
@@ -655,10 +665,9 @@ describe("InferenceView", () => {
     kept.unmount();
     activeWrapper = undefined;
     const fresh = await mountAndLoadModels(["identity-fresh"]);
-    expect(identitySwitch(fresh).props("checked")).toBe(true);
     expect(fresh.find(".identity-editor-backdrop").exists()).toBe(false);
-    await fresh.get("button.identity-label-trigger").trigger("click");
-    await nextTick();
+    await openIdentityDrawer(fresh);
+    expect(identitySwitch(fresh).props("checked")).toBe(true);
     expect(
       (fresh.get("textarea.identity-prompt-textarea").element as HTMLTextAreaElement).value,
     ).toBe(expectedIdentityPrompt);
@@ -759,16 +768,20 @@ describe("InferenceView", () => {
 
   it("defaults to the first model, preserves in-list switches, and blocks custom text", async () => {
     const wrapper = await mountAndLoadModels(["first-model", "second-model"]);
-    const select = wrapper.findComponent(Select);
-    expect(select.props("value")).toBe("first-model");
+    expect(wrapper.get("button.model-trigger").text()).toContain("first-model");
 
-    select.vm.$emit("update:value", "second-model");
+    await wrapper.get("button.model-trigger").trigger("click");
+    await wrapper.get(".model-search").setValue("not-from-capi");
+    expect(wrapper.find(".model-item").exists()).toBe(false);
+    expect(wrapper.get(".model-empty").text()).toContain("没有匹配的模型");
+    expect(useInferenceConfig().model.value).toBe("first-model");
+
+    await wrapper.get(".model-search").setValue("second");
+    await wrapper.get('.model-item[data-model="second-model"]').trigger("click");
     await nextTick();
     expect(useInferenceConfig().model.value).toBe("second-model");
-
-    select.vm.$emit("update:value", "not-from-capi");
-    await nextTick();
-    expect(useInferenceConfig().model.value).toBe("second-model");
+    expect(wrapper.get("button.model-trigger").text()).toContain("second-model");
+    expect(wrapper.get(".model-drawer").classes()).not.toContain("open");
   });
 
   it("preserves a model through refresh and falls back when it disappears", async () => {
@@ -777,12 +790,12 @@ describe("InferenceView", () => {
     inference.selectModel("second-model");
     inference.replaceModelList(["second-model", "third-model"]);
     await nextTick();
-    expect(wrapper.findComponent(Select).props("value")).toBe("second-model");
+    expect(wrapper.get("button.model-trigger").text()).toContain("second-model");
 
     inference.replaceModelList(["third-model"]);
     await nextTick();
     expect(useInferenceConfig().model.value).toBe("third-model");
-    expect(wrapper.findComponent(Select).props("value")).toBe("third-model");
+    expect(wrapper.get("button.model-trigger").text()).toContain("third-model");
   });
 
   it("shows ▶解密中 until the first delta replaces it and removes it at terminal state", async () => {
@@ -945,13 +958,24 @@ describe("InferenceView", () => {
     }
     expect(activeReasoningText(wrapper)).toBe("high");
 
-    // 再次点击已选中的 tag 取消选中，请求恢复为不传。
+    // 再次点击已选中的选项保持选中；只有点击“默认”才清除选择。
     await reasoningOption(wrapper, "high").trigger("click");
     await nextTick();
-    expect(activeReasoningText(wrapper)).toBe("");
+    expect(activeReasoningText(wrapper)).toBe("high");
     mockResolvedStreamOnce();
-    await sendDraft(wrapper, "取消选中");
-    expect(tauriMocks.sendInferenceStream.mock.calls[3][6]).toBeNull();
+    await sendDraft(wrapper, "保持选中");
+    expect(tauriMocks.sendInferenceStream.mock.calls[3][6]).toEqual({
+      kind: "discrete",
+      value: "high",
+    });
+
+    await wrapper.get('.reasoning-default-row[data-action="default"]').trigger("click");
+    await nextTick();
+    expect(activeReasoningText(wrapper)).toBe("");
+    expect(wrapper.get(".reasoning-trigger-label").text()).toBe("默认");
+    mockResolvedStreamOnce();
+    await sendDraft(wrapper, "默认选中");
+    expect(tauriMocks.sendInferenceStream.mock.calls[4][6]).toBeNull();
     expect(wrapper.text()).not.toContain("thinking_token_budget");
     expect(wrapper.text()).not.toContain("本客户端不是聊天工具");
     expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
@@ -1380,21 +1404,55 @@ describe("InferenceView", () => {
     expect(second.text()).toContain("发送一条消息，开始多轮密态推理验证");
   });
 
-  it("renders 新会话 left of the model dropdown and shows the run mode switch", async () => {
+  it("renders 新会话 and the API protocol note on one row and puts composer controls in order below the input", async () => {
     const wrapper = await mountAndLoadModels(["layout-model"]);
     const toolbar = wrapper.get(".chat-toolbar");
     const children = Array.from(toolbar.element.children);
+    expect(children).toHaveLength(2);
     expect(children[0].classList.contains("new-session-button")).toBe(true);
-    expect(children[1].classList.contains("model-control")).toBe(true);
+    expect(children[1].classList.contains("toolbar-note")).toBe(true);
     expect(toolbar.get("button.new-session-button").text()).toBe("新会话");
+    expect(toolbar.get(".toolbar-note").text()).toContain("API 协议：OpenAI Chat Completions");
     expect(toolbar.find(".reset-button").exists()).toBe(false);
+    expect(toolbar.find(".model-control").exists()).toBe(false);
+    expect(toolbar.find(".identity-control").exists()).toBe(false);
+    expect(toolbar.find(".thinking-control").exists()).toBe(false);
+
+    const themeCss = readFileSync("src/assets/theme.css", "utf8");
+    const toolbarCss = themeCss.match(/\n\.chat-toolbar \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const noteCss = themeCss.match(/\n\.toolbar-note \{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(toolbarCss).toContain("align-items: center");
+    expect(noteCss).toContain("display: inline-flex");
+    expect(noteCss).toContain("align-items: center");
+    expect(noteCss).toContain("height: 32px");
 
     const composer = wrapper.get(".chat-composer");
     expect(composer.find(".reset-button").exists()).toBe(false);
-    expect(composer.get('button[aria-label="运行模式"]').attributes("aria-checked")).toBe("false");
+    expect(composer.element.children[0].classList.contains("prompt-textarea")).toBe(true);
+    const footer = composer.get(".composer-footer");
+    const footerClasses = Array.from(footer.element.children).map((el) => el.className);
+    expect(footerClasses[0]).toContain("mode-control");
+    expect(footerClasses[1]).toContain("identity-control");
+    expect(footerClasses[2]).toContain("footer-spacer");
+    expect(footerClasses[3]).toContain("thinking-control");
+    expect(footerClasses[4]).toContain("model-control");
+    expect(footerClasses[5]).toContain("send-button");
+
+    const modeTrigger = footer.get('button[aria-label="运行模式"]');
+    expect(modeTrigger.text()).toBe("对话模式");
+    expect(modeTrigger.find("svg").exists()).toBe(true);
+    expect(modeTrigger.attributes("aria-expanded")).toBe("false");
     expect(useInferenceConfig().runMode.value).toBe("chat");
 
-    const themeCss = readFileSync("src/assets/theme.css", "utf8");
+    await modeTrigger.trigger("click");
+    await nextTick();
+    expect(modeTrigger.attributes("aria-expanded")).toBe("true");
+    await footer.get('.menu-item[data-mode="agent"]').trigger("click");
+    await nextTick();
+    expect(useInferenceConfig().runMode.value).toBe("agent");
+    expect(modeTrigger.text()).toBe("Agent 模式");
+    expect(modeTrigger.attributes("aria-expanded")).toBe("false");
+
     const newSessionCss = themeCss.match(/\n\.new-session-button \{[\s\S]*?\n\}/)?.[0] ?? "";
     expect(newSessionCss).toContain("height: 32px");
     expect(themeCss).not.toContain(".reset-button");
@@ -1408,21 +1466,26 @@ describe("InferenceView", () => {
     expect(flatCss(boundaryLineCss)).toContain("background: rgba(90, 103, 126, 0.18)");
   });
 
-  it("keeps the send button pinned when the input grows", async () => {
+  it("keeps the send button pinned at the right of the composer footer when the input grows", async () => {
     const wrapper = await mountAndLoadModels(["composer-layout"]);
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
     const composerCss = themeCss.match(/\n\.chat-composer \{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(composerCss).toContain("align-items: flex-end");
+    expect(composerCss).toContain("display: block");
+    expect(composerCss).toContain("border-radius: 16px");
+    const footerCss = themeCss.match(/\n\.composer-footer \{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(footerCss).toContain("display: flex");
+    expect(footerCss).toContain("align-items: center");
     const sendCss = themeCss.match(/\n\.send-button \{[\s\S]*?\n\}/)?.[0] ?? "";
     expect(sendCss).toContain("height: var(--composer-control-size, 32px)");
 
     const composer = wrapper.get(".chat-composer");
     expect(composer.find("button.send-button").exists()).toBe(true);
     const children = Array.from(composer.element.children);
-    expect(children[0].classList.contains("run-mode-control")).toBe(true);
-    expect(children[1].classList.contains("prompt-textarea")).toBe(true);
-    expect(children[children.length - 1].classList.contains("send-button")).toBe(true);
+    expect(children[0].classList.contains("prompt-textarea")).toBe(true);
+    expect(children[children.length - 1].classList.contains("composer-footer")).toBe(true);
+    const footerChildren = Array.from(children[children.length - 1].children);
+    expect(footerChildren[footerChildren.length - 1].classList.contains("send-button")).toBe(true);
   });
 
   it("inserts a 新对话 boundary on 新会话, cutting the request context but keeping history", async () => {
@@ -1452,7 +1515,7 @@ describe("InferenceView", () => {
     expect(useInferenceConfig().toRequestMessages()).toEqual([]);
 
     // 调试参数与草稿保留。
-    expect(wrapper.findComponent(Select).props("value")).toBe("new-session-model");
+    expect(wrapper.get("button.model-trigger").text()).toContain("new-session-model");
     expect(activeReasoningText(wrapper)).toBe("high");
     expect(composerValue(wrapper)).toBe("保留的草稿");
 
@@ -1513,9 +1576,15 @@ describe("InferenceView", () => {
     await completeChatTurn(wrapper, "第一轮", "第一轮回答");
 
     expect(useInferenceConfig().runMode.value).toBe("chat");
-    const modeSwitch = wrapper.get('button[aria-label="运行模式"]');
-    await modeSwitch.trigger("click");
-    expect(modeSwitch.attributes("aria-checked")).toBe("true");
+    const modeTrigger = wrapper.get('button[aria-label="运行模式"]');
+    expect(modeTrigger.text()).toBe("对话模式");
+    await modeTrigger.trigger("click");
+    await nextTick();
+    expect(modeTrigger.attributes("aria-expanded")).toBe("true");
+    await wrapper.get('.menu-item[data-mode="agent"]').trigger("click");
+    await nextTick();
+    expect(modeTrigger.text()).toBe("Agent 模式");
+    expect(modeTrigger.attributes("aria-expanded")).toBe("false");
     expect(useInferenceConfig().runMode.value).toBe("agent");
     // 切换模式不清空上下文。
     expect(useInferenceConfig().toRequestMessages()).toEqual([
@@ -1547,8 +1616,11 @@ describe("InferenceView", () => {
     });
     await flushPromises();
     await nextTick();
-    await modeSwitch.trigger("click");
-    expect(modeSwitch.attributes("aria-checked")).toBe("false");
+    await wrapper.get('button[aria-label="运行模式"]').trigger("click");
+    await nextTick();
+    await wrapper.get('.menu-item[data-mode="chat"]').trigger("click");
+    await nextTick();
+    expect(wrapper.get('button[aria-label="运行模式"]').text()).toBe("对话模式");
     expect(useInferenceConfig().runMode.value).toBe("chat");
     expect(useInferenceConfig().toRequestMessages()).toEqual([
       { role: "user", content: "第一轮" },
@@ -1702,30 +1774,29 @@ describe("InferenceView", () => {
     expect(sendButton.text()).toBe("");
 
     const themeCss = readFileSync("src/assets/theme.css", "utf8");
-    const modelControlCss = themeCss.match(/\n\.model-control \{[\s\S]*?\n\}/);
-    const thinkingControlCss = themeCss.match(/\n\.thinking-control \{[\s\S]*?\n\}/);
+    const anchorCss = themeCss.match(/\n\.control-anchor \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const triggerCss = themeCss.match(/\n\.control-trigger \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const drawerCss = themeCss.match(/\n\.drawer \{[\s\S]*?\n\}/)?.[0] ?? "";
+    const composerCss = themeCss.match(/\n\.chat-composer \{[\s\S]*?\n\}/)?.[0] ?? "";
     const buttonCss = themeCss.match(/\n\.send-button \{[\s\S]*?\n\}/);
 
-    expect(modelControlCss?.[0]).toContain("flex: 0 0 200px");
-    expect(modelControlCss?.[0]).toContain("min-width: 200px");
-    expect(thinkingControlCss?.[0]).toContain("flex: 0 0 auto");
-    expect(thinkingControlCss?.[0]).toContain("min-width: 0");
-    expect(thinkingControlCss?.[0]).toContain("justify-content: flex-end");
+    expect(anchorCss).toContain("flex: 0 0 auto");
+    expect(triggerCss).toContain("height: var(--composer-control-size, 32px)");
+    expect(drawerCss).toContain("position: absolute");
+    expect(drawerCss).toContain("bottom: calc(100% + 10px)");
     const reasoningOptionsCss = themeCss.match(/\n\.reasoning-options \{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(reasoningOptionsCss).toContain("justify-content: flex-end");
+    expect(reasoningOptionsCss).toContain("flex-direction: column");
     expect(flatCss(themeCss)).not.toContain(
       ".chat-toolbar { flex-direction: column; align-items: stretch; }",
     );
-    const toolbarCss = themeCss.match(/\n\.chat-toolbar \{[\s\S]*?\n\}/);
-    expect(toolbarCss?.[0]).toContain("flex-wrap: nowrap");
-    const identityControlCss = themeCss.match(/\n\.identity-control \{[\s\S]*?\n\}/)?.[0] ?? "";
-    const identityOverlayCss =
-      themeCss.match(/\n\.identity-editor-overlay \{[\s\S]*?\n\}/)?.[0] ?? "";
-    expect(identityControlCss).toContain("flex: 1 1 auto");
-    expect(identityControlCss).toContain("min-width: 0");
-    expect(identityOverlayCss).toContain("width: 480px");
+    const identityDrawerCss = themeCss.match(/\n\.identity-drawer \{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(identityDrawerCss).toContain("width: 480px");
+    expect(identityDrawerCss).toContain("max-width: calc(100vw - 48px)");
+    const modelDrawerCss = themeCss.match(/\n\.model-drawer \{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(modelDrawerCss).toContain("width: 340px");
+    expect(modelDrawerCss).toContain("max-width: calc(100vw - 48px)");
 
-    expect(flatCss(themeCss)).toContain(".chat-composer { --composer-control-size: 32px;");
+    expect(composerCss).toContain("--composer-control-size: 32px;");
     expect(buttonCss?.[0]).toContain("width: var(--composer-control-size, 32px)");
     expect(buttonCss?.[0]).toContain("height: var(--composer-control-size, 32px)");
     expect(buttonCss?.[0]).toContain("border-radius: 50%");

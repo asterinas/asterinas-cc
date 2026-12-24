@@ -66,6 +66,7 @@ const { tngRunning } = useIngressState();
 const { serializeCurrent } = useTngConfig();
 
 type InferenceChatTab = "request" | "integration" | "security" | "security-demo";
+type ComposerDrawer = "mode" | "identity" | "reasoning" | "model";
 type RunStatus = "streaming" | "complete" | "failed" | "stopped";
 
 interface UserChatMessage {
@@ -132,11 +133,49 @@ const agentModeEnabled = computed({
   set: (enabled: boolean) => selectRunMode(enabled ? "agent" : "chat"),
 });
 
+const openDrawer = ref<ComposerDrawer | null>(null);
+const modelSearch = ref("");
+
+function toggleDrawer(name: ComposerDrawer): void {
+  if (openDrawer.value === name) {
+    openDrawer.value = null;
+    return;
+  }
+  openDrawer.value = name;
+  if (name === "model") modelSearch.value = "";
+}
+
+function closeDrawers(): void {
+  openDrawer.value = null;
+}
+
+function onDocumentClick(event: MouseEvent): void {
+  const target = event.target;
+  if (target instanceof Element && target.closest(".control-anchor")) return;
+  closeDrawers();
+}
+
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape") closeDrawers();
+}
+
+function selectMode(mode: "chat" | "agent"): void {
+  selectRunMode(mode);
+  closeDrawers();
+}
+
+function onSelectModel(modelId: string): void {
+  selectModel(modelId);
+  modelSearch.value = "";
+  closeDrawers();
+}
+
 const reasoningControl = computed(() =>
   reasoningControlFor(reasoningCapabilityFor(model.value), runMode.value),
 );
+const rawReasoningSelection = computed(() => reasoningSelectionFor(model.value));
 const currentReasoningSelection = computed(() =>
-  normalizeReasoningSelection(reasoningSelectionFor(model.value), reasoningControl.value),
+  normalizeReasoningSelection(rawReasoningSelection.value, reasoningControl.value),
 );
 
 function onReasoningSelectionChange(selection: ReasoningUiSelection): void {
@@ -153,7 +192,6 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 const identityPromptEnabled = ref(true);
 const identityPrompt = ref(DEFAULT_IDENTITY_PROMPT);
-const identityPromptEditorOpen = ref(false);
 
 function nextId(prefix: "user" | "assistant" | "boundary"): string {
   messageSequence += 1;
@@ -192,6 +230,8 @@ onMounted(() => {
   void refreshModels();
   void fetchProxy();
   proxyTimer = window.setInterval(() => void fetchProxy(), 2000);
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onDocumentKeydown);
 });
 onActivated(() => {
   void nextTick(scrollToBottom);
@@ -205,6 +245,8 @@ onDeactivated(() => {
 onBeforeUnmount(() => {
   if (proxyTimer) window.clearInterval(proxyTimer);
   if (scrollFrame) window.cancelAnimationFrame(scrollFrame);
+  document.removeEventListener("click", onDocumentClick);
+  document.removeEventListener("keydown", onDocumentKeydown);
 });
 
 const localEndpoint = computed(() =>
@@ -227,6 +269,10 @@ const filterModelOption = (input: string, option: unknown): boolean => {
   const label = (option as { label?: unknown } | undefined)?.label;
   return typeof label === "string" && label.toLowerCase().includes(input.toLowerCase());
 };
+
+const filteredModelOptions = computed(() =>
+  modelOptions.value.filter((option) => filterModelOption(modelSearch.value, option)),
+);
 
 const modelStateMessage = computed(() => {
   switch (modelDiscoveryState.value) {
@@ -713,65 +759,9 @@ function assistantBubbleClass(status: RunStatus): string {
               >
                 新会话
               </a-button>
-              <div class="model-control">
-                <a-select
-                  :value="model"
-                  :options="modelOptions"
-                  :disabled="!canSelectModel"
-                  :placeholder="modelStateMessage"
-                  :allow-clear="false"
-                  show-search
-                  :filter-option="filterModelOption"
-                  aria-label="选择推理模型"
-                  @update:value="selectModel"
-                />
-              </div>
-              <div class="identity-control">
-                <div class="identity-editor-anchor">
-                  <div class="identity-controls-row">
-                    <span class="control-label"
-                      >注入<button
-                        type="button"
-                        class="identity-label-trigger"
-                        aria-label="编辑身份提示词"
-                        @click="identityPromptEditorOpen = !identityPromptEditorOpen"
-                      >
-                        身份
-                      </button></span
-                    >
-                    <a-switch v-model:checked="identityPromptEnabled" aria-label="注入身份" />
-                  </div>
-                  <Transition name="identity-editor">
-                    <div
-                      v-if="identityPromptEditorOpen"
-                      class="identity-editor-backdrop identity-editor-overlay"
-                      role="dialog"
-                      aria-label="编辑身份提示词"
-                    >
-                      <a-textarea
-                        v-model:value="identityPrompt"
-                        class="identity-prompt-textarea"
-                        :auto-size="{ minRows: 4, maxRows: 12 }"
-                        autocapitalize="off"
-                        autocorrect="off"
-                        spellcheck="false"
-                      />
-                    </div>
-                  </Transition>
-                </div>
-              </div>
-              <div class="thinking-control">
-                <span class="control-label">思考强度</span>
-                <ReasoningControl
-                  :control="reasoningControl"
-                  :selection="currentReasoningSelection"
-                  @update:selection="onReasoningSelectionChange"
-                />
-              </div>
-            </div>
-
-            <div class="small-text" style="color: var(--text-secondary); margin-bottom: 8px">
-              API 协议：OpenAI Chat Completions · 调用方式：流式
+              <span class="small-text toolbar-note">
+                API 协议：OpenAI Chat Completions · 调用方式：流式
+              </span>
             </div>
 
             <a-alert
@@ -884,14 +874,6 @@ function assistantBubbleClass(status: RunStatus): string {
             </div>
 
             <div class="chat-composer">
-              <div class="run-mode-control">
-                <a-switch
-                  v-model:checked="agentModeEnabled"
-                  aria-label="运行模式"
-                  checked-children="Agent 模式"
-                  un-checked-children="对话模式"
-                />
-              </div>
               <a-textarea
                 v-model:value="draft"
                 class="prompt-textarea"
@@ -902,17 +884,235 @@ function assistantBubbleClass(status: RunStatus): string {
                 placeholder="输入消息，Enter 发送，Shift+Enter 换行"
                 @keydown.enter.exact.prevent="onSend"
               />
-              <a-button
-                :type="sending ? 'default' : 'primary'"
-                :class="['send-button', { 'stop-button': sending }]"
-                :disabled="!sending && !usable"
-                :aria-label="sending ? '停止' : '发送'"
-                :title="sending ? '停止' : '发送'"
-                @click="sending ? onStop() : onSend()"
-              >
-                <span v-if="sending" class="stop-square-icon" aria-hidden="true"></span>
-                <SendOutlined v-else />
-              </a-button>
+              <div class="composer-footer">
+                <div class="control-anchor mode-control">
+                  <button
+                    type="button"
+                    class="control-trigger"
+                    :class="{ open: openDrawer === 'mode' }"
+                    aria-label="运行模式"
+                    title="运行模式"
+                    aria-haspopup="menu"
+                    :aria-expanded="openDrawer === 'mode'"
+                    @click="toggleDrawer('mode')"
+                  >
+                    <span class="trigger-label">{{
+                      agentModeEnabled ? "Agent 模式" : "对话模式"
+                    }}</span>
+                    <svg
+                      class="chevron"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M6 15l6-6 6 6" />
+                    </svg>
+                  </button>
+                  <div
+                    class="drawer mode-drawer"
+                    :class="{ open: openDrawer === 'mode' }"
+                    role="menu"
+                    aria-label="运行模式"
+                  >
+                    <div class="drawer-title">运行模式</div>
+                    <button
+                      type="button"
+                      class="menu-item"
+                      :class="{ selected: !agentModeEnabled }"
+                      role="menuitemradio"
+                      :aria-checked="!agentModeEnabled"
+                      data-mode="chat"
+                      @click="selectMode('chat')"
+                    >
+                      <span class="menu-item-main">
+                        <span class="menu-item-title">对话模式</span>
+                        <span class="menu-item-desc">单轮问答，直接返回文本</span>
+                      </span>
+                      <svg
+                        class="menu-check"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.4"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12.5l4.5 4.5L19 7.5" />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="menu-item"
+                      :class="{ selected: agentModeEnabled }"
+                      role="menuitemradio"
+                      :aria-checked="agentModeEnabled"
+                      data-mode="agent"
+                      @click="selectMode('agent')"
+                    >
+                      <span class="menu-item-main">
+                        <span class="menu-item-title">Agent 模式</span>
+                        <span class="menu-item-desc">模型可调用本地工具完成多步任务</span>
+                      </span>
+                      <svg
+                        class="menu-check"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.4"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                      >
+                        <path d="M5 12.5l4.5 4.5L19 7.5" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="control-anchor identity-control">
+                  <button
+                    type="button"
+                    class="control-trigger identity-label-trigger"
+                    :class="{ active: identityPromptEnabled, open: openDrawer === 'identity' }"
+                    aria-haspopup="dialog"
+                    :aria-expanded="openDrawer === 'identity'"
+                    @click="toggleDrawer('identity')"
+                  >
+                    <svg
+                      v-if="identityPromptEnabled"
+                      class="control-icon identity-icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" />
+                      <path d="M9 12l2 2 4-4" />
+                    </svg>
+                    <span class="trigger-label">{{
+                      identityPromptEnabled ? "注入身份" : "未注入身份"
+                    }}</span>
+                  </button>
+                  <Transition name="identity-editor">
+                    <div
+                      v-if="openDrawer === 'identity'"
+                      class="drawer open identity-drawer identity-editor-backdrop identity-editor-overlay"
+                      role="dialog"
+                      aria-label="编辑身份提示词"
+                    >
+                      <div class="identity-drawer-head">
+                        <span class="identity-drawer-title">注入身份提示词</span>
+                        <a-switch v-model:checked="identityPromptEnabled" aria-label="注入身份" />
+                      </div>
+                      <p class="identity-drawer-hint">
+                        开启后，请求会附带以下身份说明，帮助模型正确描述运行环境。
+                      </p>
+                      <a-textarea
+                        v-model:value="identityPrompt"
+                        class="identity-prompt-textarea"
+                        :auto-size="{ minRows: 4, maxRows: 12 }"
+                        :disabled="!identityPromptEnabled"
+                        autocapitalize="off"
+                        autocorrect="off"
+                        spellcheck="false"
+                      />
+                    </div>
+                  </Transition>
+                </div>
+
+                <div class="footer-spacer"></div>
+
+                <div class="control-anchor thinking-control">
+                  <ReasoningControl
+                    :control="reasoningControl"
+                    :selection="rawReasoningSelection"
+                    :open="openDrawer === 'reasoning'"
+                    @toggle="toggleDrawer('reasoning')"
+                    @update:selection="onReasoningSelectionChange"
+                  />
+                </div>
+
+                <div class="control-anchor model-control">
+                  <button
+                    type="button"
+                    class="control-trigger model-trigger"
+                    :class="{ open: openDrawer === 'model', disabled: !canSelectModel }"
+                    :disabled="!canSelectModel"
+                    aria-label="选择推理模型"
+                    aria-haspopup="listbox"
+                    :aria-expanded="openDrawer === 'model'"
+                    :title="model || modelStateMessage"
+                    @click="toggleDrawer('model')"
+                  >
+                    <span class="trigger-label">{{ model || modelStateMessage }}</span>
+                    <svg
+                      class="chevron"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M6 15l6-6 6 6" />
+                    </svg>
+                  </button>
+                  <div
+                    class="drawer model-drawer align-right"
+                    :class="{ open: openDrawer === 'model' }"
+                    role="dialog"
+                    aria-label="选择推理模型"
+                  >
+                    <input
+                      v-model="modelSearch"
+                      class="model-search"
+                      type="search"
+                      placeholder="搜索模型…"
+                      aria-label="搜索模型"
+                      autocomplete="off"
+                    />
+                    <div class="model-list" role="listbox" aria-label="模型列表">
+                      <button
+                        v-for="option in filteredModelOptions"
+                        :key="option.value"
+                        type="button"
+                        class="model-item"
+                        :class="{ selected: option.value === model }"
+                        role="option"
+                        :aria-selected="option.value === model"
+                        :data-model="option.value"
+                        @click="onSelectModel(option.value)"
+                      >
+                        <span class="model-item-name">{{ option.label }}</span>
+                      </button>
+                      <div v-if="filteredModelOptions.length === 0" class="model-empty">
+                        {{ modelStateMessage || "没有匹配的模型" }}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <a-button
+                  :type="sending ? 'default' : 'primary'"
+                  :class="['send-button', { 'stop-button': sending }]"
+                  :disabled="!sending && !usable"
+                  :aria-label="sending ? '停止' : '发送'"
+                  :title="sending ? '停止' : '发送'"
+                  @click="sending ? onStop() : onSend()"
+                >
+                  <span v-if="sending" class="stop-square-icon" aria-hidden="true"></span>
+                  <SendOutlined v-else />
+                </a-button>
+              </div>
             </div>
           </div>
         </a-tab-pane>

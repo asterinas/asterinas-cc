@@ -92,21 +92,33 @@ pub(crate) fn probe_build_with_timeout(
     path: &Path,
     timeout: Duration,
 ) -> Result<BuildReport, ProbeError> {
-    let mut child = Command::new(path)
-        .arg("--version")
-        .env_clear()
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| ProbeError::Spawn(error.to_string()))?;
+    let deadline = Instant::now() + timeout;
+    let mut child = loop {
+        match Command::new(path)
+            .arg("--version")
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => break child,
+            // A concurrent fork may inherit a write fd for the binary until it execs.
+            Err(error) if is_text_file_busy(&error) => {
+                if Instant::now() >= deadline {
+                    return Err(ProbeError::Timeout);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(ProbeError::Spawn(error.to_string())),
+        }
+    };
 
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdout_reader = drain_capped(stdout);
     let stderr_reader = drain_capped(stderr);
 
-    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -136,6 +148,19 @@ pub(crate) fn probe_build_with_timeout(
         format!("输出片段: {}", excerpt(&text))
     };
     Err(ProbeError::Unparseable(detail))
+}
+
+/// 判断错误是否为 `ETXTBSY`（Linux/macOS 上均为 26）。
+fn is_text_file_busy(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(26)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
 }
 
 /// 持续读出子进程输出，只保留前 `PROBE_OUTPUT_CAP` 字节，其余丢弃。

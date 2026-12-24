@@ -100,10 +100,7 @@ describe("reasoningControlFor", () => {
     });
     expect(reasoningControlFor(toggle, "agent")).toEqual({ kind: "unavailable" });
     expect(
-      reasoningControlFor(
-        { ...toggle, toggle_via: "not_kwargs.enable_thinking" },
-        "chat",
-      ),
+      reasoningControlFor({ ...toggle, toggle_via: "not_kwargs.enable_thinking" }, "chat"),
     ).toEqual({ kind: "unavailable" });
   });
 });

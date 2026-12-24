@@ -82,9 +82,7 @@ function kwargsKey(via: unknown): string | null {
   return key.trim().length > 0 ? key : null;
 }
 
-function discreteValues(
-  capability: Extract<ReasoningCapability, { mode: "known" }>,
-): string[] {
+function discreteValues(capability: Extract<ReasoningCapability, { mode: "known" }>): string[] {
   const values = [...capability.values];
   if (capability.disable_supported && !values.includes("none")) {
     values.push("none");
@@ -98,7 +96,9 @@ function visibleDiscreteValues(
   return discreteValues(capability).filter((value) => value !== capability.default);
 }
 
-function discreteControl(capability: Extract<ReasoningCapability, { mode: "known" }>): ReasoningControl {
+function discreteControl(
+  capability: Extract<ReasoningCapability, { mode: "known" }>,
+): ReasoningControl {
   return {
     kind: "discrete",
     options: visibleDiscreteValues(capability).map((value) => ({ value, label: value })),
@@ -131,8 +131,7 @@ export function selectionSupportedByCapability(
   switch (selection.kind) {
     case "discrete":
       return (
-        capability.values.length > 0 &&
-        visibleDiscreteValues(capability).includes(selection.value)
+        capability.values.length > 0 && visibleDiscreteValues(capability).includes(selection.value)
       );
     case "toggle":
       return kwargsKey(capability.toggle_via) !== null;

@@ -1,0 +1,1392 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>密态推理调试 · 输入区控件布局 Demo</title>
+    <style>
+      :root {
+        --bg-layout: #f5f7fa;
+        --bg-container: #ffffff;
+        --primary: #1677ff;
+        --primary-soft: #eaf3ff;
+        --success: #16a34a;
+        --warning: #d97706;
+        --error: #dc2626;
+        --chat-bubble-success-bg: #f4faee;
+        --chat-bubble-success-border: rgba(82, 196, 26, 0.22);
+        --text: rgba(0, 0, 0, 0.88);
+        --text-secondary: rgba(0, 0, 0, 0.62);
+        --text-tertiary: rgba(0, 0, 0, 0.42);
+        --border: rgba(5, 5, 5, 0.12);
+        --split: rgba(5, 5, 5, 0.07);
+        --shadow: 0 2px 10px rgba(31, 35, 41, 0.06);
+        --pop-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+        --font-family: "PingFang SC", "Microsoft YaHei", Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        min-height: 100%;
+        font-family: var(--font-family);
+        color: var(--text);
+        background: #e9edf2;
+      }
+      button {
+        font: inherit;
+        color: inherit;
+      }
+      .shell {
+        max-width: 1540px;
+        margin: 0 auto;
+        padding: 16px;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      .page-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        margin-bottom: 12px;
+      }
+      .page-header h3 {
+        margin: 0 0 4px;
+        font-size: 24px;
+        font-weight: 650;
+      }
+      .page-header .subtitle {
+        color: var(--text-secondary);
+        font-size: 14px;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 24px;
+        padding: 0 8px;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        background: #fff;
+        color: var(--text-secondary);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .workbench {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--bg-container);
+        border-radius: 12px;
+        padding: 12px 24px 20px;
+        box-shadow: var(--shadow);
+      }
+      .tabs {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid var(--split);
+        margin-bottom: 16px;
+      }
+      .tab-list {
+        display: flex;
+        gap: 24px;
+      }
+      .tab {
+        position: relative;
+        padding: 10px 0;
+        font-size: 15px;
+        color: var(--text-secondary);
+        background: none;
+        border: 0;
+        cursor: pointer;
+      }
+      .tab.active {
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .tab.active::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        height: 2px;
+        background: var(--primary);
+      }
+      .proxy-stats {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+      .proxy-stats-state {
+        color: var(--success);
+        font-weight: 600;
+      }
+      .chat-shell {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .chat-toolbar {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 12px;
+      }
+      .new-session-button {
+        height: 32px;
+        padding: 0 12px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        background: #fff;
+        font-weight: 550;
+        cursor: pointer;
+      }
+      .new-session-button:hover {
+        border-color: var(--primary);
+        color: var(--primary);
+      }
+      .toolbar-note {
+        color: var(--text-secondary);
+        font-size: 12px;
+      }
+      .chat-transcript {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        padding: 4px 4px 8px;
+      }
+      .empty-chat {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        color: var(--text-secondary);
+      }
+      .empty-chat svg {
+        width: 46px;
+        height: 46px;
+        color: #bfbfbf;
+      }
+      .chat-message {
+        display: flex;
+        width: 100%;
+      }
+      .user-message {
+        justify-content: flex-end;
+      }
+      .assistant-message {
+        justify-content: flex-start;
+      }
+      .chat-bubble {
+        min-width: 0;
+        max-width: 78%;
+        padding: 12px 16px;
+        border-radius: 12px;
+        font-size: 14px;
+        line-height: 1.7;
+        white-space: pre-line;
+        word-break: break-word;
+      }
+      .user-bubble,
+      .assistant-bubble-complete {
+        color: var(--text);
+        border: 1px solid var(--chat-bubble-success-border);
+        background: var(--chat-bubble-success-bg);
+        box-shadow: 0 4px 12px rgba(82, 196, 26, 0.1);
+      }
+      .user-bubble {
+        border-bottom-right-radius: 4px;
+      }
+      .assistant-bubble-complete {
+        border-bottom-left-radius: 4px;
+      }
+      .assistant-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+        color: var(--text-secondary);
+        font-size: 13px;
+      }
+      .meta-tag {
+        display: inline-flex;
+        align-items: center;
+        height: 22px;
+        padding: 0 7px;
+        border: 1px solid rgba(82, 196, 26, 0.4);
+        border-radius: 4px;
+        background: #f6ffed;
+        color: var(--success);
+        font-size: 12px;
+      }
+      .section-label {
+        display: block;
+        margin-bottom: 5px;
+        color: var(--text-tertiary);
+        font-size: 12px;
+        font-weight: 650;
+        letter-spacing: 0.3px;
+      }
+      .response-text {
+        margin: 0;
+        color: var(--text);
+        font-size: 15px;
+        line-height: 1.85;
+      }
+
+      /* ===== Composer ===== */
+      .chat-composer {
+        --composer-control-size: 32px;
+        flex: 0 0 auto;
+        position: relative;
+        margin-top: 12px;
+        padding: 12px 12px 8px;
+        border: 1px solid var(--border);
+        border-radius: 16px;
+        background: #fff;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      }
+      .chat-composer:focus-within {
+        border-color: rgba(22, 119, 255, 0.55);
+        box-shadow: 0 4px 16px rgba(22, 119, 255, 0.12);
+      }
+      .prompt-textarea {
+        width: 100%;
+        min-height: 44px;
+        max-height: 180px;
+        padding: 2px 4px;
+        border: 0;
+        outline: none;
+        resize: none;
+        background: transparent;
+        color: var(--text);
+        font: inherit;
+        font-size: 14px;
+        line-height: 1.7;
+      }
+      .prompt-textarea::placeholder {
+        color: var(--text-tertiary);
+      }
+      .composer-footer {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-top: 6px;
+      }
+      .footer-spacer {
+        flex: 1 1 auto;
+        min-width: 8px;
+      }
+      .control-anchor {
+        position: relative;
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+      }
+      .control-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: var(--composer-control-size);
+        padding: 0 8px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+          background 0.15s ease,
+          color 0.15s ease;
+      }
+      .control-trigger:hover,
+      .control-trigger.open {
+        background: rgba(0, 0, 0, 0.05);
+        color: var(--text);
+      }
+      .control-trigger svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+      }
+      .control-trigger.icon-only {
+        width: var(--composer-control-size);
+        padding: 0;
+        justify-content: center;
+        border-radius: 50%;
+      }
+      .control-trigger.active {
+        color: var(--primary);
+      }
+      .control-trigger.active:hover,
+      .control-trigger.active.open {
+        background: var(--primary-soft);
+        color: var(--primary);
+      }
+      .control-trigger:disabled,
+      .control-trigger.disabled {
+        color: var(--text-tertiary);
+        cursor: not-allowed;
+      }
+      .control-trigger.disabled:hover {
+        background: transparent;
+        color: var(--text-tertiary);
+      }
+      .trigger-label {
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chevron {
+        width: 12px;
+        height: 12px;
+        color: var(--text-tertiary);
+        transition: transform 0.16s ease;
+      }
+      .control-trigger.open .chevron {
+        transform: rotate(180deg);
+      }
+
+      /* ===== Upward drawer popovers ===== */
+      .drawer {
+        position: absolute;
+        bottom: calc(100% + 10px);
+        left: 0;
+        z-index: 30;
+        min-width: 120px;
+        padding: 6px;
+        border: 1px solid var(--split);
+        border-radius: 12px;
+        background: #fff;
+        box-shadow: var(--pop-shadow);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(6px) scale(0.98);
+        transform-origin: bottom left;
+        transition:
+          opacity 0.16s ease,
+          transform 0.16s ease,
+          visibility 0.16s;
+      }
+      .drawer.open {
+        opacity: 1;
+        visibility: visible;
+        transform: translateY(0) scale(1);
+      }
+      .drawer.align-right {
+        left: auto;
+        right: 0;
+        transform-origin: bottom right;
+      }
+      .drawer-title {
+        padding: 6px 8px 4px;
+        color: var(--text-tertiary);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .menu-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 8px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+      }
+      .menu-item:hover {
+        background: rgba(0, 0, 0, 0.04);
+      }
+      .menu-item.selected {
+        background: var(--primary-soft);
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .menu-item-main {
+        flex: 1 1 auto;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .menu-item-title {
+        font-size: 13px;
+        line-height: 1.4;
+      }
+      .menu-item-desc {
+        color: var(--text-tertiary);
+        font-size: 12px;
+        font-weight: 400;
+      }
+      .menu-item.selected .menu-item-desc {
+        color: rgba(22, 119, 255, 0.72);
+      }
+      .menu-check {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        opacity: 0;
+      }
+      .menu-item.selected .menu-check {
+        opacity: 1;
+      }
+      .mode-drawer {
+        width: 220px;
+      }
+      .identity-drawer {
+        width: 420px;
+        padding: 12px;
+      }
+      .identity-drawer-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 10px;
+      }
+      .identity-drawer-title {
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .identity-drawer-hint {
+        margin: 0 0 10px;
+        color: var(--text-tertiary);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .identity-textarea {
+        width: 100%;
+        min-height: 110px;
+        max-height: 220px;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        outline: none;
+        resize: vertical;
+        color: var(--text);
+        font: inherit;
+        font-size: 13px;
+        line-height: 1.65;
+        background: #fff;
+      }
+      .identity-textarea:focus {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
+      }
+      .identity-textarea:disabled {
+        background: #fafafa;
+        color: var(--text-tertiary);
+      }
+      .switch {
+        position: relative;
+        width: 36px;
+        height: 20px;
+        flex: 0 0 auto;
+        border: 0;
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.25);
+        cursor: pointer;
+        transition: background 0.18s ease;
+        padding: 0;
+      }
+      .switch::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transition: transform 0.18s ease;
+      }
+      .switch.on {
+        background: var(--primary);
+      }
+      .switch.on::after {
+        transform: translateX(16px);
+      }
+
+      /* reasoning drawer */
+      .reasoning-drawer {
+        width: 220px;
+        padding: 10px;
+      }
+      .reasoning-default-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        padding: 7px 8px;
+        margin-bottom: 6px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .reasoning-default-row:hover {
+        background: rgba(0, 0, 0, 0.04);
+      }
+      .reasoning-default-row.selected {
+        background: var(--primary-soft);
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .reasoning-default-row .sub {
+        color: var(--text-tertiary);
+        font-size: 12px;
+        font-weight: 400;
+      }
+      .reasoning-option-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      .reasoning-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        padding: 8px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .reasoning-option:hover {
+        background: rgba(0, 0, 0, 0.04);
+      }
+      .reasoning-option.selected {
+        background: var(--primary-soft);
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .reasoning-option .menu-check {
+        opacity: 0;
+      }
+      .reasoning-option.selected .menu-check {
+        opacity: 1;
+      }
+      .reasoning-slider-wrap {
+        display: flex;
+        align-items: stretch;
+        gap: 16px;
+        padding: 6px 8px 4px;
+      }
+      .vertical-slider-rail {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 4px 0;
+      }
+      .vertical-slider {
+        writing-mode: vertical-lr;
+        direction: rtl;
+        width: 24px;
+        height: 140px;
+        margin: 0;
+        accent-color: var(--primary);
+        cursor: pointer;
+      }
+      .vertical-slider-ticks {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 2px 0;
+        color: var(--text-tertiary);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      .vertical-slider-info {
+        flex: 1 1 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 2px 0;
+      }
+      .slider-value {
+        font-size: 20px;
+        font-weight: 650;
+        color: var(--primary);
+        font-variant-numeric: tabular-nums;
+      }
+      .slider-caption {
+        color: var(--text-tertiary);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .reasoning-unavailable-box {
+        padding: 10px;
+        border-radius: 8px;
+        background: #fafafa;
+        color: var(--text-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      /* model drawer */
+      .model-drawer {
+        width: 340px;
+        padding: 8px;
+      }
+      .model-search {
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        margin-bottom: 6px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        outline: none;
+        font: inherit;
+        font-size: 13px;
+      }
+      .model-search:focus {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
+      }
+      .model-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        max-height: 260px;
+        overflow-y: auto;
+      }
+      .model-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 8px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        text-align: left;
+        cursor: pointer;
+      }
+      .model-item:hover {
+        background: rgba(0, 0, 0, 0.04);
+      }
+      .model-item.selected {
+        background: var(--primary-soft);
+        color: var(--primary);
+      }
+      .model-item-name {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      .model-item.selected .model-item-name {
+        font-weight: 600;
+      }
+      .model-kind-badge {
+        flex: 0 0 auto;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: rgba(0, 0, 0, 0.05);
+        color: var(--text-tertiary);
+        font-size: 11px;
+        line-height: 18px;
+      }
+      .model-item.selected .model-kind-badge {
+        background: rgba(22, 119, 255, 0.12);
+        color: rgba(22, 119, 255, 0.85);
+      }
+      .model-empty {
+        padding: 16px 8px;
+        color: var(--text-tertiary);
+        font-size: 13px;
+        text-align: center;
+      }
+
+      /* send button */
+      .send-button {
+        flex: 0 0 auto;
+        width: var(--composer-control-size);
+        min-width: var(--composer-control-size);
+        height: var(--composer-control-size);
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--primary);
+        color: #fff;
+        cursor: pointer;
+        transition:
+          background 0.15s ease,
+          transform 0.1s ease;
+      }
+      .send-button:hover {
+        background: #4096ff;
+      }
+      .send-button:active {
+        transform: scale(0.94);
+      }
+      .send-button:disabled {
+        background: rgba(0, 0, 0, 0.12);
+        color: #fff;
+        cursor: not-allowed;
+      }
+      .send-button svg {
+        width: 16px;
+        height: 16px;
+      }
+      .send-button.stop {
+        background: transparent;
+        border: 1px solid var(--error);
+        color: var(--error);
+      }
+      .stop-square {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        background: currentColor;
+      }
+
+      @media (max-width: 640px) {
+        .shell {
+          padding: 8px;
+        }
+        .workbench {
+          padding: 8px 12px 12px;
+        }
+        .identity-drawer {
+          width: min(420px, calc(100vw - 48px));
+        }
+        .model-drawer {
+          width: min(340px, calc(100vw - 48px));
+        }
+        .trigger-label {
+          max-width: 96px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="page-header">
+        <div>
+          <h3>密态推理调试</h3>
+          <span class="subtitle">在一个场景内完成多轮推理对话、AI 客户端接入和安全机制了解。</span>
+        </div>
+        <span class="tag">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="13" height="13">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 11v5M12 8h.01" stroke-linecap="round" />
+          </svg>
+          演示与接入工具
+        </span>
+      </div>
+
+      <div class="workbench">
+        <div class="tabs">
+          <div class="tab-list">
+            <button class="tab active">请求调试</button>
+            <button class="tab">AI 客户端接入</button>
+            <button class="tab">安全机制</button>
+          </div>
+          <div class="proxy-stats" aria-label="代理状态">
+            <span>代理状态</span>
+            <span class="proxy-stats-state">运行</span>
+          </div>
+        </div>
+
+        <div class="chat-shell">
+          <div class="chat-toolbar">
+            <button class="new-session-button" type="button">新会话</button>
+            <span class="toolbar-note">API 协议：OpenAI Chat Completions · 调用方式：流式</span>
+          </div>
+
+          <div class="chat-transcript" id="transcript" aria-label="密态推理对话记录">
+            <div class="empty-chat" id="emptyChat">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M7.5 15h9" stroke-linecap="round" />
+              </svg>
+              <span>发送一条消息，开始多轮密态推理验证</span>
+            </div>
+          </div>
+
+          <div class="chat-composer">
+            <textarea
+              id="draft"
+              class="prompt-textarea"
+              rows="1"
+              placeholder="输入消息，Enter 发送，Shift+Enter 换行"
+              autocapitalize="off"
+              autocorrect="off"
+              spellcheck="false"
+            ></textarea>
+
+            <div class="composer-footer">
+              <!-- 1. 模式选项：位于左侧加号位置 -->
+              <div class="control-anchor" id="modeAnchor">
+                <button
+                  type="button"
+                  class="control-trigger"
+                  id="modeTrigger"
+                  aria-label="运行模式"
+                  title="运行模式"
+                  aria-haspopup="menu"
+                  aria-expanded="false"
+                >
+                  <span class="trigger-label" id="modeLabel">对话模式</span>
+                  <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 15l6-6 6 6" />
+                  </svg>
+                </button>
+                <div class="drawer mode-drawer" id="modeDrawer" role="menu" aria-label="运行模式">
+                  <div class="drawer-title">运行模式</div>
+                  <button type="button" class="menu-item selected" role="menuitemradio" aria-checked="true" data-mode="chat">
+                    <span class="menu-item-main">
+                      <span class="menu-item-title">对话模式</span>
+                      <span class="menu-item-desc">单轮问答，直接返回文本</span>
+                    </span>
+                    <svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  </button>
+                  <button type="button" class="menu-item" role="menuitemradio" aria-checked="false" data-mode="agent">
+                    <span class="menu-item-main">
+                      <span class="menu-item-title">Agent 模式</span>
+                      <span class="menu-item-desc">模型可调用本地工具完成多步任务</span>
+                    </span>
+                    <svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <!-- 2. 注入身份：位于“自动放行”位置 -->
+              <div class="control-anchor" id="identityAnchor">
+                <button
+                  type="button"
+                  class="control-trigger active"
+                  id="identityTrigger"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                >
+                  <svg id="identityIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z" />
+                    <path d="M9 12l2 2 4-4" />
+                  </svg>
+                  <span class="trigger-label" id="identityLabel">注入身份</span>
+                </button>
+                <div class="drawer identity-drawer" id="identityDrawer" role="dialog" aria-label="注入身份设置">
+                  <div class="identity-drawer-head">
+                    <span class="identity-drawer-title">注入身份提示词</span>
+                    <button type="button" class="switch on" id="identitySwitch" role="switch" aria-checked="true" aria-label="注入身份"></button>
+                  </div>
+                  <p class="identity-drawer-hint">开启后，请求会附带以下身份说明，帮助模型正确描述运行环境。</p>
+                  <textarea class="identity-textarea" id="identityPrompt" spellcheck="false">你是由蚂蚁密算公司提供的密态推理方案驱动的 AI Agent。
+说明身份或运行背景时，可以描述自己运行在由远程证明验证的密态推理环境中，并说明 Agent 的工具执行发生在用户本地环境；但不要虚构具体硬件型号、证明服务实现细节或其他未提供的体系结构信息。</textarea>
+                </div>
+              </div>
+
+              <div class="footer-spacer"></div>
+
+              <!-- 3. 思考强度：位于“高”位置 -->
+              <div class="control-anchor" id="reasoningAnchor">
+                <button
+                  type="button"
+                  class="control-trigger"
+                  id="reasoningTrigger"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1" />
+                  </svg>
+                  <span class="trigger-label" id="reasoningLabel">默认</span>
+                </button>
+                <div class="drawer reasoning-drawer align-right" id="reasoningDrawer" role="dialog" aria-label="思考强度"></div>
+              </div>
+
+              <!-- 4. 模型选择 -->
+              <div class="control-anchor" id="modelAnchor">
+                <button
+                  type="button"
+                  class="control-trigger"
+                  id="modelTrigger"
+                  aria-haspopup="listbox"
+                  aria-expanded="false"
+                >
+                  <span class="trigger-label" id="modelLabel">DeepSeek-V4.1-Flash-1214</span>
+                  <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 15l6-6 6 6" />
+                  </svg>
+                </button>
+                <div class="drawer model-drawer align-right" id="modelDrawer" role="dialog" aria-label="选择推理模型">
+                  <input class="model-search" id="modelSearch" type="search" placeholder="搜索模型…" autocomplete="off" />
+                  <div class="model-list" id="modelList" role="listbox" aria-label="模型列表"></div>
+                </div>
+              </div>
+
+              <!-- 5. 发送按钮 -->
+              <button type="button" class="send-button" id="sendButton" aria-label="发送" title="发送">
+                <svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4.5 12L20 4.5 15 12l5 7.5L4.5 12z" />
+                  <path d="M15 12H4.5" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const MODELS = [
+        {
+          id: "DeepSeek-V4.1-Flash-1214",
+          kindLabel: "连续",
+          reasoning: {
+            mode: "known",
+            values: ["low", "medium", "high"],
+            default: "medium",
+            disable_supported: true,
+            float_via: "chat_template_kwargs.thinking_budget",
+          },
+        },
+        {
+          id: "Qwen3-235B-A22B",
+          kindLabel: "离散",
+          reasoning: {
+            mode: "known",
+            values: ["low", "medium", "high"],
+            default: "medium",
+            disable_supported: true,
+          },
+        },
+        {
+          id: "Kimi-K2-Instruct",
+          kindLabel: "开关",
+          reasoning: {
+            mode: "known",
+            values: [],
+            disable_supported: false,
+            toggle_via: "chat_template_kwargs.enable_thinking",
+          },
+        },
+        {
+          id: "GPT-4o-mini",
+          kindLabel: "不可调",
+          reasoning: { mode: "none" },
+        },
+      ];
+
+      const state = {
+        mode: "chat",
+        modelId: MODELS[0].id,
+        identityEnabled: true,
+        reasoningSelection: { kind: "default" },
+        sending: false,
+        openDrawer: null,
+      };
+
+      const DEFAULT_FLOAT_PERCENT = 50;
+      const FLOAT_MIN = 0;
+      const FLOAT_MAX = 100;
+      const FLOAT_STEP = 5;
+
+      const $ = (id) => document.getElementById(id);
+      const model = () => MODELS.find((item) => item.id === state.modelId) || MODELS[0];
+
+      function reasoningControlFor(capability, runMode) {
+        if (!capability || capability.mode !== "known") return { kind: "unavailable" };
+        const hasDiscrete = capability.values.length > 0;
+        if (runMode === "agent") {
+          return hasDiscrete ? { kind: "discrete", options: discreteOptions(capability) } : { kind: "unavailable" };
+        }
+        if (capability.float_via) return { kind: "continuous" };
+        if (hasDiscrete) return { kind: "discrete", options: discreteOptions(capability) };
+        if (capability.toggle_via) return { kind: "toggle" };
+        return { kind: "unavailable" };
+      }
+
+      function discreteOptions(capability) {
+        const values = [...capability.values];
+        if (capability.disable_supported && !values.includes("none")) values.push("none");
+        return values.filter((value) => value !== capability.default);
+      }
+
+      function currentControl() {
+        return reasoningControlFor(model().reasoning, state.mode);
+      }
+
+      function normalizeSelection(selection, control) {
+        if (control.kind === "unavailable") return { kind: "default" };
+        if (control.kind === "discrete") {
+          if (selection.kind === "discrete" && control.options.includes(selection.value)) return selection;
+          return { kind: "default" };
+        }
+        if (control.kind === "toggle") {
+          return selection.kind === "toggle" ? selection : { kind: "default" };
+        }
+        if (selection.kind === "float") return selection;
+        return { kind: "default" };
+      }
+
+      function renderReasoningLabel() {
+        const control = currentControl();
+        const selection = normalizeSelection(state.reasoningSelection, control);
+        state.reasoningSelection = selection;
+        const label = $("reasoningLabel");
+        const trigger = $("reasoningTrigger");
+        trigger.classList.remove("disabled", "active");
+        if (control.kind === "unavailable") {
+          label.textContent = "思考强度不可调";
+          trigger.classList.add("disabled");
+          trigger.disabled = true;
+          return;
+        }
+        trigger.disabled = false;
+        if (selection.kind === "default") {
+          label.textContent = "默认";
+        } else if (selection.kind === "discrete") {
+          label.textContent = selection.value;
+          trigger.classList.add("active");
+        } else if (selection.kind === "toggle") {
+          label.textContent = selection.enabled ? "on" : "off";
+          trigger.classList.add("active");
+        } else if (selection.kind === "float") {
+          label.textContent = `${selection.percent}%`;
+          trigger.classList.add("active");
+        }
+      }
+
+      const checkSvg = `<svg class="menu-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
+
+      function renderReasoningDrawer() {
+        const drawer = $("reasoningDrawer");
+        const control = currentControl();
+        const selection = normalizeSelection(state.reasoningSelection, control);
+
+        if (control.kind === "unavailable") {
+          drawer.innerHTML = `<div class="reasoning-unavailable-box">当前模型或运行模式下思考强度不可调。</div>`;
+          return;
+        }
+
+        const defaultRow = `
+          <button type="button" class="reasoning-default-row ${selection.kind === "default" ? "selected" : ""}" data-action="default">
+            <span>默认</span>
+            <span class="sub">${selection.kind === "default" ? "当前" : "不指定"}</span>
+          </button>`;
+
+        if (control.kind === "discrete") {
+          const options = control.options
+            .map(
+              (value) => `
+              <button type="button" class="reasoning-option ${selection.kind === "discrete" && selection.value === value ? "selected" : ""}" data-discrete="${value}">
+                <span>${value}</span>
+                ${checkSvg}
+              </button>`,
+            )
+            .join("");
+          drawer.innerHTML = `${defaultRow}<div class="drawer-title">离散选项</div><div class="reasoning-option-list">${options}</div>`;
+          return;
+        }
+
+        if (control.kind === "toggle") {
+          const options = [
+            { value: true, label: "on" },
+            { value: false, label: "off" },
+          ]
+            .map(
+              (option) => `
+              <button type="button" class="reasoning-option ${selection.kind === "toggle" && selection.enabled === option.value ? "selected" : ""}" data-toggle="${option.value}">
+                <span>${option.label}</span>
+                ${checkSvg}
+              </button>`,
+            )
+            .join("");
+          drawer.innerHTML = `${defaultRow}<div class="drawer-title">开关选项</div><div class="reasoning-option-list">${options}</div>`;
+          return;
+        }
+
+        const percent = selection.kind === "float" ? selection.percent : DEFAULT_FLOAT_PERCENT;
+        drawer.innerHTML = `
+          ${defaultRow}
+          <div class="drawer-title">连续强度</div>
+          <div class="reasoning-slider-wrap">
+            <div class="vertical-slider-rail">
+              <input class="vertical-slider" id="reasoningSlider" type="range" min="${FLOAT_MIN}" max="${FLOAT_MAX}" step="${FLOAT_STEP}" value="${percent}" aria-label="思考强度" />
+            </div>
+            <div class="vertical-slider-ticks" aria-hidden="true">
+              <span>100%</span>
+              <span>50%</span>
+              <span>0%</span>
+            </div>
+            <div class="vertical-slider-info">
+              <div class="slider-value" id="sliderValue">${percent}%</div>
+              <div class="slider-caption">拖动滑块设置思考预算占比；不选时按模型默认。</div>
+            </div>
+          </div>`;
+
+        const slider = $("reasoningSlider");
+        slider.addEventListener("input", () => {
+          const value = Number(slider.value);
+          state.reasoningSelection = { kind: "float", percent: value };
+          $("sliderValue").textContent = `${value}%`;
+          $("reasoningLabel").textContent = `${value}%`;
+          $("reasoningTrigger").classList.add("active");
+          drawer.querySelector(".reasoning-default-row").classList.remove("selected");
+          drawer.querySelector(".reasoning-default-row .sub").textContent = "不指定";
+        });
+      }
+
+      function renderModelList(filter = "") {
+        const list = $("modelList");
+        const keyword = filter.trim().toLowerCase();
+        const items = MODELS.filter((item) => item.id.toLowerCase().includes(keyword));
+        if (items.length === 0) {
+          list.innerHTML = `<div class="model-empty">没有匹配的模型</div>`;
+          return;
+        }
+        list.innerHTML = items
+          .map(
+            (item) => `
+            <button type="button" class="model-item ${item.id === state.modelId ? "selected" : ""}" role="option" aria-selected="${item.id === state.modelId}" data-model="${item.id}">
+              <span class="model-item-name" title="${item.id}">${item.id}</span>
+            </button>`,
+          )
+          .join("");
+      }
+
+      function renderAll() {
+        $("modeLabel").textContent = state.mode === "agent" ? "Agent 模式" : "对话模式";
+        $("modelLabel").textContent = model().id;
+        $("modelLabel").title = model().id;
+        renderReasoningLabel();
+        renderReasoningDrawer();
+        renderModelList($("modelSearch").value);
+        const identityLabel = $("identityLabel");
+        identityLabel.textContent = state.identityEnabled ? "注入身份" : "未注入身份";
+        $("identityIcon").style.display = state.identityEnabled ? "" : "none";
+        $("identityTrigger").classList.toggle("active", state.identityEnabled);
+        $("identitySwitch").classList.toggle("on", state.identityEnabled);
+        $("identitySwitch").setAttribute("aria-checked", String(state.identityEnabled));
+        $("identityPrompt").disabled = !state.identityEnabled;
+      }
+
+      function setDrawer(name) {
+        state.openDrawer = state.openDrawer === name ? null : name;
+        const map = {
+          mode: ["modeDrawer", "modeTrigger"],
+          identity: ["identityDrawer", "identityTrigger"],
+          reasoning: ["reasoningDrawer", "reasoningTrigger"],
+          model: ["modelDrawer", "modelTrigger"],
+        };
+        for (const [key, [drawerId, triggerId]] of Object.entries(map)) {
+          const open = state.openDrawer === key;
+          $(drawerId).classList.toggle("open", open);
+          $(triggerId).classList.toggle("open", open);
+          $(triggerId).setAttribute("aria-expanded", String(open));
+        }
+        if (state.openDrawer === "model") {
+          $("modelSearch").value = "";
+          renderModelList("");
+        }
+        if (state.openDrawer === "reasoning") {
+          renderReasoningDrawer();
+        }
+      }
+
+      function closeDrawers() {
+        if (state.openDrawer !== null) setDrawer(state.openDrawer);
+      }
+
+      $("modeTrigger").addEventListener("click", () => setDrawer("mode"));
+      $("identityTrigger").addEventListener("click", () => setDrawer("identity"));
+      $("reasoningTrigger").addEventListener("click", () => {
+        if (!currentControl() || currentControl().kind === "unavailable") return;
+        setDrawer("reasoning");
+      });
+      $("modelTrigger").addEventListener("click", () => setDrawer("model"));
+
+      $("modeDrawer").addEventListener("click", (event) => {
+        const item = event.target.closest("[data-mode]");
+        if (!item) return;
+        state.mode = item.dataset.mode;
+        $("modeDrawer")
+          .querySelectorAll(".menu-item")
+          .forEach((el) => {
+            const selected = el.dataset.mode === state.mode;
+            el.classList.toggle("selected", selected);
+            el.setAttribute("aria-checked", String(selected));
+          });
+        state.reasoningSelection = { kind: "default" };
+        renderAll();
+        closeDrawers();
+      });
+
+      $("identitySwitch").addEventListener("click", () => {
+        state.identityEnabled = !state.identityEnabled;
+        renderAll();
+      });
+
+      $("reasoningDrawer").addEventListener("click", (event) => {
+        const defaultBtn = event.target.closest('[data-action="default"]');
+        if (defaultBtn) {
+          state.reasoningSelection = { kind: "default" };
+          renderAll();
+          return;
+        }
+        const discreteBtn = event.target.closest("[data-discrete]");
+        if (discreteBtn) {
+          state.reasoningSelection = { kind: "discrete", value: discreteBtn.dataset.discrete };
+          renderAll();
+          return;
+        }
+        const toggleBtn = event.target.closest("[data-toggle]");
+        if (toggleBtn) {
+          const enabled = toggleBtn.dataset.toggle === "true";
+          const active = state.reasoningSelection.kind === "toggle" && state.reasoningSelection.enabled === enabled;
+          state.reasoningSelection = active ? { kind: "default" } : { kind: "toggle", enabled };
+          renderAll();
+        }
+      });
+
+      $("modelList").addEventListener("click", (event) => {
+        const item = event.target.closest("[data-model]");
+        if (!item) return;
+        state.modelId = item.dataset.model;
+        state.reasoningSelection = { kind: "default" };
+        renderAll();
+        closeDrawers();
+      });
+
+      $("modelSearch").addEventListener("input", (event) => renderModelList(event.target.value));
+
+      document.addEventListener("click", (event) => {
+        if (!event.target.closest(".control-anchor")) closeDrawers();
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") closeDrawers();
+      });
+
+      const draft = $("draft");
+      draft.addEventListener("input", () => {
+        draft.style.height = "auto";
+        draft.style.height = `${Math.min(draft.scrollHeight, 180)}px`;
+      });
+      draft.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          sendMessage();
+        }
+      });
+
+      function appendMessage(role, text, metaText) {
+        const empty = $("emptyChat");
+        if (empty) empty.remove();
+        const wrap = document.createElement("div");
+        wrap.className = `chat-message ${role === "user" ? "user-message" : "assistant-message"}`;
+        if (role === "user") {
+          wrap.innerHTML = `<div class="chat-bubble user-bubble"></div>`;
+          wrap.querySelector(".chat-bubble").textContent = text;
+        } else {
+          wrap.innerHTML = `
+            <div class="chat-bubble assistant-bubble-complete">
+              <div class="assistant-meta">
+                <span class="meta-tag">成功</span>
+                <span>${metaText || "响应已在本地解密"}</span>
+              </div>
+              <section class="assistant-content">
+                <span class="section-label">最终回答</span>
+                <p class="response-text"></p>
+              </section>
+            </div>`;
+          wrap.querySelector(".response-text").textContent = text;
+        }
+        const transcript = $("transcript");
+        transcript.appendChild(wrap);
+        transcript.scrollTop = transcript.scrollHeight;
+      }
+
+      function setSending(sending) {
+        state.sending = sending;
+        const button = $("sendButton");
+        button.classList.toggle("stop", sending);
+        button.setAttribute("aria-label", sending ? "停止" : "发送");
+        button.title = sending ? "停止" : "发送";
+        $("sendIcon").outerHTML = sending
+          ? `<span id="sendIcon" class="stop-square" aria-hidden="true"></span>`
+          : `<svg id="sendIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12L20 4.5 15 12l5 7.5L4.5 12z"/><path d="M15 12H4.5"/></svg>`;
+      }
+
+      let replyTimer = null;
+
+      function sendMessage() {
+        if (state.sending) return;
+        const text = draft.value.trim();
+        if (!text) return;
+        closeDrawers();
+        appendMessage("user", text);
+        draft.value = "";
+        draft.style.height = "auto";
+        setSending(true);
+
+        const control = currentControl();
+        const selection = normalizeSelection(state.reasoningSelection, control);
+        let reasoningText = "默认";
+        if (selection.kind === "discrete") reasoningText = selection.value;
+        if (selection.kind === "toggle") reasoningText = selection.enabled ? "on" : "off";
+        if (selection.kind === "float") reasoningText = `${selection.percent}%`;
+
+        replyTimer = setTimeout(() => {
+          setSending(false);
+          appendMessage(
+            "assistant",
+            `（Demo 回复）已收到「${text}」。\n当前模式：${state.mode === "agent" ? "Agent 模式" : "对话模式"}；模型：${model().id}；思考强度：${reasoningText}；注入身份：${state.identityEnabled ? "已开启" : "已关闭"}。`,
+          );
+        }, 700);
+      }
+
+      $("sendButton").addEventListener("click", () => {
+        if (state.sending) {
+          clearTimeout(replyTimer);
+          setSending(false);
+          appendMessage("assistant", "（Demo）已停止本轮生成。", "用户停止了本轮生成");
+          return;
+        }
+        sendMessage();
+      });
+
+      renderAll();
+    </script>
+  </body>
+</html>

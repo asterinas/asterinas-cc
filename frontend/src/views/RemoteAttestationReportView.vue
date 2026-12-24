@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { Button as AButton, Modal as AModal } from "ant-design-vue";
-import { ArrowRightOutlined, ReloadOutlined } from "@ant-design/icons-vue";
+import { ApiOutlined, ArrowRightOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import AttestationResultTree from "../components/AttestationResultTree.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
-import SecretInput from "../components/SecretInput.vue";
 import { hasServerAttestation } from "../ingressState";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
@@ -665,13 +664,18 @@ onBeforeUnmount(() => {
         </label>
         <label class="config-field">
           <span>服务凭据</span>
-          <secret-input
+          <a-input-password
             :value="traceRecheck.infravsApiKey"
             placeholder="Bearer 凭据"
-            testid="trace-infravs-key"
+            data-test="trace-infravs-key"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
             @update:value="updateInfravsApiKey"
             @change="persistReportSettings"
-          />
+          >
+            <template #prefix><ApiOutlined /></template>
+          </a-input-password>
         </label>
       </div>
     </section>

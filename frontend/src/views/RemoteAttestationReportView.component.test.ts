@@ -1,5 +1,5 @@
 import { flushPromises, mount } from "@vue/test-utils";
-import { Button, Modal, Select, Tooltip } from "ant-design-vue";
+import { Button, InputPassword, Modal, Select, Tooltip } from "ant-design-vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
@@ -40,7 +40,14 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../tauri", () => api);
 
-const global = { components: { "a-button": Button, "a-tooltip": Tooltip, "a-select": Select } };
+const global = {
+  components: {
+    "a-button": Button,
+    "a-input-password": InputPassword,
+    "a-tooltip": Tooltip,
+    "a-select": Select,
+  },
+};
 
 const readySettings = {
   ...DEFAULT_TRACE_RECHECK,
@@ -1180,9 +1187,9 @@ describe("远程证明报告", () => {
     await flushPromises();
     expect(api.flushSettingsCache).toHaveBeenCalled();
 
-    const key = view.get("[data-test=trace-infravs-key]");
+    const key = view.get("input[data-test=trace-infravs-key]");
     expect(key.attributes("type")).toBe("password");
-    await view.get("[data-test=trace-infravs-key-toggle]").trigger("click");
+    await view.get(".ant-input-password-icon").trigger("click");
     expect(key.attributes("type")).toBe("text");
     view.unmount();
   });
