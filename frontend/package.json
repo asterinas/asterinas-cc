@@ -1,7 +1,7 @@
 {
   "name": "confidential-inference-frontend",
   "private": true,
-  "version": "0.6.12",
+  "version": "0.6.13",
   "type": "module",
   "engines": {
     "node": ">=22.12"

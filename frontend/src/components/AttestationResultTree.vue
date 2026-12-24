@@ -12,6 +12,7 @@ import {
   rowValues,
   type CheckGroup,
   type GroupTone,
+  type LayerGroups,
 } from "../attestationGroups";
 
 const props = defineProps<{
@@ -76,6 +77,7 @@ const verdictLabels: Record<TraceCheckVerdict, string> = {
   reference_mismatch: "参考值不一致",
   self_inconsistent: "自检不一致",
   missing_claim: "缺失核验项",
+  missing_reference: "非授权项",
   unsupported: "不参与复核",
 };
 
@@ -88,6 +90,10 @@ function verdictTone(row: TraceCheckRow): GroupTone {
   if (row.verdict === "missing_claim") return "warn";
   if (row.verdict === "unsupported") return "neutral";
   return "fail";
+}
+
+function isHostPlaceholder(layer: LayerGroups): boolean {
+  return layer.layer === "host" && layer.groups.length === 0;
 }
 
 const collapsedHops = ref<ReadonlySet<number>>(new Set());
@@ -137,7 +143,11 @@ function groupMerged(group: CheckGroup): boolean {
 function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   const parts = [`${counts.total} 项`];
   if (counts.passed > 0) parts.push(`${counts.passed} 一致`);
-  const mismatched = counts.failed + counts.reference_mismatch + counts.self_inconsistent;
+  const mismatched =
+    counts.failed +
+    counts.reference_mismatch +
+    counts.self_inconsistent +
+    (counts.missing_reference ?? 0);
   if (mismatched > 0) parts.push(`${mismatched} 不一致`);
   if (counts.missing_claim > 0) parts.push(`${counts.missing_claim} 缺失核验项`);
   if (counts.unsupported > 0) parts.push(`${counts.unsupported} 不参与复核`);
@@ -244,114 +254,131 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
       >
         <div class="layer-head">
           <h4>{{ layer.label }}</h4>
-          <span class="layer-sum">{{ layer.summary }}</span>
+          <span v-if="!isHostPlaceholder(layer)" class="layer-sum">{{ layer.summary }}</span>
         </div>
 
-        <div class="group-grid group-head">
-          <span>分组</span>
-          <span>参考值</span>
-          <span class="col-result">结果</span>
-        </div>
+        <p v-if="isHostPlaceholder(layer)" class="layer-placeholder" data-test="host-placeholder">
+          宿主白盒模式，未度量
+        </p>
 
-        <div v-for="group in layer.groups" :key="group.id" class="group" data-test="group">
-          <button
-            type="button"
-            class="group-row group-grid"
-            :aria-expanded="isOpen(groupKey(hopIndex, layer.layer, group))"
-            data-test="group-row"
-            @click="toggle(groupKey(hopIndex, layer.layer, group))"
-          >
-            <span class="group-name" :title="group.label">
-              <span class="caret" aria-hidden="true">▶</span>{{ group.label }}
-            </span>
-            <span class="group-ref" :title="group.corimIds.join(' · ')" data-test="group-ref">
-              <span
-                v-for="id in group.corimIds"
-                :key="id"
-                class="group-ref-id"
-                data-test="group-ref-id"
-                >{{ id }}</span
-              >
-              <span v-if="group.corimIds.length === 0" class="group-ref-id">无</span>
-            </span>
-            <span class="group-result">
-              <span class="pill" :data-tone="group.tone">{{ group.result }}</span>
-              <small v-if="group.note" class="pill-note">{{ group.note }}</small>
-            </span>
-            <span
-              v-if="!isOpen(groupKey(hopIndex, layer.layer, group))"
-              class="group-members"
-              :title="group.members"
-              data-test="group-members"
-            >
-              成员（{{ group.rows.length }} 项）<template v-if="group.members !== ''"
-                >：{{ group.members }}</template
-              >
-            </span>
-          </button>
-
-          <div v-if="isOpen(groupKey(hopIndex, layer.layer, group))" class="items">
-            <table class="items-table">
-              <thead>
-                <tr v-if="groupMerged(group)">
-                  <th>度量项</th>
-                  <th>观测值 = 期望值</th>
-                  <th class="col-result">结果</th>
-                </tr>
-                <tr v-else>
-                  <th>度量项</th>
-                  <th>观测值</th>
-                  <th>集群期望值</th>
-                  <th>本地期望值</th>
-                  <th class="col-result">结果</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="row in group.rows" :key="row.id" data-test="item-row">
-                  <td class="item-name" :title="row.name" data-test="item-name">{{ row.name }}</td>
-                  <template v-if="groupMerged(group)">
-                    <!-- 表格内的哈希允许省略，但指针指向时必须弹出完整取值。 -->
-                    <td class="item-value" data-test="item-value">
-                      <a-tooltip :title="rowValues(row).mergedText">
-                        <span class="cell-value">{{ rowValues(row).mergedText }}</span>
-                      </a-tooltip>
-                    </td>
-                  </template>
-                  <template v-else>
-                    <td class="item-value" data-test="item-value">
-                      <a-tooltip :title="rowValues(row).observed">
-                        <span class="cell-value">{{ rowValues(row).observed }}</span>
-                      </a-tooltip>
-                    </td>
-                    <td class="item-value" data-test="item-value">
-                      <a-tooltip :title="rowValues(row).cluster">
-                        <span class="cell-value">{{ rowValues(row).cluster }}</span>
-                      </a-tooltip>
-                    </td>
-                    <td class="item-value" data-test="item-value">
-                      <a-tooltip :title="rowValues(row).local">
-                        <span class="cell-value">
-                          <template v-if="rowValues(row).diff">
-                            <span>{{ rowValues(row).diff?.prefix }}</span>
-                            <del>{{ rowValues(row).diff?.localTail }}</del>
-                            <span>{{ rowValues(row).diff?.suffix }}</span>
-                          </template>
-                          <template v-else>{{ rowValues(row).local }}</template>
-                        </span>
-                      </a-tooltip>
-                    </td>
-                  </template>
-                  <td class="col-result">
-                    <span class="pill" :data-tone="verdictTone(row)">{{ verdictLabel(row) }}</span>
-                    <small v-if="row.note" class="row-note" data-test="row-note">{{
-                      row.note
-                    }}</small>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+        <template v-else>
+          <div class="group-grid group-head">
+            <span>分组</span>
+            <span>参考值</span>
+            <span class="col-result">结果</span>
           </div>
-        </div>
+
+          <div v-for="group in layer.groups" :key="group.id" class="group" data-test="group">
+            <button
+              type="button"
+              class="group-row group-grid"
+              :aria-expanded="isOpen(groupKey(hopIndex, layer.layer, group))"
+              data-test="group-row"
+              @click="toggle(groupKey(hopIndex, layer.layer, group))"
+            >
+              <span class="group-name" :title="group.label">
+                <span class="caret" aria-hidden="true">▶</span>{{ group.label }}
+              </span>
+              <span class="group-ref" :title="group.corimIds.join(' · ')" data-test="group-ref">
+                <span
+                  v-for="id in group.corimIds"
+                  :key="id"
+                  class="group-ref-id"
+                  data-test="group-ref-id"
+                  >{{ id }}</span
+                >
+                <span v-if="group.corimIds.length === 0" class="group-ref-id">无</span>
+              </span>
+              <span class="group-result">
+                <span class="pill" :data-tone="group.tone">{{ group.result }}</span>
+                <small v-if="group.note" class="pill-note">{{ group.note }}</small>
+              </span>
+              <span
+                v-if="!isOpen(groupKey(hopIndex, layer.layer, group))"
+                class="group-members"
+                :title="group.members"
+                data-test="group-members"
+              >
+                成员（{{ group.rows.length }} 项）<template v-if="group.members !== ''"
+                  >：{{ group.members }}</template
+                >
+              </span>
+            </button>
+
+            <div v-if="isOpen(groupKey(hopIndex, layer.layer, group))" class="items">
+              <table class="items-table">
+                <thead>
+                  <tr v-if="groupMerged(group)">
+                    <th>度量项</th>
+                    <th>观测值 = 期望值</th>
+                    <th class="col-result">结果</th>
+                  </tr>
+                  <tr v-else>
+                    <th>度量项</th>
+                    <th>观测值</th>
+                    <th>集群期望值</th>
+                    <th>本地期望值</th>
+                    <th class="col-result">结果</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in group.rows" :key="row.id" data-test="item-row">
+                    <td class="item-name" :title="row.name" data-test="item-name">
+                      {{ row.name }}
+                    </td>
+                    <template v-if="groupMerged(group)">
+                      <!-- 表格内的哈希允许省略，但指针指向时必须弹出完整取值。 -->
+                      <td class="item-value" data-test="item-value">
+                        <a-tooltip :title="rowValues(row).mergedText">
+                          <span class="cell-value">{{ rowValues(row).mergedText }}</span>
+                        </a-tooltip>
+                      </td>
+                    </template>
+                    <template v-else>
+                      <td class="item-value" data-test="item-value">
+                        <a-tooltip :title="rowValues(row).observed">
+                          <span class="cell-value">{{ rowValues(row).observed }}</span>
+                        </a-tooltip>
+                      </td>
+                      <td class="item-value" data-test="item-value">
+                        <a-tooltip :title="rowValues(row).cluster">
+                          <span class="cell-value">{{ rowValues(row).cluster }}</span>
+                        </a-tooltip>
+                      </td>
+                      <td class="item-value" data-test="item-value">
+                        <a-tooltip :title="rowValues(row).local">
+                          <span class="cell-value">
+                            <template v-if="rowValues(row).diff">
+                              <span>{{ rowValues(row).diff?.prefix }}</span>
+                              <del>{{ rowValues(row).diff?.localTail }}</del>
+                              <span>{{ rowValues(row).diff?.suffix }}</span>
+                            </template>
+                            <template v-else>{{ rowValues(row).local }}</template>
+                          </span>
+                        </a-tooltip>
+                      </td>
+                    </template>
+                    <td class="col-result">
+                      <span class="pill" :data-tone="verdictTone(row)">{{
+                        verdictLabel(row)
+                      }}</span>
+                      <small
+                        v-if="
+                          row.note &&
+                          row.verdict !== 'missing_claim' &&
+                          row.verdict !== 'missing_reference'
+                        "
+                        class="row-note"
+                        data-test="row-note"
+                        >{{ row.note }}</small
+                      >
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </template>
       </section>
     </article>
   </section>
@@ -557,6 +584,16 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   font-size: 12px;
 }
 
+.layer-placeholder {
+  margin: 0;
+  padding: 10px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted-strong);
+  font-size: 13px;
+  text-align: center;
+}
+
 /* 参考值文档按分组显示在独立列里：每份一行，完整换行，不截断为省略号。 */
 .group-ref {
   display: flex;
@@ -738,6 +775,12 @@ function hopSummary(counts: TraceReport["overall"]["counts"]): string {
   margin-top: 3px;
   color: var(--muted);
   font-size: 12px;
+}
+
+.row-note {
+  color: #94a3b8;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 @media (max-width: 860px) {

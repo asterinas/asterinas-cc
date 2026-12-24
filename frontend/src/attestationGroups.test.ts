@@ -73,6 +73,15 @@ describe("aggregateGroup", () => {
     expect(result.result).toBe("缺失 1 项");
   });
 
+  it("非授权项按不一致聚合", () => {
+    const result = aggregateGroup([
+      row({ name: "mrtd", verdict: "pass" }),
+      row({ name: "envoy-epp:v0.2.19", verdict: "missing_reference" }),
+    ]);
+    expect(result.tone).toBe("fail");
+    expect(result.result).toBe("不一致 1 项");
+  });
+
   it("一致与不参与复核混合时仍算一致并标注", () => {
     const result = aggregateGroup([
       row({ name: "mrtd", verdict: "pass" }),
@@ -91,6 +100,14 @@ describe("summariseRows", () => {
       row({ name: "hypercvm", verdict: "missing_claim" }),
     ]);
     expect(text).toBe("1 项一致 · 1 项缺失核验项");
+  });
+
+  it("非授权项计入不一致计数", () => {
+    const text = summariseRows([
+      row({ name: "mrtd", verdict: "pass" }),
+      row({ name: "envoy-epp:v0.2.19", verdict: "missing_reference" }),
+    ]);
+    expect(text).toBe("1 项一致 · 1 项不一致");
   });
 });
 
@@ -473,6 +490,54 @@ describe("overviewOf", () => {
     const view = overviewOf(undefined);
     expect(view.hopNote).toBe("尚未发起对比");
     expect(view.checkTotal).toBe(0);
+  });
+
+  it("参考值条目数可与对比行数不同，并单独列出非授权项", () => {
+    const view = overviewOf(
+      report({
+        hops: [
+          {
+            attestation_id: "a1",
+            app_name: "tng",
+            created_at: "t",
+            verdict: "fail",
+            counts: {
+              total: 1,
+              passed: 0,
+              failed: 0,
+              reference_mismatch: 0,
+              self_inconsistent: 0,
+              missing_claim: 0,
+              missing_reference: 1,
+              unsupported: 0,
+            },
+            layers: [layer("platform", [])],
+          },
+        ],
+        overall: {
+          verdict: "fail",
+          counts: {
+            total: 1,
+            passed: 0,
+            failed: 0,
+            reference_mismatch: 0,
+            self_inconsistent: 0,
+            missing_claim: 0,
+            missing_reference: 1,
+            unsupported: 0,
+          },
+        },
+        references: {
+          mode: "rvs",
+          source: "rvs",
+          verified: false,
+          corims: [{ corim_id: "c1", layer: "platform", entries: 7 }],
+        },
+      }),
+    );
+    expect(view.referenceNote).toContain("7 个条目");
+    expect(view.checkTotal).toBe(1);
+    expect(view.checkParts).toEqual(["1 非授权项"]);
   });
 });
 

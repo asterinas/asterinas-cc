@@ -28,13 +28,15 @@ pub struct EarCheck {
     /// A container is verified by digest but identified by an image reference,
     /// so its tag is the only version the issuer reports.
     pub version: Option<String>,
+    /// Container image this item belongs to, when the layer is reported per container.
+    pub container: Option<String>,
 }
 
 /// Extracted view of an attestation result.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EarClaims {
-    /// Verification items keyed by layer and measurement name.
-    pub layers: BTreeMap<Layer, BTreeMap<String, EarCheck>>,
+    /// Verification items grouped by layer, preserving container context.
+    pub layers: BTreeMap<Layer, Vec<EarCheck>>,
     /// Reference-value document identifiers recorded per layer.
     pub reference_corims: BTreeMap<Layer, Vec<String>>,
     /// Bound nonce, base64 encoded as recorded by the issuer.
@@ -114,7 +116,7 @@ impl EarDoc {
                 let Some(layer) = Layer::from_name(&name) else {
                     continue;
                 };
-                let mut items = BTreeMap::new();
+                let mut items: Vec<EarCheck> = Vec::new();
                 // A GPU layer reports one record per device instead of a named
                 // measurement, so it is keyed by the device identity.
                 if layer == Layer::Gpu
@@ -122,7 +124,7 @@ impl EarDoc {
                 {
                     for check in checks {
                         if let Some(item) = gpu_check(check) {
-                            items.insert(item.name.clone(), item);
+                            items.push(item);
                         }
                     }
                 }
@@ -131,29 +133,30 @@ impl EarDoc {
                         let Some(item_name) = check.get("name").and_then(Value::as_str) else {
                             continue;
                         };
-                        items.insert(
-                            item_name.to_string(),
-                            EarCheck {
-                                name: item_name.to_string(),
-                                claim_value: check.get("claim_value").cloned(),
-                                expected_value: check.get("expected_value").cloned(),
-                                matched: check.get("matched").and_then(Value::as_bool),
-                                version: None,
-                            },
-                        );
+                        items.push(EarCheck {
+                            name: item_name.to_string(),
+                            claim_value: check.get("claim_value").cloned(),
+                            expected_value: check.get("expected_value").cloned(),
+                            matched: check.get("matched").and_then(Value::as_bool),
+                            version: None,
+                            container: None,
+                        });
                     }
                 }
                 // A layer may report its verification per container instead of
-                // per measurement. Flattening keeps one lookup table, so the
-                // comparison does not need to know how the issuer grouped it.
+                // per measurement. Keep every container item so a matching item
+                // in one container cannot hide a mismatch in another.
                 if let Some(containers) = layer_value.get("containers").and_then(Value::as_array) {
                     for container in containers {
-                        if let Some(image) = container.get("image").and_then(Value::as_str) {
+                        let image = container.get("image").and_then(Value::as_str);
+                        if let Some(image) = image {
                             let digest = container
                                 .get("image_checks")
                                 .and_then(|checks| checks.get("image_digest"));
-                            let check = EarCheck {
-                                name: image.to_string(),
+                            items.push(EarCheck {
+                                // Reference values name an image by its short
+                                // repository:tag form.
+                                name: image_reference(image).to_string(),
                                 claim_value: digest.and_then(|value| value.get("actual")).cloned(),
                                 expected_value: digest
                                     .and_then(|value| value.get("expected"))
@@ -162,32 +165,22 @@ impl EarDoc {
                                     .and_then(|value| value.get("matched"))
                                     .and_then(Value::as_bool),
                                 version: image_tag(image),
-                            };
-                            // The reference names an image by its repository and
-                            // tag, not by the full registry path.
-                            let short = image_reference(image).to_string();
-                            if short != image {
-                                let mut aliased = check.clone();
-                                aliased.name.clone_from(&short);
-                                insert_check(&mut items, aliased);
-                            }
-                            insert_check(&mut items, check);
+                                container: Some(image.to_string()),
+                            });
                         }
                         if let Some(checks) = container.get("checks").and_then(Value::as_array) {
                             for check in checks {
                                 let Some(path) = check.get("path").and_then(Value::as_str) else {
                                     continue;
                                 };
-                                insert_check(
-                                    &mut items,
-                                    EarCheck {
-                                        name: path.to_string(),
-                                        claim_value: check.get("actual").cloned(),
-                                        expected_value: check.get("expected").cloned(),
-                                        matched: check.get("matched").and_then(Value::as_bool),
-                                        version: None,
-                                    },
-                                );
+                                items.push(EarCheck {
+                                    name: path.to_string(),
+                                    claim_value: check.get("actual").cloned(),
+                                    expected_value: check.get("expected").cloned(),
+                                    matched: check.get("matched").and_then(Value::as_bool),
+                                    version: None,
+                                    container: image.map(ToString::to_string),
+                                });
                             }
                         }
                     }
@@ -253,17 +246,6 @@ fn find_key<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
-/// Keeps a matched item over an unmatched one when names collide across
-/// containers, so one failed copy cannot mask a verified one.
-fn insert_check(items: &mut BTreeMap<String, EarCheck>, check: EarCheck) {
-    if let Some(existing) = items.get(&check.name)
-        && existing.matched == Some(true)
-    {
-        return;
-    }
-    items.insert(check.name.clone(), check);
-}
-
 /// Builds a verification item from one GPU device record.
 ///
 /// A GPU layer reports devices rather than named measurements: the identity is
@@ -294,6 +276,7 @@ fn gpu_check(check: &Value) -> Option<EarCheck> {
         expected_value: Some(Value::String(model.to_string())),
         matched,
         version: driver.map(ToString::to_string),
+        container: None,
     })
 }
 
@@ -347,17 +330,22 @@ mod tests {
         })
     }
 
+    fn find<'a>(items: &'a [EarCheck], name: &str) -> &'a EarCheck {
+        items
+            .iter()
+            .find(|item| item.name == name)
+            .unwrap_or_else(|| panic!("missing item {name}"))
+    }
+
     #[test]
     fn extracts_checks_and_metadata() {
         let doc = EarDoc::parse_json(fixture().to_string().as_bytes()).expect("parse");
         let claims = doc.claims();
         let platform = claims.layers.get(&Layer::Platform).expect("platform");
         assert_eq!(platform.len(), 2);
-        assert_eq!(
-            platform["mrtd"].claim_value,
-            Some(Value::String("aa".into()))
-        );
-        assert_eq!(platform["mrtd"].matched, Some(true));
+        let mrtd = find(platform, "mrtd");
+        assert_eq!(mrtd.claim_value, Some(Value::String("aa".into())));
+        assert_eq!(mrtd.matched, Some(true));
         assert_eq!(
             claims.reference_corims.get(&Layer::Platform),
             Some(&vec!["c-platform".to_string()])
@@ -405,13 +393,14 @@ mod tests {
         let claims = doc.claims();
         let gpu = claims.layers.get(&Layer::Gpu).expect("gpu");
         assert_eq!(gpu.len(), 2);
+        let gpu_a = find(gpu, "GPU-a");
         assert_eq!(
-            gpu["GPU-a"].claim_value,
+            gpu_a.claim_value,
             Some(Value::String("NVIDIA H20 · 570.133.20".into()))
         );
-        assert_eq!(gpu["GPU-a"].matched, Some(true));
-        assert_eq!(gpu["GPU-b"].matched, Some(false));
-        assert_eq!(gpu["GPU-a"].version.as_deref(), Some("570.133.20"));
+        assert_eq!(gpu_a.matched, Some(true));
+        assert_eq!(find(gpu, "GPU-b").matched, Some(false));
+        assert_eq!(gpu_a.version.as_deref(), Some("570.133.20"));
     }
 
     #[test]
@@ -440,8 +429,8 @@ mod tests {
         let doc = EarDoc::parse_json(payload.to_string().as_bytes()).expect("parse");
         let claims = doc.claims();
         let gpu = claims.layers.get(&Layer::Gpu).expect("gpu");
-        assert!(gpu.contains_key("gpu_7"));
-        assert_eq!(gpu["gpu_7"].version, None);
+        let gpu_7 = find(gpu, "gpu_7");
+        assert_eq!(gpu_7.version, None);
     }
 
     /// Manual check against a real attestation record.
@@ -462,7 +451,7 @@ mod tests {
         let gpu = claims.layers.get(&Layer::Gpu).expect("gpu layer");
         assert!(!gpu.is_empty(), "gpu layer is empty");
         assert!(
-            gpu.values().all(|item| item.matched == Some(true)),
+            gpu.iter().all(|item| item.matched == Some(true)),
             "a device did not verify"
         );
         assert!(
@@ -490,7 +479,7 @@ mod tests {
         let doc = EarDoc::parse_json(fixture().to_string().as_bytes()).expect("parse");
         let claims = doc.claims();
         assert_eq!(
-            claims.layers.get(&Layer::Application).map(BTreeMap::len),
+            claims.layers.get(&Layer::Application).map(Vec::len),
             Some(0)
         );
     }
@@ -539,25 +528,31 @@ mod tests {
         let doc = EarDoc::parse_json(container_fixture().to_string().as_bytes()).expect("parse");
         let claims = doc.claims();
         let application = claims.layers.get(&Layer::Application).expect("application");
+        assert_eq!(application.len(), 2);
 
-        let file = &application["/usr/local/bin/tng"];
+        let file = find(application, "/usr/local/bin/tng");
         assert_eq!(file.claim_value, Some(Value::String("aa".into())));
         assert_eq!(file.expected_value, Some(Value::String("aa".into())));
         assert_eq!(file.matched, Some(true));
         assert_eq!(file.version, None);
+        assert_eq!(
+            file.container.as_deref(),
+            Some("registry.example:9443/team/tng:00000000")
+        );
 
-        // Both the full reference and the repository form are addressable.
-        for key in ["registry.example:9443/team/tng:00000000", "tng:00000000"] {
-            let image = &application[key];
-            assert_eq!(image.claim_value, Some(Value::String("11".into())));
-            assert_eq!(image.expected_value, Some(Value::String("11".into())));
-            assert_eq!(image.matched, Some(true));
-            assert_eq!(image.version.as_deref(), Some("00000000"));
-        }
+        let image = find(application, "tng:00000000");
+        assert_eq!(image.claim_value, Some(Value::String("11".into())));
+        assert_eq!(image.expected_value, Some(Value::String("11".into())));
+        assert_eq!(image.matched, Some(true));
+        assert_eq!(image.version.as_deref(), Some("00000000"));
+        assert_eq!(
+            image.container.as_deref(),
+            Some("registry.example:9443/team/tng:00000000")
+        );
     }
 
     #[test]
-    fn keeps_a_matched_container_item() {
+    fn keeps_container_items_independently() {
         let mut fixture = container_fixture();
         let containers = fixture["submods"]["Enclave"]["ear.veraison.annotated-evidence"]
             ["annotations"]["claim_verification"]["application"]["containers"]
@@ -572,11 +567,20 @@ mod tests {
         let doc = EarDoc::parse_json(fixture.to_string().as_bytes()).expect("parse");
         let claims = doc.claims();
         let application = claims.layers.get(&Layer::Application).expect("application");
-        assert_eq!(application["/usr/local/bin/tng"].matched, Some(true));
-        assert_eq!(
-            application["/usr/local/bin/tng"].claim_value,
-            Some(Value::String("aa".into()))
-        );
+        let paths: Vec<&EarCheck> = application
+            .iter()
+            .filter(|item| item.name == "/usr/local/bin/tng")
+            .collect();
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().any(|item| {
+            item.matched == Some(true)
+                && item.container.as_deref() == Some("registry.example:9443/team/tng:00000000")
+        }));
+        assert!(paths.iter().any(|item| {
+            item.matched == Some(false)
+                && item.container.as_deref() == Some("registry.example:9443/team/other:1")
+                && item.claim_value == Some(Value::String("zz".into()))
+        }));
     }
 
     #[test]

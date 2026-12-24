@@ -106,7 +106,12 @@ const HOST_FAMILIES: readonly FamilyRule[] = [
 
 const FALLBACK_FAMILY = { id: "other", label: "其他度量" } as const;
 
-const FAIL_VERDICTS = new Set(["claim_mismatch", "reference_mismatch", "self_inconsistent"]);
+const FAIL_VERDICTS = new Set([
+  "claim_mismatch",
+  "reference_mismatch",
+  "self_inconsistent",
+  "missing_reference",
+]);
 
 interface VerdictCounts {
   pass: number;
@@ -419,6 +424,8 @@ export function overviewOf(report: TraceReport | undefined): OverviewView {
   if (counts.reference_mismatch > 0) checkParts.push(`${counts.reference_mismatch} 参考值不一致`);
   if (counts.self_inconsistent > 0) checkParts.push(`${counts.self_inconsistent} 自检不一致`);
   if (counts.missing_claim > 0) checkParts.push(`${counts.missing_claim} 缺失核验项`);
+  const missingReference = counts.missing_reference ?? 0;
+  if (missingReference > 0) checkParts.push(`${missingReference} 非授权项`);
   if (counts.unsupported > 0) checkParts.push(`${counts.unsupported} 不参与离线复核`);
 
   return {
@@ -426,7 +433,7 @@ export function overviewOf(report: TraceReport | undefined): OverviewView {
     hopNote,
     layerCoverage,
     referenceText: `${report.references.corims.length} 个文档`,
-    referenceNote: `共 ${entries} 个条目 · 按跳选取`,
+    referenceNote: `共 ${entries} 个条目 · 全部参考值`,
     checkTotal: counts.total,
     checkParts,
   };

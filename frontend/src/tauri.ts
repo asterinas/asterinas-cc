@@ -443,6 +443,7 @@ export type TraceCheckVerdict =
   | "reference_mismatch"
   | "self_inconsistent"
   | "missing_claim"
+  | "missing_reference"
   | "unsupported";
 
 export interface TraceCheckRow {
@@ -468,6 +469,7 @@ export interface TraceCounts {
   reference_mismatch: number;
   self_inconsistent: number;
   missing_claim: number;
+  missing_reference?: number;
   unsupported: number;
 }
 

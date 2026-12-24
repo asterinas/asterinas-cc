@@ -44,12 +44,20 @@ pub struct ReferenceEntry {
 pub const EAR_ABSENT_BASELINE: &[(&str, &str)] =
     &[("platform", "hypercvm"), ("host", "pcr-baseline")];
 
+/// Whether a measurement name is a known attestation-result-absent baseline item.
+#[must_use]
+pub fn is_ear_absent_baseline_name(layer: Layer, name: &str) -> bool {
+    EAR_ABSENT_BASELINE
+        .iter()
+        .any(|(baseline_layer, measurement)| {
+            *baseline_layer == layer.as_str() && *measurement == name
+        })
+}
+
 /// Whether a reference entry is a known attestation-result-absent baseline item.
 #[must_use]
 pub fn is_ear_absent_baseline(layer: Layer, entry: &ReferenceEntry) -> bool {
-    EAR_ABSENT_BASELINE
-        .iter()
-        .any(|(name, measurement)| *name == layer.as_str() && *measurement == entry.meas_name)
+    is_ear_absent_baseline_name(layer, &entry.meas_name)
 }
 
 /// Reference values of one layer.

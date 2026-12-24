@@ -79,6 +79,8 @@ pub enum Rule {
     Alias,
     /// The row cannot be replayed offline.
     Unsupported,
+    /// A verification item with no matching reference value.
+    ReferenceMissing,
 }
 
 /// Outcome of a single row.
@@ -95,6 +97,8 @@ pub enum CheckVerdict {
     SelfInconsistent,
     /// A local reference value has no corresponding verification item.
     MissingClaim,
+    /// A verification item has no corresponding reference value.
+    MissingReference,
     /// The row cannot be replayed offline.
     Unsupported,
 }
@@ -108,6 +112,7 @@ impl CheckVerdict {
             CheckVerdict::ClaimMismatch
                 | CheckVerdict::ReferenceMismatch
                 | CheckVerdict::SelfInconsistent
+                | CheckVerdict::MissingReference
         )
     }
 }
@@ -197,7 +202,11 @@ pub struct Counts {
     /// Rows whose self-reported flag disagreed with the recomputation.
     pub self_inconsistent: usize,
     /// Rows with no corresponding verification item.
+    #[serde(default)]
     pub missing_claim: usize,
+    /// Rows with no corresponding reference value.
+    #[serde(default)]
+    pub missing_reference: usize,
     /// Rows that cannot be replayed offline.
     pub unsupported: usize,
 }
@@ -212,6 +221,7 @@ impl Counts {
             CheckVerdict::ReferenceMismatch => self.reference_mismatch += 1,
             CheckVerdict::SelfInconsistent => self.self_inconsistent += 1,
             CheckVerdict::MissingClaim => self.missing_claim += 1,
+            CheckVerdict::MissingReference => self.missing_reference += 1,
             CheckVerdict::Unsupported => self.unsupported += 1,
         }
     }
@@ -224,13 +234,17 @@ impl Counts {
         self.reference_mismatch += other.reference_mismatch;
         self.self_inconsistent += other.self_inconsistent;
         self.missing_claim += other.missing_claim;
+        self.missing_reference += other.missing_reference;
         self.unsupported += other.unsupported;
     }
 
     /// Whether any row counts as a failure.
     #[must_use]
     pub fn has_failure(&self) -> bool {
-        self.failed > 0 || self.reference_mismatch > 0 || self.self_inconsistent > 0
+        self.failed > 0
+            || self.reference_mismatch > 0
+            || self.self_inconsistent > 0
+            || self.missing_reference > 0
     }
 }
 

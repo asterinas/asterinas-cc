@@ -244,10 +244,10 @@ describe("AttestationResultTree 明细", () => {
             layers: [
               layer("platform", [
                 check({
-                  name: "hypercvm",
-                  verdict: "missing_claim",
+                  name: "eventlog",
+                  verdict: "unsupported",
                   claim_value: undefined,
-                  note: "证明结果中没有对应的核验项",
+                  note: "该度量项无法离线复核",
                 }),
               ]),
             ],
@@ -256,7 +256,7 @@ describe("AttestationResultTree 明细", () => {
       }),
     );
     await view.get("[data-test=group-row]").trigger("click");
-    expect(view.get("[data-test=row-note]").text()).toContain("没有对应的核验项");
+    expect(view.get("[data-test=row-note]").text()).toContain("无法离线复核");
   });
 
   it("无法离线复核的项以中性样式呈现且不影响结论", async () => {
@@ -563,5 +563,104 @@ describe("AttestationResultTree 应用层", () => {
     const cell = view.get("[data-test=item-value]");
     expect(cell.get(".cell-value").text()).toBe(digest);
     expect(cell.html()).not.toContain("…");
+  });
+});
+
+describe("AttestationResultTree 非授权项与宿主占位", () => {
+  it("把非授权项渲染为红色不一致并判失败", async () => {
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            verdict: "fail",
+            counts: counts({ total: 1, missing_reference: 1 }),
+            layers: [
+              layer("application", [
+                check({
+                  name: "envoy-epp:v0.2.19",
+                  layer: "application",
+                  verdict: "missing_reference",
+                  claim_matched: false,
+                  reference_matched: false,
+                }),
+              ]),
+            ],
+          }),
+        ],
+        overall: { verdict: "fail", counts: counts({ total: 1, missing_reference: 1 }) },
+      }),
+    );
+    expect(view.get("[data-test=headline]").text()).toBe("对比未通过");
+    expect(view.get("[data-test=overview-checks]").text()).toContain("1 非授权项");
+    await view.get("[data-test=group-row]").trigger("click");
+    expect(view.get("[data-test=item-row] .pill").text()).toBe("非授权项");
+    expect(view.get("[data-test=item-row] .pill").attributes("data-tone")).toBe("fail");
+    expect(view.find("[data-test=row-note]").exists()).toBe(false);
+  });
+
+  it("缺失核验项保持黄色缺失且不影响对比通过", async () => {
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            verdict: "pass",
+            counts: counts({ total: 1, missing_claim: 1 }),
+            layers: [
+              layer("application", [
+                check({
+                  name: "legacy:1",
+                  layer: "application",
+                  verdict: "missing_claim",
+                  claim_matched: false,
+                  reference_matched: false,
+                }),
+              ]),
+            ],
+          }),
+        ],
+        overall: { verdict: "pass", counts: counts({ total: 1, missing_claim: 1 }) },
+      }),
+    );
+    expect(view.get("[data-test=headline]").text()).toBe("对比通过");
+    await view.get("[data-test=group-row]").trigger("click");
+    expect(view.get("[data-test=item-row] .pill").text()).toBe("缺失核验项");
+    expect(view.get("[data-test=item-row] .pill").attributes("data-tone")).toBe("warn");
+    expect(view.find("[data-test=row-note]").exists()).toBe(false);
+  });
+
+  it("证明值与参考值都无宿主层时显示宿主白盒模式占位", () => {
+    const view = mountTree(
+      report({
+        hops: [hop({ layers: [layer("platform", [check({ name: "mrtd" })]), layer("host", [])] })],
+      }),
+    );
+    const placeholder = view.get("[data-test=host-placeholder]");
+    expect(placeholder.text()).toBe("宿主白盒模式，未度量");
+  });
+
+  it("参考值存在宿主条目时正常显示缺失核验项而非占位", () => {
+    const view = mountTree(
+      report({
+        hops: [
+          hop({
+            layers: [
+              layer("platform", [check({ name: "mrtd" })]),
+              layer("host", [
+                check({
+                  name: "pcr_0",
+                  layer: "host",
+                  verdict: "missing_claim",
+                  claim_matched: false,
+                  reference_matched: false,
+                }),
+              ]),
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(view.find("[data-test=host-placeholder]").exists()).toBe(false);
+    const layers = view.findAll("[data-test=layer]").map((node) => node.text());
+    expect(layers.some((text) => text.includes("宿主层"))).toBe(true);
   });
 });
