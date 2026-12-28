@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { Card, Form, Input, InputGroup } from "ant-design-vue";
 import { DOMAIN_PLACEHOLDER } from "../formspec";
 import RemoteAttestationServiceConfig from "./RemoteAttestationServiceConfig.vue";
@@ -126,6 +126,99 @@ describe("RemoteAttestationServiceConfig", () => {
     expect(input.getAttribute("spellcheck")).toBe("false");
     // The leading credential icon matches the inference API Key control.
     expect(wrapper.find(".ant-input-password").find(".anticon").exists()).toBe(true);
+  });
+
+  it("格式非法的域名不 emit 并显示格式错误", async () => {
+    const wrapper = mountConfig({ value: "https://rvs.example.com" });
+
+    for (const invalid of ["ht tp://bad host!!", "capi.tsk.com", "https://"]) {
+      await wrapper.get('[data-test="rvs-host"]').setValue(invalid);
+      expect(wrapper.emitted("update:value")).toBeUndefined();
+      expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(true);
+    }
+
+    await wrapper.get('[data-test="rvs-host"]').setValue("https://rvs.example.com");
+    await flushPromises();
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
+    expect(wrapper.emitted("update:value")?.at(-1)).toEqual(["https://rvs.example.com"]);
+  });
+
+  it("非法输入时输入框标红，失焦后恢复已保存配置", async () => {
+    const wrapper = mountConfig({ value: "https://rvs.example.com:8443" });
+    const host = wrapper.get('[data-test="rvs-host"]');
+
+    await host.setValue("capi.tsk.com");
+    await flushPromises();
+    expect(host.classes()).toContain("ant-input-status-error");
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(true);
+    expect(wrapper.emitted("update:value")).toBeUndefined();
+
+    await host.trigger("blur");
+    await flushPromises();
+    expect(hostInput(wrapper).value).toBe("https://rvs.example.com");
+    expect(portInput(wrapper).value).toBe("8443");
+    expect(hostInput(wrapper).classList.contains("ant-input-status-error")).toBe(false);
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
+  });
+
+  it("userinfo 地址被拒绝且不改写主机", async () => {
+    const wrapper = mountConfig({ value: "https://rvs.example.com:8443" });
+
+    await wrapper.get('[data-test="rvs-host"]').setValue("https://capi.tsk.com@evil.com");
+
+    expect(wrapper.emitted("update:value")).toBeUndefined();
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(true);
+    expect(hostInput(wrapper).value).toBe("https://capi.tsk.com@evil.com");
+  });
+
+  it("域名输入带端口时拆分端口到端口控件且不丢端口", async () => {
+    const wrapper = mountConfig({ value: "https://rvs.example.com" });
+
+    await wrapper.get('[data-test="rvs-host"]').setValue("https://127.0.0.1:19443");
+    await flushPromises();
+
+    expect(wrapper.emitted("update:value")?.at(-1)).toEqual(["https://127.0.0.1:19443"]);
+    expect(portInput(wrapper).value).toBe("19443");
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
+
+    await wrapper.get('[data-test="rvs-host"]').trigger("blur");
+    expect(hostInput(wrapper).value).toBe("https://127.0.0.1");
+  });
+
+  it("逐键输入带端口的地址时保留原文草稿，失焦后才归一化", async () => {
+    const wrapper = mountConfig({ value: "" });
+    const target = "https://127.0.0.1:19443";
+
+    for (let index = 1; index <= target.length; index += 1) {
+      await wrapper.get('[data-test="rvs-host"]').setValue(target.slice(0, index));
+      const emitted = wrapper.emitted("update:value")?.at(-1)?.[0];
+      if (typeof emitted === "string") {
+        await wrapper.setProps({ value: emitted });
+      }
+    }
+    await flushPromises();
+
+    expect(hostInput(wrapper).value).toBe(target);
+    expect(portInput(wrapper).value).toBe("19443");
+    expect(wrapper.emitted("update:value")?.at(-1)).toEqual([target]);
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
+
+    await wrapper.get('[data-test="rvs-host"]').trigger("blur");
+    expect(hostInput(wrapper).value).toBe("https://127.0.0.1");
+  });
+
+  it("不校验 scheme 与回环语义，http 与回环地址可正常保存", async () => {
+    const wrapper = mountConfig({ value: "https://rvs.example.com" });
+
+    await wrapper.get('[data-test="rvs-host"]').setValue("http://capi.tsk.com:30524");
+    await flushPromises();
+    expect(wrapper.emitted("update:value")?.at(-1)).toEqual(["http://capi.tsk.com:30524"]);
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
+
+    await wrapper.get('[data-test="rvs-host"]').setValue("https://127.0.0.1:19443");
+    await flushPromises();
+    expect(wrapper.emitted("update:value")?.at(-1)).toEqual(["https://127.0.0.1:19443"]);
+    expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
   });
 
   it("RVS API Key 双向同步并跟随 disabled", async () => {

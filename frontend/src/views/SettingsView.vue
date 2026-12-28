@@ -33,6 +33,7 @@ import { useIngressState } from "../composables/useIngressState";
 import { deriveGatewayStateViews } from "../ingressStateViews";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
+import { flushSettingsCacheOnly } from "../settingsFlush";
 import {
   MAX_COUNT_THRESHOLD,
   MAX_REFRESH_MINUTES,
@@ -56,13 +57,22 @@ const enabledFeatureCount = featureCards.length;
 function commitCacheSalt(patch: Partial<CacheSaltSettings>) {
   void updateCacheSalt({ ...cacheSalt.value, ...patch });
 }
+function persistSettingsCacheOnly(): void {
+  void flushSettingsCacheOnly();
+}
 const saltMode = computed({
   get: () => cacheSalt.value.mode,
-  set: (mode: CacheSaltSettings["mode"]) => commitCacheSalt({ mode }),
+  set: (mode: CacheSaltSettings["mode"]) => {
+    commitCacheSalt({ mode });
+    persistSettingsCacheOnly();
+  },
 });
 const saltTimerEnabled = computed({
   get: () => cacheSalt.value.timerEnabled,
-  set: (value: boolean) => commitCacheSalt({ timerEnabled: value }),
+  set: (value: boolean) => {
+    commitCacheSalt({ timerEnabled: value });
+    persistSettingsCacheOnly();
+  },
 });
 const saltRefreshMinutes = computed({
   get: () => cacheSalt.value.refreshMinutes,
@@ -71,7 +81,10 @@ const saltRefreshMinutes = computed({
 });
 const saltCountEnabled = computed({
   get: () => cacheSalt.value.countEnabled,
-  set: (value: boolean) => commitCacheSalt({ countEnabled: value }),
+  set: (value: boolean) => {
+    commitCacheSalt({ countEnabled: value });
+    persistSettingsCacheOnly();
+  },
 });
 const saltCountThreshold = computed({
   get: () => cacheSalt.value.countThreshold,
@@ -360,6 +373,7 @@ async function onExportLog() {
   }
 }
 async function onImport() {
+  if (configLocked.value) return;
   try {
     const path = await pickImportPath();
     if (!path) return;
@@ -482,6 +496,7 @@ watch(
             autocapitalize="off"
             autocorrect="off"
             spellcheck="false"
+            @blur="persistSettingsCacheOnly"
           >
             <template #prefix><ApiOutlined /></template>
           </a-input-password>
@@ -531,6 +546,7 @@ watch(
                 :step="1"
                 :disabled="!saltTimerEnabled"
                 style="width: 200px"
+                @blur="persistSettingsCacheOnly"
               />
               <span class="salt-unit">分钟</span>
             </div>
@@ -547,6 +563,7 @@ watch(
                 :step="1"
                 :disabled="!saltCountEnabled"
                 style="width: 200px"
+                @blur="persistSettingsCacheOnly"
               />
               <span class="salt-unit">个请求</span>
             </div>
@@ -626,7 +643,9 @@ watch(
           </a-tab-pane>
           <a-tab-pane key="raw" tab="原始 JSON" force-render>
             <a-space style="margin-bottom: 8px">
-              <a-button @click="onImport"><ImportOutlined /> 导入 JSON</a-button>
+              <a-button :disabled="configLocked" @click="onImport"
+                ><ImportOutlined /> 导入 JSON</a-button
+              >
               <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
               <a-button type="primary" :disabled="configLocked" @click="applyRaw"
                 >应用回填表单</a-button

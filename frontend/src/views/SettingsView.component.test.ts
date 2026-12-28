@@ -38,6 +38,7 @@ import {
 } from "../formspec";
 import { serialize } from "../configmodel";
 import { useTngConfig } from "../composables/useTngConfig";
+import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { DEFAULT_CACHE_SALT } from "../cacheSaltConfig";
@@ -78,6 +79,7 @@ const tauriMocks = vi.hoisted(() => ({
   traceProbe: vi.fn(),
   traceReport: vi.fn(),
   traceInspectBundle: vi.fn(),
+  flushSettingsCache: vi.fn(),
 }));
 
 vi.mock("../tauri", () => tauriMocks);
@@ -179,6 +181,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   model.value = defaultModel();
   markSaved();
+  useInferenceConfig().initializeApiKey("");
   cacheSalt.value = { ...DEFAULT_CACHE_SALT };
   traceRecheck.value = { ...DEFAULT_TRACE_RECHECK };
   tauriMocks.appInfo.mockResolvedValue({ version: "0.0.0-test", os: "Linux" });
@@ -191,7 +194,13 @@ beforeEach(() => {
   tauriMocks.configureCacheSalt.mockResolvedValue(undefined);
   tauriMocks.setCacheSaltValue.mockResolvedValue(undefined);
   tauriMocks.currentCacheSalt.mockResolvedValue(null);
+  tauriMocks.flushSettingsCache.mockResolvedValue(undefined);
 });
+
+async function unlockConfig(wrapper: ReturnType<typeof mount>) {
+  await wrapper.get('[aria-label="锁定可信服务配置"]').trigger("click");
+  await nextTick();
+}
 
 async function selectSaltMode(wrapper: ReturnType<typeof mount>, mode: string) {
   const group = wrapper.find('[data-test="salt-mode"]');
@@ -589,14 +598,16 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     wrapper.unmount();
   });
 
-  it("锁定时导入导出按钮仍可用，且锁定状态不写入 JSON", async () => {
+  it("锁定时禁用导入但导出可用，解锁后导入恢复可用，且锁定状态不写入 JSON", async () => {
     const wrapper = await mountView();
-    expectButtonEnabled(buttonByText(wrapper, "导入 JSON"));
-    expectButtonEnabled(buttonByText(wrapper, "导出 JSON"));
+    const importButton = buttonByText(wrapper, "导入 JSON")!;
+    const exportButton = buttonByText(wrapper, "导出 JSON")!;
+    expect(importButton.attributes("disabled")).toBeDefined();
+    expectButtonEnabled(exportButton);
 
     tauriMocks.pickExportPath.mockResolvedValue("/tmp/tng-config.json");
     tauriMocks.exportConfig.mockResolvedValue(undefined);
-    await buttonByText(wrapper, "导出 JSON")!.trigger("click");
+    await exportButton.trigger("click");
     await flushPromises();
 
     expect(tauriMocks.exportConfig).toHaveBeenCalledTimes(1);
@@ -605,6 +616,23 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     expect(Array.isArray(exported.add_ingress)).toBe(true);
     expect(exported.add_ingress).toHaveLength(1);
     expect(exported.configLocked).toBeUndefined();
+
+    await unlockConfig(wrapper);
+    expectButtonEnabled(buttonByText(wrapper, "导入 JSON"));
+    wrapper.unmount();
+  });
+
+  it("锁定开启时导入按钮禁用且不会触发导入", async () => {
+    const before = serialize(model.value);
+    const wrapper = await mountView();
+    const importButton = buttonByText(wrapper, "导入 JSON")!;
+    expect(importButton.attributes("disabled")).toBeDefined();
+
+    await importButton.trigger("click");
+    await flushPromises();
+
+    expect(tauriMocks.pickImportPath).not.toHaveBeenCalled();
+    expect(serialize(model.value)).toBe(before);
     wrapper.unmount();
   });
 
@@ -629,11 +657,12 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     wrapper.unmount();
   });
 
-  it("锁定时导入多条 ingress 仅保留第一条，并忽略文件中的 RVS 地址", async () => {
+  it("解锁后导入多条 ingress 仅保留第一条，并忽略文件中的 RVS 地址", async () => {
     const before = "https://current-rvs.example.com:8443";
     model.value.rvsUrl = before;
     markSaved();
     const wrapper = await mountView();
+    await unlockConfig(wrapper);
     const importedJson = JSON.stringify({
       client_rvs_url: "https://private-rvs.example.com:8443",
       add_ingress: [
@@ -675,12 +704,6 @@ describe("SettingsView TNG 配置布局与默认值", () => {
       expect.stringContaining("已丢弃 add_ingress[1]"),
     );
     expect(messageMocks.warning).toHaveBeenCalledWith(expect.stringContaining("client_rvs_url"));
-
-    // 导入可以修改配置内容，但不会绕过当前锁定状态。
-    expect(wrapper.find('[aria-label="锁定可信服务配置"]').classes()).toContain(
-      "ant-switch-checked",
-    );
-    expect(wrapper.getComponent(Select).props("disabled")).toBe(true);
     wrapper.unmount();
   });
 
@@ -693,6 +716,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     };
     markSaved();
     const wrapper = await mountView();
+    await unlockConfig(wrapper);
     tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
     tauriMocks.importConfig.mockResolvedValue(serialize(defaultModel()));
 
@@ -713,6 +737,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     };
     markSaved();
     const wrapper = await mountView();
+    await unlockConfig(wrapper);
     tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
     tauriMocks.importConfig.mockResolvedValue(serialize(model.value));
 
@@ -758,6 +783,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     };
     markSaved();
     const wrapper = await mountView();
+    await unlockConfig(wrapper);
     const importedJson = JSON.stringify({
       add_ingress: [
         {
@@ -832,6 +858,7 @@ describe("SettingsView TNG 配置布局与默认值", () => {
     model.value.rvsUrl = customRvs;
     markSaved();
     const wrapper = await mountView();
+    await unlockConfig(wrapper);
     tauriMocks.pickImportPath.mockResolvedValue("/tmp/import.json");
     tauriMocks.importConfig.mockResolvedValue(serialize(model.value));
 
@@ -1116,6 +1143,73 @@ describe("设置页不再承载全链路远程证明配置", () => {
     expect(exportedJson).not.toContain("sentinel-infravs-key");
     expect(exportedJson).not.toContain("sentinel-rvs-key");
     expect(exportedJson).not.toContain("traceRecheck");
+    wrapper.unmount();
+  });
+});
+
+describe("设置项落盘时机", () => {
+  it("推理 API Key 失焦时仅写设置缓存", async () => {
+    const wrapper = await mountView();
+    tauriMocks.flushSettingsCache.mockClear();
+    const input = wrapper.get('input[placeholder="请输入 API Key"]');
+
+    await input.setValue("new-api-key");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
+
+    await input.trigger("blur");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    const snapshot = tauriMocks.flushSettingsCache.mock.calls.at(-1)?.[0];
+    expect(snapshot.tng.apiKey).toBe("new-api-key");
+    wrapper.unmount();
+  });
+
+  it("缓存盐模式与开关变更即仅写设置缓存", async () => {
+    const wrapper = await mountView();
+    tauriMocks.flushSettingsCache.mockClear();
+    await selectSaltMode(wrapper, "overwrite");
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    const snapshot = tauriMocks.flushSettingsCache.mock.calls.at(-1)?.[0];
+    expect(snapshot.tng.cacheSalt.mode).toBe("overwrite");
+
+    tauriMocks.flushSettingsCache.mockClear();
+    await wrapper.find('button[data-test="salt-timer-enabled"]').trigger("click");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+
+    tauriMocks.flushSettingsCache.mockClear();
+    await wrapper.find('button[data-test="salt-count-enabled"]').trigger("click");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    wrapper.unmount();
+  });
+
+  it("缓存盐分钟与阈值输入失焦后才写设置缓存", async () => {
+    const wrapper = await mountView();
+    const minutes = wrapper.get('[data-test="salt-refresh-minutes"]');
+    tauriMocks.flushSettingsCache.mockClear();
+    await minutes.setValue("45");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
+    await minutes.trigger("blur");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    const snapshot = tauriMocks.flushSettingsCache.mock.calls.at(-1)?.[0];
+    expect(snapshot.tng.cacheSalt.refreshMinutes).toBe(45);
+
+    await wrapper.find('button[data-test="salt-count-enabled"]').trigger("click");
+    await flushPromises();
+    const threshold = wrapper.get('[data-test="salt-count-threshold"]');
+    tauriMocks.flushSettingsCache.mockClear();
+    await threshold.setValue("80");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).not.toHaveBeenCalled();
+    await threshold.trigger("blur");
+    await flushPromises();
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    const countSnapshot = tauriMocks.flushSettingsCache.mock.calls.at(-1)?.[0];
+    expect(countSnapshot.tng.cacheSalt.countThreshold).toBe(80);
     wrapper.unmount();
   });
 });

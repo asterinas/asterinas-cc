@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import App from "./App.vue";
 import { useTngConfig } from "./composables/useTngConfig";
+import { useTraceRecheckConfig } from "./composables/useTraceRecheckConfig";
+import { DEFAULT_TRACE_RECHECK } from "./traceRecheckConfig";
 import { defaultModel } from "./formspec";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "./attestationSchedule";
 import { resetSettingsCommitSuspension, suspendSettingsCommit } from "./dialogGuard";
@@ -105,6 +107,7 @@ beforeEach(() => {
   // so dirty state cannot leak.
   useTngConfig().initialize(defaultModel());
   useTngConfig().initializeRvsApiKey("");
+  useTraceRecheckConfig().initializeTraceRecheck({ ...DEFAULT_TRACE_RECHECK });
 });
 
 describe("客户端安全菜单", () => {
@@ -160,6 +163,22 @@ describe("设置提交时机", () => {
       rvsUrl: "https://changed.example.com:8443",
       rvsApiKey: "",
     });
+    wrapper.unmount();
+  });
+
+  it("离开远程证明报告视图时落盘证明服务配置", async () => {
+    const wrapper = await mountApp();
+    await clickNav(wrapper, "远程证明报告");
+    useTraceRecheckConfig().patchTraceRecheck({
+      infravsUrl: "https://proof.example.com:8443",
+    });
+    tauriMocks.flushSettingsCache.mockClear();
+
+    await clickNav(wrapper, "概览");
+
+    expect(tauriMocks.flushSettingsCache).toHaveBeenCalledTimes(1);
+    const snapshot = tauriMocks.flushSettingsCache.mock.calls.at(-1)?.[0];
+    expect(snapshot.tng.traceRecheck.infravsUrl).toBe("https://proof.example.com:8443");
     wrapper.unmount();
   });
 

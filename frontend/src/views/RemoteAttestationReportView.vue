@@ -4,6 +4,8 @@ import { Button as AButton, Modal as AModal } from "ant-design-vue";
 import { ApiOutlined, ArrowRightOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import AttestationResultTree from "../components/AttestationResultTree.vue";
 import RemoteReportExportAction from "../components/RemoteReportExportAction.vue";
+import ServiceAddressInput from "../components/ServiceAddressInput.vue";
+import { OPTIONAL_PORT_PLACEHOLDER } from "../formspec";
 import { hasServerAttestation } from "../ingressState";
 import { useInferenceConfig } from "../composables/useInferenceConfig";
 import { useAttestationReport } from "../composables/useAttestationReport";
@@ -12,7 +14,6 @@ import { useModelDiscovery } from "../composables/useModelDiscovery";
 import { formatTraceTime } from "../traceTime";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
-import { useCacheSaltConfig } from "../composables/useCacheSaltConfig";
 import { useTngConfig } from "../composables/useTngConfig";
 import {
   DEFAULT_TENANT_ID,
@@ -24,9 +25,8 @@ import {
   MIN_INTERVAL_MINUTES,
   type AttestationScheduleSettings,
 } from "../attestationSchedule";
-import { buildSettingsCacheSnapshot } from "../settingsCache";
+import { flushSettingsCacheOnly } from "../settingsFlush";
 import {
-  flushSettingsCache,
   getStatus,
   pickRemoteAttestationReportPath,
   pickTraceBundlePath,
@@ -42,13 +42,16 @@ import {
   type TraceHistoryDetail,
   type TraceHistorySummary,
   type TraceLayer,
+  type TraceReport,
 } from "../tauri";
 
 const { apiKey, model, modelIds, selectModel } = useInferenceConfig();
 const { traceRecheck, patchTraceRecheck } = useTraceRecheckConfig();
-const { currentRvsUrl, currentRvsApiKey, serializeCurrent } = useTngConfig();
-const { report, summary, nonce, rvsBaseline, clearRvsBaseline, restoreLatest } =
+const { currentRvsUrl, currentRvsApiKey } = useTngConfig();
+const { report, summary, nonce, rvsBaseline, clearRvsBaseline, setRvsBaseline, restoreLatest } =
   useAttestationReport();
+
+const infravsUrlInvalid = ref(false);
 
 type Panel = "schedule" | "snapshot";
 const activeTab = ref<"latest" | "history">("latest");
@@ -103,9 +106,10 @@ function filterModelOption(input: string, option: unknown): boolean {
   return typeof label === "string" && label.toLowerCase().includes(input.toLowerCase());
 }
 
-const traceBlockedReason = computed(() =>
-  traceRecheckBlockedReason(traceRecheck.value, currentRvsUrl()),
-);
+const traceBlockedReason = computed(() => {
+  if (infravsUrlInvalid.value) return "证明服务地址格式非法，请修正后再对比";
+  return traceRecheckBlockedReason(traceRecheck.value, currentRvsUrl());
+});
 /** 探针由业务层发出，必须已有可用模型与业务凭据，否则请求会被反代判为无效身份。 */
 const probeReady = computed(() => model.value.trim() !== "" && apiKey.value.trim() !== "");
 const canCompare = computed(() => !traceBlockedReason.value && probeReady.value);
@@ -263,7 +267,7 @@ async function importBundle() {
 }
 
 // 配置区字段：输入即改内存，失焦（change）才落盘，避免逐键写缓存。
-function updateInfravsUrl(value: string) {
+function updateInfravsUrl(value: string): void {
   patchTraceRecheck({ infravsUrl: value });
 }
 
@@ -303,7 +307,11 @@ const historyDetailOpen = ref(false);
 const historyDetailError = ref<string>();
 const historyDetailLoading = ref(false);
 const pendingRemoval = ref<number>();
-const rechecking = ref(false);
+const replayLoading = ref(false);
+const recheckLoading = ref(false);
+const actionInProgress = computed(() => replayLoading.value || recheckLoading.value);
+const detailActionNotice = ref<string>();
+const detailActionError = ref<string>();
 
 const verdictLabels: Record<string, string> = {
   pass: "通过",
@@ -366,18 +374,7 @@ function resolvedIntervalMinutes(): number | undefined {
 }
 
 async function persistReportSettings(): Promise<void> {
-  const { cacheSaltSnapshot } = useCacheSaltConfig();
-  await flushSettingsCache(
-    buildSettingsCacheSnapshot(
-      serializeCurrent(),
-      apiKey.value,
-      currentRvsUrl(),
-      currentRvsApiKey(),
-      cacheSaltSnapshot(),
-      traceRecheck.value,
-      schedule.value,
-    ),
-  );
+  await flushSettingsCacheOnly();
 }
 
 /** 启用开关：先应用再落盘；落盘失败只回滚开关，已保存的参数保持不变。 */
@@ -453,6 +450,8 @@ async function openHistoryDetail(id: number) {
   historyDetailOpen.value = true;
   historyDetailLoading.value = true;
   historyDetailError.value = undefined;
+  detailActionNotice.value = undefined;
+  detailActionError.value = undefined;
   historyDetail.value = undefined;
   try {
     const detail = await traceHistoryGet(id);
@@ -469,6 +468,14 @@ function closeHistoryDetail() {
   historyDetailOpen.value = false;
   historyDetail.value = undefined;
   historyDetailError.value = undefined;
+  detailActionNotice.value = undefined;
+  detailActionError.value = undefined;
+}
+
+function detailSuccessNotice(prefix: string, result: TraceReport): string {
+  const verdict = result?.overall?.verdict;
+  const label = verdict ? (verdictLabels[verdict] ?? verdict) : "";
+  return label ? `${prefix}（结论：${label}）` : prefix;
 }
 
 async function exportHistoryReport() {
@@ -481,27 +488,33 @@ async function exportHistoryReport() {
 
 async function replayHistory() {
   const detail = historyDetail.value;
-  if (!detail || rechecking.value) return;
-  rechecking.value = true;
-  historyDetailError.value = undefined;
+  if (!detail || actionInProgress.value) return;
+  replayLoading.value = true;
+  detailActionNotice.value = undefined;
+  detailActionError.value = undefined;
   try {
-    await traceHistoryReplay(detail.id);
+    const result = await traceHistoryReplay(detail.id);
+    detailActionNotice.value = detailSuccessNotice(
+      "已重放存档证据，新记录已加入历史",
+      result,
+    );
     historyNotice.value = "已重放存档证据，新记录已加入历史";
     await loadHistory(0);
   } catch (error) {
-    historyDetailError.value = errorText(error);
+    detailActionError.value = errorText(error);
   } finally {
-    rechecking.value = false;
+    replayLoading.value = false;
   }
 }
 
 async function recheckHistory() {
   const detail = historyDetail.value;
-  if (!detail || rechecking.value) return;
-  rechecking.value = true;
-  historyDetailError.value = undefined;
+  if (!detail || actionInProgress.value) return;
+  recheckLoading.value = true;
+  detailActionNotice.value = undefined;
+  detailActionError.value = undefined;
   try {
-    await traceHistoryRecheck({
+    const result = await traceHistoryRecheck({
       id: detail.id,
       referenceMode: traceRecheck.value.referenceMode,
       bundlePath: traceRecheck.value.bundlePath,
@@ -510,12 +523,19 @@ async function recheckHistory() {
       tenantId: DEFAULT_TENANT_ID,
       acceptAnyCert: true,
     });
+    detailActionNotice.value = detailSuccessNotice(
+      "已用当前基线复核，新记录已加入历史",
+      result,
+    );
     historyNotice.value = "已用当前基线复核，新记录已加入历史";
+    if (result?.references?.mode === "rvs") {
+      setRvsBaseline(result.references.corims);
+    }
     await loadHistory(0);
   } catch (error) {
-    historyDetailError.value = errorText(error);
+    detailActionError.value = errorText(error);
   } finally {
-    rechecking.value = false;
+    recheckLoading.value = false;
   }
 }
 
@@ -649,17 +669,17 @@ onBeforeUnmount(() => {
       <div class="config-row">
         <label class="config-field">
           <span>服务地址</span>
-          <input
-            type="text"
+          <ServiceAddressInput
             :value="traceRecheck.infravsUrl"
-            placeholder="http://attestation-service.example:3893"
-            data-test="trace-infravs-url"
-            autocomplete="off"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-            @input="updateInfravsUrl(($event.target as HTMLInputElement).value)"
+            placeholder="http://attestation-service.example"
+            :port-placeholder="OPTIONAL_PORT_PLACEHOLDER"
+            host-test-id="trace-infravs-url"
+            port-test-id="trace-infravs-port"
+            error-test-id="trace-infravs-url-error"
+            warning-test-id="trace-infravs-path-warning"
+            @update:value="updateInfravsUrl"
             @change="persistReportSettings"
+            @invalid-change="infravsUrlInvalid = $event"
           />
         </label>
         <label class="config-field">
@@ -672,7 +692,7 @@ onBeforeUnmount(() => {
             autocorrect="off"
             spellcheck="false"
             @update:value="updateInfravsApiKey"
-            @change="persistReportSettings"
+            @blur="persistReportSettings"
           >
             <template #prefix><ApiOutlined /></template>
           </a-input-password>
@@ -1069,20 +1089,31 @@ onBeforeUnmount(() => {
           >
           <a-button
             size="small"
-            :loading="rechecking"
-            :disabled="!historyDetail.replayable"
+            :loading="replayLoading"
+            :disabled="!historyDetail.replayable || actionInProgress"
             data-test="detail-replay"
             @click="replayHistory"
             >重放</a-button
           >
           <a-button
             size="small"
-            :loading="rechecking"
+            :loading="recheckLoading"
+            :disabled="actionInProgress"
             data-test="detail-recheck"
             @click="recheckHistory"
             >用当前基线复核</a-button
           >
         </div>
+        <p
+          v-if="detailActionNotice"
+          class="result-note"
+          data-test="detail-action-notice"
+        >
+          {{ detailActionNotice }}
+        </p>
+        <p v-if="detailActionError" class="run-error" data-test="detail-action-error">
+          {{ detailActionError }}
+        </p>
         <p v-if="!historyDetail.replayable" class="result-note" data-test="detail-not-replayable">
           该记录未留存参考值原文，无法重放；仍可用当前基线复核。
         </p>
@@ -1268,7 +1299,7 @@ onBeforeUnmount(() => {
   flex: 1 1 320px;
 }
 
-.config-field input:not([type="checkbox"]) {
+.config-field input:not([type="checkbox"]):not(.ant-input) {
   box-sizing: border-box;
   height: 32px;
   padding: 4px 10px;

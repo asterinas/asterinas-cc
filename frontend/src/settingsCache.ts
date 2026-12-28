@@ -3,6 +3,7 @@
 // 未应用原始 JSON 文本、推理 model/prompt 绝不在这里出现。
 import { parse } from "./configmodel";
 import { DEFAULT_RVS_URL, defaultModel, type ConfigModel } from "./formspec";
+import { validateServiceUrl } from "./rvsAddress";
 import { DEFAULT_CACHE_SALT, restoredCacheSalt, type CacheSaltSettings } from "./cacheSaltConfig";
 import {
   DEFAULT_ATTESTATION_SCHEDULE,
@@ -27,7 +28,9 @@ export interface SettingsState {
 }
 
 function restoredRvsUrl(value: unknown): string {
-  return typeof value === "string" && value.trim() !== "" ? value : DEFAULT_RVS_URL;
+  if (typeof value !== "string") return DEFAULT_RVS_URL;
+  const trimmed = value.trim();
+  return trimmed !== "" && validateServiceUrl(trimmed) ? trimmed : DEFAULT_RVS_URL;
 }
 
 /** The RVS API Key has no default: missing or invalid falls back to an empty string

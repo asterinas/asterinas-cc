@@ -24,6 +24,7 @@ import {
   type IngressMode,
   type OutwardBind,
 } from "./formspec";
+import { splitRvsUrl, validateServiceUrl } from "./rvsAddress";
 
 /** 旧版用户态配置里的 RVS 地址字段。现已剥离：序列化不输出，解析时忽略并提示。 */
 export const CLIENT_RVS_URL_FIELD = "client_rvs_url";
@@ -120,8 +121,9 @@ export function entryCaDisabledReason(entry: EntryModel): string | undefined {
   const raw = strOr(filter.domain, "").trim();
   if (!raw) return "请先填写远端域名，再配置自定义入口 CA";
   if (!deriveHttpProxyTls(entry)) return "当前为 HTTP 入口，不使用自定义入口 CA";
-  const domain = raw.replace(/^https:\/\//i, "").toLowerCase();
-  if (!/^[a-z0-9.-]+$/.test(domain)) return "域名格式无效，无法配置自定义入口 CA";
+  const split = splitRvsUrl(raw);
+  if (!validateServiceUrl(raw) || split.hasPath || split.port !== null)
+    return "域名格式无效，无法配置自定义入口 CA";
   const port = filter.port;
   if (port !== undefined && port !== null && port !== "" && !isValidPort(port))
     return "端口无效，无法配置自定义入口 CA";
@@ -317,7 +319,8 @@ function parseEntry(
     const raw = readDom().trim();
     const prefix = schemePrefix(raw);
     tls = prefix === "https" ? true : prefix === "http" ? false : ohttpObj["tls"] === true;
-    const boxed = prefix !== null ? raw : tls ? `https://${raw}` : raw;
+    const boxed =
+      prefix !== null || raw === "" ? raw : tls ? `https://${raw}` : `http://${raw}`;
     const writeDom = (o: unknown): void => {
       if (o && typeof o === "object") (o as Record<string, unknown>).domain = boxed;
     };

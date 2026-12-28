@@ -43,6 +43,11 @@ function clearRvsBaseline(): void {
   rvsBaseline.value = undefined;
 }
 
+/** 用当前基线复核返回的在线基线，同步到本页的当前基线展示。 */
+function setRvsBaseline(corims: TraceReport["references"]["corims"]): void {
+  rvsBaseline.value = corims;
+}
+
 /** 清空内存态；仅用于进程内重置与测试。 */
 function resetAttestationReport(): void {
   report.value = undefined;
@@ -84,6 +89,7 @@ export function useAttestationReport() {
     rvsBaseline,
     setLatest,
     clearRvsBaseline,
+    setRvsBaseline,
     restoreLatest,
     resetAttestationReport,
   };

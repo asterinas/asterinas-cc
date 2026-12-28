@@ -24,7 +24,7 @@ function mountField(spec: FieldSpec, fields: Record<string, unknown>) {
 describe("FieldRenderer", () => {
   it("trims leading and trailing whitespace from the http_proxy domain input", async () => {
     const fields: Record<string, unknown> = {
-      domain: "",
+      domain: "https://old.example.com",
       port: 443,
     };
     const wrapper = mountField(
@@ -34,10 +34,76 @@ describe("FieldRenderer", () => {
     const domain = wrapper.find('input[placeholder^="如 https://"]');
     expect(domain.exists()).toBe(true);
 
-    await domain.setValue("  https://Ex ample.com  ");
+    await domain.setValue("  https://Example.com  ");
 
-    // 仅扣首尾空白：中间空格与大小写保持原样。
-    expect(fields.domain).toBe("https://Ex ample.com");
+    expect(fields.domain).toBe("https://example.com");
+    expect(fields.port).toBe(443);
+    expect(wrapper.find('[data-test="domain-host-error"]').exists()).toBe(false);
+  });
+
+  it("splits a port embedded in the http_proxy domain input into the port control", async () => {
+    const fields: Record<string, unknown> = {
+      domain: "https://old.example.com",
+      port: null,
+    };
+    const wrapper = mountField(
+      { key: "remote", label: "远端域名端口", type: "domainHostPort", required: true },
+      fields,
+    );
+    const domain = wrapper.get('input[placeholder^="如 https://"]');
+    const port = wrapper.get('input[placeholder="端口（可留空）"]');
+
+    await domain.setValue("https://capi.tsk.com:30733");
+
+    expect(fields.domain).toBe("https://capi.tsk.com");
+    expect(fields.port).toBe(30733);
+    expect((port.element as HTMLInputElement).value).toBe("30733");
+  });
+
+  it("marks an invalid http_proxy domain red, does not save it, and restores on blur", async () => {
+    const fields: Record<string, unknown> = {
+      domain: "https://capi.tsk.com",
+      port: 30733,
+    };
+    const wrapper = mountField(
+      { key: "remote", label: "远端域名端口", type: "domainHostPort", required: true },
+      fields,
+    );
+    const domain = wrapper.get('input[placeholder^="如 https://"]');
+
+    await domain.setValue("https://capi.tsk.co m");
+
+    expect(fields.domain).toBe("https://capi.tsk.com");
+    expect(domain.classes()).toContain("ant-input-status-error");
+    expect(wrapper.get('[data-test="domain-host-error"]').text()).toContain("域名格式非法");
+
+    await domain.trigger("blur");
+    expect((domain.element as HTMLInputElement).value).toBe("https://capi.tsk.com");
+    expect(domain.classes()).not.toContain("ant-input-status-error");
+    expect(wrapper.find('[data-test="domain-host-error"]').exists()).toBe(false);
+  });
+
+  it("rejects scheme-only and port-bearing values in the http_proxy domain field", async () => {
+    const fields: Record<string, unknown> = {
+      domain: "https://capi.tsk.com",
+      port: 30733,
+    };
+    const wrapper = mountField(
+      { key: "remote", label: "远端域名端口", type: "domainHostPort", required: true },
+      fields,
+    );
+    const domain = wrapper.get('input[placeholder^="如 https://"]');
+
+    for (const invalid of [
+      "https://",
+      "capi.tsk.com",
+      "capi.tsk.com:30733",
+      "ftp://capi.tsk.com",
+    ]) {
+      await domain.setValue(invalid);
+      expect(fields.domain).toBe("https://capi.tsk.com");
+      expect(domain.classes()).toContain("ant-input-status-error");
+    }
   });
 
   it("does not apply domain trimming to the mapping out host input", async () => {

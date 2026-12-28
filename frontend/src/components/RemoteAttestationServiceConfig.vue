@@ -1,13 +1,11 @@
 <script setup lang="ts">
 // 参考值服务配置子分区：域名与端口两个控件共同对应一个地址字符串，格式与
 // 「可信网关配置」的远端域名端口保持一致。卡片边界与锁定状态由宿主统一提供。
-import { computed } from "vue";
 import { ApiOutlined } from "@ant-design/icons-vue";
 import { DOMAIN_PLACEHOLDER, OPTIONAL_PORT_PLACEHOLDER } from "../formspec";
-import { joinRvsUrl, splitRvsUrl } from "../rvsAddress";
-import PortInput from "./PortInput.vue";
+import ServiceAddressInput from "./ServiceAddressInput.vue";
 
-const props = defineProps<{
+defineProps<{
   value: string;
   apiKey: string;
   disabled?: boolean;
@@ -17,17 +15,6 @@ const emit = defineEmits<{
   "update:value": [value: string];
   "update:apiKey": [value: string];
 }>();
-
-const parts = computed(() => splitRvsUrl(props.value));
-
-// 域名框与 ingress 域名一样扣除首尾空白；端口已独立成控件，不再承载空白。
-function updateHost(raw: string): void {
-  emit("update:value", joinRvsUrl(raw.trim(), parts.value.port));
-}
-
-function updatePort(port: number | null): void {
-  emit("update:value", joinRvsUrl(parts.value.host, port));
-}
 </script>
 
 <template>
@@ -42,30 +29,17 @@ function updatePort(port: number | null): void {
     </template>
     <a-form layout="vertical">
       <a-form-item label="参考值服务地址">
-        <a-input-group compact>
-          <a-input
-            :value="parts.host"
-            :disabled="disabled"
-            :placeholder="DOMAIN_PLACEHOLDER"
-            data-test="rvs-host"
-            style="width: calc(100% - 112px)"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-            @update:value="updateHost"
-          />
-          <PortInput
-            :model-value="parts.port"
-            :disabled="disabled || parts.hasPath"
-            width="112px"
-            :placeholder="OPTIONAL_PORT_PLACEHOLDER"
-            data-test="rvs-port"
-            @update:model-value="updatePort"
-          />
-        </a-input-group>
-        <div v-if="parts.hasPath" class="subblock-warning" data-test="rvs-path-warning">
-          当前地址含路径或非标准格式，界面不支持编辑这部分，已按原值保留。
-        </div>
+        <ServiceAddressInput
+          :value="value"
+          :disabled="disabled"
+          :placeholder="DOMAIN_PLACEHOLDER"
+          :port-placeholder="OPTIONAL_PORT_PLACEHOLDER"
+          host-test-id="rvs-host"
+          port-test-id="rvs-port"
+          error-test-id="rvs-host-error"
+          warning-test-id="rvs-path-warning"
+          @update:value="emit('update:value', $event)"
+        />
       </a-form-item>
       <a-form-item label="RVS API Key">
         <a-input-password

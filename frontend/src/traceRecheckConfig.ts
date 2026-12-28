@@ -1,5 +1,6 @@
 // 全链路远程证明对比的纯配置逻辑：默认值、输入规整与缓存恢复。
 // 这里不依赖 Tauri，也不碰 GUI 状态，便于单独测试。
+import { validateServiceUrl } from "./rvsAddress";
 
 export type TraceReferenceMode = "bundle" | "rvs";
 
@@ -27,11 +28,20 @@ function restoredString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
+function restoredInfravsUrl(value: unknown): string {
+  if (typeof value !== "string") return DEFAULT_TRACE_RECHECK.infravsUrl;
+  const trimmed = value.trim();
+  if (trimmed === "" || !validateServiceUrl(trimmed)) {
+    return DEFAULT_TRACE_RECHECK.infravsUrl;
+  }
+  return trimmed;
+}
+
 /** 逐字段校验并恢复缓存；缺失或非法字段各自回落默认值。 */
 export function restoredTraceRecheck(value: unknown): TraceRecheckSettings {
   const raw = (value ?? {}) as Record<string, unknown>;
   return {
-    infravsUrl: restoredString(raw.infravsUrl, DEFAULT_TRACE_RECHECK.infravsUrl),
+    infravsUrl: restoredInfravsUrl(raw.infravsUrl),
     infravsApiKey: restoredString(raw.infravsApiKey, DEFAULT_TRACE_RECHECK.infravsApiKey),
     referenceMode: raw.referenceMode === "rvs" ? "rvs" : "bundle",
     bundlePath: restoredString(raw.bundlePath, DEFAULT_TRACE_RECHECK.bundlePath),

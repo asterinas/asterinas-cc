@@ -123,7 +123,9 @@ const committer = createSettingsCommitter({
 });
 
 async function goTo(target: View) {
-  if (view.value === "settings") await committer.commit();
+  if (view.value === "settings" || view.value === "remote-attestation") {
+    await committer.commit();
+  }
   view.value = target;
 }
 

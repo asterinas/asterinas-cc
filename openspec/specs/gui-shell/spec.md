@@ -189,7 +189,7 @@
 
 ### Requirement: 原始 JSON 高级视图
 
-系统须（SHALL）在“可信网关配置”子分区的“原始 JSON”选项卡中提供与结构化表单双向同步的原始 JSON 视图，供高级编辑与兜底，并须（SHALL）在同一选项卡内提供“导入 JSON”与“导出 JSON”按钮。该视图在进行编辑时须（SHALL）与结构化表单保持同步；当可信服务配置锁定开启时，原始 JSON 输入区域与“应用回填表单”操作须（SHALL）不可交互，而“导入 JSON”“导出 JSON”按钮须（SHALL）保持可交互。该视图的序列化结果不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`，且当前唯一 ingress 必含锁定 OHTTP 配置。对 RA 开启的 ingress，原始 JSON 中的自定义 `verify.model` / `verify.as_provider` 须（SHALL）在应用回填时被忽略并统一为默认值。选项卡内的说明文案须（SHALL）与当前行为一致：说明自定义 `verify` 字段会被丢弃并重置为默认值，不得声称 RA 字段会在原始 JSON 中保留；操作按钮名称须（SHALL）与说明文案一致。用户已在原始 JSON 中编辑但尚未应用时切换选项卡，系统须（SHALL）保留该未应用草稿；仅当不存在未应用草稿时，切回原始 JSON 才按当前表单重新序列化。草稿仍不进入设置缓存。
+系统须（SHALL）在“可信网关配置”子分区的“原始 JSON”选项卡中提供与结构化表单双向同步的原始 JSON 视图，供高级编辑与兜底，并须（SHALL）在同一选项卡内提供“导入 JSON”与“导出 JSON”按钮。该视图在进行编辑时须（SHALL）与结构化表单保持同步；当可信服务配置锁定开启时，原始 JSON 输入区域、“应用回填表单”与“导入 JSON”须（SHALL）不可交互，“导出 JSON”须（SHALL）保持可交互。该视图的序列化结果不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`，且当前唯一 ingress 必含锁定 OHTTP 配置。对 RA 开启的 ingress，原始 JSON 中的自定义 `verify.model` / `verify.as_provider` 须（SHALL）在应用回填时被忽略并统一为默认值。选项卡内的说明文案须（SHALL）与当前行为一致：说明自定义 `verify` 字段会被丢弃并重置为默认值，不得声称 RA 字段会在原始 JSON 中保留；操作按钮名称须（SHALL）与说明文案一致。用户已在原始 JSON 中编辑但尚未应用时切换选项卡，系统须（SHALL）保留该未应用草稿；仅当不存在未应用草稿时，切回原始 JSON 才按当前表单重新序列化。草稿仍不进入设置缓存。
 
 #### Scenario: 表单到 JSON 同步
 
@@ -214,7 +214,7 @@
 #### Scenario: 锁定时原始 JSON 输入不可交互
 
 - **WHEN** 可信服务配置锁定开启
-- **THEN** 原始 JSON 输入区域与“应用回填表单”操作不可交互；关闭锁定后恢复可编辑
+- **THEN** 原始 JSON 输入区域、“应用回填表单”操作与“导入 JSON”按钮不可交互，“导出 JSON”按钮保持可交互；关闭锁定后恢复可编辑
 
 #### Scenario: 原始 JSON 说明文案准确
 
@@ -276,7 +276,7 @@
 
 ### Requirement: JSON 配置导入导出
 
-系统须（SHALL）通过原生文件对话框支持导入与导出 TNG 配置 JSON，入口位于“可信网关配置”子分区的“原始 JSON”选项卡内。导入/导出的内容只包含 TNG 配置：不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`。导入时须（SHALL）丢弃文件中的 `add_egress` 与 ingress 自定义 `ohttp`，仅认 `mapping`/`http_proxy` 形态的 ingress，并将 RA 开启条目的自定义 `verify.model` / `verify.as_provider` 重置为默认值；系统须（SHALL）只保留第一条 ingress，多余条目须（SHALL）被丢弃并提示。文件含 `client_rvs_url` 时系统须（SHALL）忽略该字段并提示，参考值服务地址须（SHALL）保持当前值不变。导入/导出按钮本身须（SHALL）不受可信服务配置锁定影响。
+系统须（SHALL）通过原生文件对话框支持导入与导出 TNG 配置 JSON，入口位于“可信网关配置”子分区的“原始 JSON”选项卡内。导入/导出的内容只包含 TNG 配置：不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`。导入时须（SHALL）丢弃文件中的 `add_egress` 与 ingress 自定义 `ohttp`，仅认 `mapping`/`http_proxy` 形态的 ingress，并将 RA 开启条目的自定义 `verify.model` / `verify.as_provider` 重置为默认值；系统须（SHALL）只保留第一条 ingress，多余条目须（SHALL）被丢弃并提示。文件含 `client_rvs_url` 时系统须（SHALL）忽略该字段并提示，参考值服务地址须（SHALL）保持当前值不变。“导出 JSON”按钮须（SHALL）不受锁定影响；锁定开启时“导入 JSON”按钮须（SHALL）不可交互，且 SHALL NOT 通过导入改写当前配置。
 
 #### Scenario: 导入填充
 
@@ -296,7 +296,12 @@
 #### Scenario: 导入导出不受锁定影响
 
 - **WHEN** 可信服务配置锁定开启
-- **THEN** “导入 JSON”与“导出 JSON”按钮仍可交互
+- **THEN** “导出 JSON”按钮仍可交互，“导入 JSON”按钮不可交互
+
+#### Scenario: 锁定开启时禁止导入
+
+- **WHEN** 可信服务配置锁定开启
+- **THEN** 导入处理函数被调用时也不执行导入、不改变当前配置
 
 ### Requirement: 默认开局模板
 
@@ -1566,7 +1571,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 ### Requirement: 设置页可信服务配置锁定
 
-系统须（SHALL）在设置页“可信服务配置”外层分区的标题行提供锁定 toggle。锁定 toggle 默认须（SHALL）为开启状态。锁定开启时，两个子分区内所有编辑控件须（SHALL）不可交互，包括远程证明开关、可信网关的远端类型选择、远端字段、本机绑定、端口输入、参考值服务的域名与端口输入、RVS API Key 以及原始 JSON 编辑。锁定关闭时，上述控件须（SHALL）恢复可交互。锁定开启时，系统须（SHALL）在分区内提供可见说明，告知当前配置已锁定及关闭锁定后才能编辑。锁定 toggle 本身与“导入 JSON”“导出 JSON”按钮不因锁定而不可交互；该状态仅影响配置控件，不影响概览状态卡、报告导出或 tng 进程管理。
+系统须（SHALL）在设置页“可信服务配置”外层分区的标题行提供锁定 toggle。锁定 toggle 默认须（SHALL）为开启状态。锁定开启时，两个子分区内所有编辑控件须（SHALL）不可交互，包括远程证明开关、可信网关的远端类型选择、远端字段、本机绑定、端口输入、参考值服务的域名与端口输入、RVS API Key 以及原始 JSON 编辑。锁定关闭时，上述控件须（SHALL）恢复可交互。锁定开启时，系统须（SHALL）在分区内提供可见说明，告知当前配置已锁定及关闭锁定后才能编辑。锁定 toggle 本身与“导出 JSON”按钮不因锁定而不可交互；“导入 JSON”按钮在锁定开启时须（SHALL）不可交互。该状态仅影响配置控件，不影响概览状态卡、报告导出或 tng 进程管理。
 
 #### Scenario: 默认锁定开启
 
@@ -1591,7 +1596,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 #### Scenario: 不影响导入导出与报告导出
 
 - **WHEN** 锁定开启
-- **THEN** “导入 JSON”“导出 JSON”按钮与远端证明卡右侧图标-only 导出动作仍可正常使用
+- **THEN** “导出 JSON”按钮与远端证明卡右侧图标-only 导出动作仍可正常使用，“导入 JSON”按钮不可交互
 
 #### Scenario: 锁定状态不写入 TNG JSON
 
@@ -2311,7 +2316,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 ### Requirement: 参考值服务地址拆分为域名与端口
 
-系统 SHALL 把参考值服务地址呈现为“域名”与“端口”两个独立输入控件，与可信网关配置的远端域名端口格式保持一致。域名输入 SHALL 接受带 `http://` 或 `https://` 前缀的主机名，前缀决定请求使用的 scheme；端口输入 SHALL 允许留空，留空表示使用该 scheme 的默认端口。系统 SHALL 把两个控件的当前值拼装成单一地址字符串供启动与远程证明报告使用，且 SHALL NOT 支持路径前缀。当恢复出的地址含路径或非标准格式时，端口输入 SHALL 处于禁用态，不得表现为可编辑但不生效。
+系统 SHALL 把参考值服务地址呈现为“域名”与“端口”两个独立输入控件，与可信网关配置的远端域名端口格式保持一致。域名输入 SHALL 接受带 `http://` 或 `https://` 前缀的主机名，前缀决定请求使用的 scheme；端口输入 SHALL 允许留空，留空表示使用该 scheme 的默认端口。系统 SHALL 把两个控件的当前值拼装成单一地址字符串供启动与远程证明报告使用，且 SHALL NOT 支持路径前缀。当恢复出的地址含路径或非标准格式时，端口输入 SHALL 处于禁用态，不得表现为可编辑但不生效。在域名输入中键入带端口的地址时 SHALL 正确拆分端口到端口控件，不得静默丢弃端口。
 
 #### Scenario: 默认地址拆分呈现
 
@@ -2332,6 +2337,64 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 - **WHEN** 恢复出的参考值服务地址含路径前缀（例如 `https://rvs.example.com/prefix`）
 - **THEN** 系统把完整原值放入域名输入、端口输入留空并禁用，提示当前不支持路径前缀，且不静默丢弃该路径
+
+#### Scenario: 含端口的地址不丢端口
+
+- **WHEN** 用户在域名输入中键入 `https://127.0.0.1:19443`
+- **THEN** 域名与端口被正确拆分为 `https://127.0.0.1` 与 `19443`，保存值保留端口
+
+### Requirement: 服务地址格式校验
+
+系统 SHALL 对参考值服务地址与证明服务地址做 URL 格式校验，仅校验格式合法性而不校验语义（不限制 scheme 必须为 https，不限制回环或内网地址）：非空输入须为含合法主机名的绝对 URL，主机名不得包含空白或非法字符，端口须为有效 TCP 端口；含 userinfo（`@`）的地址 SHALL 被拒绝，避免主机被静默改写。格式非法时 SHALL NOT 保存该值并在控件下方显示格式错误提示。空值视为未配置，不报格式错误。
+
+#### Scenario: 格式非法的地址拒绝保存并提示
+
+- **WHEN** 用户在服务地址中输入 `ht tp://bad host!!`、`capi.tsk.com` 或 `https://`
+- **THEN** 系统不保存该值，并在地址控件下方显示格式错误提示
+
+#### Scenario: userinfo 地址被拒绝
+
+- **WHEN** 用户输入 `https://capi.tsk.com@evil.com`
+- **THEN** 系统拒绝保存并提示地址格式非法，不把地址改写为 `https://evil.com`
+
+#### Scenario: 不校验 scheme 与地址语义
+
+- **WHEN** 用户输入 `http://capi.tsk.com:30524` 或 `https://127.0.0.1:19443`
+- **THEN** 地址通过格式校验并可正常保存，不因明文 http 或回环地址被拒绝
+
+#### Scenario: 空值视为未配置
+
+- **WHEN** 用户清空服务地址
+- **THEN** 不显示格式错误，按未配置处理
+
+### Requirement: 设置项落盘时机
+
+系统 SHALL 按配置类型区分落盘时机：仅写设置缓存、不触发 tng 重启的配置（报告页证明服务地址与凭据、设置页推理 API Key、缓存盐策略），输入类控件 SHALL 在失焦时落盘，选择与开关类控件 SHALL 在变更时落盘，不得逐键写缓存；会触发 tng 重启的配置（TNG 配置、RVS 地址与密钥）SHALL 在离开设置页、窗口失焦或正常关闭时批量提交，不在单控件失焦时提交；草稿与会话内状态 SHALL NOT 落盘。
+
+#### Scenario: 纯缓存输入控件失焦落盘
+
+- **WHEN** 用户在报告页修改证明服务地址或凭据，或在设置页修改推理 API Key 后使控件失焦
+- **THEN** 系统将当前设置写入设置缓存，且不触发 tng 重启
+
+#### Scenario: 纯缓存选择控件变更即落盘
+
+- **WHEN** 用户在设置页修改缓存盐模式、定时或定量开关与参数
+- **THEN** 系统将策略写入设置缓存，且不触发 tng 重启
+
+#### Scenario: 不逐键写缓存
+
+- **WHEN** 用户在证明服务地址或凭据输入框中逐键输入但未失焦
+- **THEN** 系统不因每次按键写设置缓存
+
+#### Scenario: TNG 配置离开设置页批量提交
+
+- **WHEN** 用户修改 TNG 配置或 RVS 地址后离开设置页
+- **THEN** 系统执行一次批量提交，按需重启 tng
+
+#### Scenario: 草稿与会话状态不落盘
+
+- **WHEN** 用户编辑未应用的原始 JSON 草稿，或在推理页修改模型与思考强度
+- **THEN** 这些内容不写入设置缓存
 
 ### Requirement: 参考值服务配置与 RVS 地址一致性
 
@@ -2460,7 +2523,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 ### Requirement: RVS 地址的单一缓存恢复路径
 
-GUI 启动时 RVS 地址 SHALL 仅通过设置缓存恢复出的配置模型初始化，不得再经独立的二次写入路径覆盖或重置 dirty 基线。恢复后设置页、概览启动与远程证明报告页在线来源 SHALL 使用同一恢复值；缓存缺失或非法时回落默认 `https://rvs.cloud.misuan.com`，且恢复过程 SHALL NOT 触发 tng 启动或重启。
+GUI 启动时 RVS 地址 SHALL 仅通过设置缓存恢复出的配置模型初始化，不得再经独立的二次写入路径覆盖或重置 dirty 基线。恢复后设置页、概览启动与远程证明报告页在线来源 SHALL 使用同一恢复值；缓存缺失、非法或格式不合法的 RVS 地址时回落默认 `https://rvs.cloud.misuan.com`，且恢复过程 SHALL NOT 触发 tng 启动或重启。
 
 #### Scenario: 缓存含自定义 RVS 地址时启动恢复
 
@@ -2469,7 +2532,7 @@ GUI 启动时 RVS 地址 SHALL 仅通过设置缓存恢复出的配置模型初�
 
 #### Scenario: 缓存缺少或非法 RVS 地址时回落默认
 
-- **WHEN** 设置缓存缺失或 `rvsUrl` 不是非空字符串
+- **WHEN** 设置缓存缺失或 `rvsUrl` 不是非空字符串，或格式不是合法 URL
 - **THEN** RVS 地址恢复为默认值 `https://rvs.cloud.misuan.com`
 
 ### Requirement: 设置页提示与文案一致性

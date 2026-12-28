@@ -111,12 +111,32 @@ describe("settings cache parsing", () => {
     });
     expect(missing.rvsUrl).toBe(DEFAULT_RVS_URL);
 
-    for (const invalidValue of [42, null, "", "   "]) {
+    for (const invalidValue of [
+      42,
+      null,
+      "",
+      "   ",
+      "ht tp://bad host!!",
+      "capi.tsk.com",
+      "https://",
+      "https://capi.tsk.com@evil.com",
+    ]) {
       const state = parseSettingsCache({
         schemaVersion: 1,
         tng: { configJson: validConfig, apiKey: "secret", rvsUrl: invalidValue },
       });
       expect(state.rvsUrl).toBe(DEFAULT_RVS_URL);
+    }
+  });
+
+  it("keeps format-valid http and loopback RVS addresses", () => {
+    for (const rvsUrl of ["http://capi.tsk.com:30524", "https://127.0.0.1:19443"]) {
+      const state = parseSettingsCache({
+        schemaVersion: 1,
+        tng: { configJson: validConfig, apiKey: "secret", rvsUrl },
+      });
+      expect(state.rvsUrl).toBe(rvsUrl);
+      expect(state.config.rvsUrl).toBe(rvsUrl);
     }
   });
 

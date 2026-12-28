@@ -1514,6 +1514,11 @@ textarea {
 .port-input-field .ant-input {
   width: 100%;
 }
+/* compact 输入组会把末尾子项的右边框宽度加到外层容器上，这里清除以免出现多余黑边。 */
+.ant-input-group.ant-input-group-compact > .port-input-field.port-input-field {
+  border: 0;
+  border-radius: 0;
+}
 .ant-input-group-compact > .port-input-field > .ant-input {
   border-radius: 0;
 }

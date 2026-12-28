@@ -23,6 +23,38 @@ describe("restoredTraceRecheck", () => {
     expect(restoredTraceRecheck(cached)).toEqual(cached);
   });
 
+  it("falls back to an empty address when infravsUrl is malformed", () => {
+    for (const infravsUrl of [
+      "ht tp://bad host!!",
+      "capi.tsk.com",
+      "https://",
+      "https://capi.tsk.com@evil.com",
+      42,
+      null,
+    ]) {
+      const restored = restoredTraceRecheck({
+        infravsUrl,
+        infravsApiKey: "key",
+        referenceMode: "rvs",
+        bundlePath: "",
+      });
+      expect(restored.infravsUrl).toBe("");
+      expect(restored.infravsApiKey).toBe("key");
+    }
+  });
+
+  it("keeps format-valid http and loopback infravs addresses", () => {
+    for (const infravsUrl of ["http://capi.tsk.com:30524", "https://127.0.0.1:19443"]) {
+      const restored = restoredTraceRecheck({
+        infravsUrl,
+        infravsApiKey: "key",
+        referenceMode: "rvs",
+        bundlePath: "",
+      });
+      expect(restored.infravsUrl).toBe(infravsUrl);
+    }
+  });
+
   it("ignores legacy certificate and tenant fields from older caches", () => {
     const restored = restoredTraceRecheck({
       infravsUrl: "http://infravs:3893",

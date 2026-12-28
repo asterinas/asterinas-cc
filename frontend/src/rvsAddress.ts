@@ -16,6 +16,72 @@ export interface RvsAddressParts {
   hasPath: boolean;
 }
 
+function isValidHostname(hostname: string): boolean {
+  if (hostname === "") return false;
+  if (hostname.startsWith("[") && hostname.endsWith("]")) {
+    return /^\[[0-9a-fA-F:.]+\]$/.test(hostname);
+  }
+  const normalized = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+  if (normalized === "") return false;
+  if (normalized.length > 253) return false;
+  return normalized.split(".").every(
+    (label) =>
+      label.length > 0 &&
+      label.length <= 63 &&
+      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+  );
+}
+
+/**
+ * Validate a service address by format only: an absolute URL with a valid
+ * hostname and optional TCP port. Empty or blank values mean "not configured"
+ * and are valid. Scheme semantics and loopback/private hosts are not checked.
+ */
+export function validateServiceUrl(url: string): boolean {
+  if (url.trim() === "") return true;
+  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+  if (parsed.username !== "" || parsed.password !== "") return false;
+  if (!isValidHostname(parsed.hostname)) return false;
+
+  if (parsed.port !== "") {
+    const port = Number(parsed.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  }
+  return true;
+}
+
+function explicitPortFromAuthority(value: string): number | null {
+  const scheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.exec(value);
+  if (!scheme) return null;
+  const rest = value.slice(scheme[0].length);
+  const end = rest.search(/[/?#]/);
+  const authority = end === -1 ? rest : rest.slice(0, end);
+  if (authority === "") return null;
+
+  let portText: string | undefined;
+  if (authority.startsWith("[")) {
+    const close = authority.indexOf("]");
+    if (close === -1) return null;
+    const after = authority.slice(close + 1);
+    if (after.startsWith(":")) portText = after.slice(1);
+  } else {
+    const colon = authority.lastIndexOf(":");
+    if (colon !== -1) portText = authority.slice(colon + 1);
+  }
+  if (!portText || !/^\d+$/.test(portText)) return null;
+  const port = Number(portText);
+  return port >= 1 && port <= 65535 ? port : null;
+}
+
 /** Split a stored address into the host and port shown in the two controls. */
 export function splitRvsUrl(url: string): RvsAddressParts {
   const trimmed = url.trim();
@@ -37,7 +103,10 @@ export function splitRvsUrl(url: string): RvsAddressParts {
 
   return {
     host: `${parsed.protocol}//${parsed.hostname}`,
-    port: parsed.port === "" ? null : Number(parsed.port),
+    port:
+      parsed.port === ""
+        ? explicitPortFromAuthority(trimmed)
+        : Number(parsed.port),
     hasPath: false,
   };
 }
@@ -62,7 +131,9 @@ export function joinRvsUrl(host: string, port: number | null): string {
   if (hasPath) return trimmed;
 
   // Rebuild from protocol + hostname so an already embedded port is replaced
-  // instead of duplicated.
+  // instead of duplicated; an empty port control keeps an embedded port.
   const base = `${parsed.protocol}//${parsed.hostname}`;
-  return port === null ? base : `${base}:${port}`;
+  const embeddedPort = parsed.port === "" ? null : Number(parsed.port);
+  const resolvedPort = port ?? embeddedPort;
+  return resolvedPort === null ? base : `${base}:${resolvedPort}`;
 }

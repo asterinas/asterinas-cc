@@ -10,7 +10,9 @@ import {
   REQUIRED_PORT_PLACEHOLDER,
   type FieldSpec,
 } from "../formspec";
+import { joinRvsUrl, splitRvsUrl } from "../rvsAddress";
 import PortInput from "./PortInput.vue";
+import ServiceAddressInput from "./ServiceAddressInput.vue";
 const props = withDefaults(
   defineProps<{ fields: Record<string, any>; spec: FieldSpec; disabled?: boolean }>(),
   { disabled: false },
@@ -22,9 +24,24 @@ const hostInvalid = computed(() => {
   return host !== "" && !isValidIpv4(host);
 });
 
-/** http_proxy 域名 / 主机名输入统一扣首尾空白；字符串内部字符与大小写保持原样。 */
-function updateDomain(value: string): void {
-  props.fields.domain = value.trim();
+const domainHostValue = computed(() => {
+  if (props.spec.type !== "domainHostPort") return "";
+  const domain = String(props.fields.domain ?? "");
+  if (domain.trim() === "") return "";
+  const port = typeof props.fields.port === "number" ? props.fields.port : null;
+  return joinRvsUrl(domain, port);
+});
+
+function updateDomainHost(value: string): void {
+  if (props.spec.type !== "domainHostPort") return;
+  if (value.trim() === "") {
+    props.fields.domain = "";
+    props.fields.port = null;
+    return;
+  }
+  const split = splitRvsUrl(value);
+  props.fields.domain = split.host;
+  props.fields.port = split.hasPath ? null : split.port;
 }
 </script>
 
@@ -74,24 +91,19 @@ function updateDomain(value: string): void {
       远端 IP 须为合法 IPv4 地址（如 10.0.0.1）
     </div>
 
-    <!-- 远端域名端口：主机名(domain) + 端口，分两控件、主机名不含端口 -->
-    <a-input-group v-else-if="spec.type === 'domainHostPort'" compact>
-      <a-input
-        :value="fields.domain"
-        :disabled="disabled"
-        style="width: calc(100% - 112px)"
-        :placeholder="DOMAIN_PLACEHOLDER"
-        autocapitalize="off"
-        autocorrect="off"
-        spellcheck="false"
-        @update:value="updateDomain"
-      />
-      <PortInput
-        v-model="fields.port"
-        :disabled="disabled"
-        width="112px"
-        :placeholder="OPTIONAL_PORT_PLACEHOLDER"
-      />
-    </a-input-group>
+    <!-- 远端域名端口：与参考值/证明服务地址共用同一控件与校验规则 -->
+    <ServiceAddressInput
+      v-else-if="spec.type === 'domainHostPort'"
+      :value="domainHostValue"
+      :disabled="disabled"
+      :placeholder="DOMAIN_PLACEHOLDER"
+      :port-placeholder="OPTIONAL_PORT_PLACEHOLDER"
+      host-test-id="domain-host"
+      port-test-id="domain-port"
+      error-test-id="domain-host-error"
+      warning-test-id="domain-path-warning"
+      error-message="域名格式非法，请输入合法域名（例如 https://example.com）"
+      @update:value="updateDomainHost"
+    />
   </a-form-item>
 </template>

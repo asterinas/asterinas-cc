@@ -879,9 +879,14 @@ describe("远程证明报告", () => {
     await flushPromises();
     expect(api.traceHistoryReplay).toHaveBeenCalledWith(9);
     expect(view.get("[data-test=history-notice]").text()).toContain("重放");
+    expect(view.get("[data-test=detail-action-notice]").text()).toContain("重放");
+    expect(view.get("[data-test=detail-action-notice]").text()).toContain("新记录");
+    expect(view.get("[data-test=detail-action-notice]").text()).toContain("通过");
 
     await view.get("[data-test=detail-recheck]").trigger("click");
     await flushPromises();
+    expect(view.get("[data-test=detail-action-notice]").text()).toContain("复核");
+    expect(view.get("[data-test=detail-action-notice]").text()).toContain("新记录");
     expect(api.traceHistoryRecheck).toHaveBeenCalledWith(
       expect.objectContaining({
         id: 9,
@@ -905,6 +910,149 @@ describe("远程证明报告", () => {
         rvsApiKey: "updated-rvs-key",
       }),
     );
+    view.unmount();
+  });
+
+  it("复核成功但响应缺少 references 时不误报失败", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({ id: 9 });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    api.traceHistoryRecheck.mockResolvedValue({ ...report(), references: undefined });
+    const view = await mountView();
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+
+    await view.get("[data-test=detail-recheck]").trigger("click");
+    await flushPromises();
+
+    expect(view.get("[data-test=detail-action-notice]").text()).toContain("复核");
+    expect(view.find("[data-test=detail-action-error]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("重放或复核失败时保留详情并显示原因", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({ id: 9 });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    api.traceHistoryReplay.mockRejectedValue("证明服务不可达");
+    api.traceHistoryRecheck.mockRejectedValue("基线文件不存在");
+    const view = await mountView();
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+
+    await view.get("[data-test=detail-replay]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-test=detail-action-error]").text()).toContain("证明服务不可达");
+    expect(view.find("[data-test=detail-started]").exists()).toBe(true);
+    expect(view.find("[data-test=history-detail-error]").exists()).toBe(false);
+    expect(view.find("[data-test=detail-action-notice]").exists()).toBe(false);
+
+    await view.get("[data-test=detail-recheck]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-test=detail-action-error]").text()).toContain("基线文件不存在");
+    expect(view.find("[data-test=detail-started]").exists()).toBe(true);
+    view.unmount();
+  });
+
+  it("重放或复核进行中两个按钮均禁用且不重复提交", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const stored = summary({ id: 9 });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    let resolveReplay!: (value: unknown) => void;
+    api.traceHistoryReplay.mockReturnValue(
+      new Promise((resolve) => {
+        resolveReplay = resolve;
+      }),
+    );
+    const view = await mountView();
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+
+    await view.get("[data-test=detail-replay]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-test=detail-replay]").attributes("disabled")).toBeDefined();
+    expect(view.get("[data-test=detail-recheck]").attributes("disabled")).toBeDefined();
+
+    await view.get("[data-test=detail-replay]").trigger("click");
+    await view.get("[data-test=detail-recheck]").trigger("click");
+    await flushPromises();
+    expect(api.traceHistoryReplay).toHaveBeenCalledTimes(1);
+    expect(api.traceHistoryRecheck).not.toHaveBeenCalled();
+
+    resolveReplay(report());
+    await flushPromises();
+    expect(view.get("[data-test=detail-replay]").attributes("disabled")).toBeUndefined();
+    expect(view.get("[data-test=detail-recheck]").attributes("disabled")).toBeUndefined();
+    view.unmount();
+  });
+
+  it("用当前基线复核走 RVS 时把最新基线同步到当前基线区", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      referenceMode: "rvs",
+      bundlePath: "",
+    });
+    const stored = summary({ id: 9, reference_mode: "rvs", reference_source: "https://rvs.test" });
+    api.traceHistoryList.mockResolvedValue([stored]);
+    api.traceHistoryTotal.mockResolvedValue(1);
+    api.traceHistoryGet.mockResolvedValue({
+      ...stored,
+      nonce: "ab".repeat(32),
+      ears: [],
+      report: report(),
+    });
+    api.traceHistoryRecheck.mockResolvedValue(
+      report({
+        references: {
+          mode: "rvs",
+          source: "https://rvs.test",
+          verified: true,
+          corims: [{ corim_id: "corim-rvs-new", layer: "platform", entries: 7 }],
+        },
+      }),
+    );
+    const view = await mountView();
+    expect(view.find("[data-test=baseline-pending]").exists()).toBe(true);
+
+    await openHistoryTab(view);
+    await view.get("[data-test=history-open]").trigger("click");
+    await flushPromises();
+    await view.get("[data-test=detail-recheck]").trigger("click");
+    await flushPromises();
+
+    expect(api.traceHistoryRecheck).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 9,
+        referenceMode: "rvs",
+        rvsUrl: "https://rvs.test",
+      }),
+    );
+    expect(view.find("[data-test=baseline-pending]").exists()).toBe(false);
+    expect(view.get("[data-test=baseline-corim]").text()).toContain("corim-rvs-new");
     view.unmount();
   });
 
@@ -1175,17 +1323,191 @@ describe("远程证明报告", () => {
     view.unmount();
   });
 
-  it("证明服务配置区绑定地址与凭据，并支持切换明文", async () => {
+  it("证明服务配置区拆分显示域名与端口并保存端口", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      infravsUrl: "http://attestation-service.example:3893",
+    });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+
+    const host = view.get("[data-test=trace-infravs-url]");
+    const port = view.get('[data-test="trace-infravs-port"] input');
+    expect((host.element as HTMLInputElement).value).toBe("http://attestation-service.example");
+    expect((port.element as HTMLInputElement).value).toBe("3893");
+
+    await host.setValue("http://attestation-service.example:4444");
+    await flushPromises();
+    expect((port.element as HTMLInputElement).value).toBe("4444");
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://attestation-service.example:4444");
+
+    await host.trigger("blur");
+    await flushPromises();
+    expect((host.element as HTMLInputElement).value).toBe("http://attestation-service.example");
+
+    await host.setValue("http://attestation-service.example");
+    await flushPromises();
+    await port.setValue("8443");
+    await flushPromises();
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://attestation-service.example:8443");
+    view.unmount();
+  });
+
+  it("证明服务地址逐键输入带端口的地址时不改写草稿", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings, infravsUrl: "" });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+    const host = view.get("[data-test=trace-infravs-url]");
+    const input = host.element as HTMLInputElement;
+    const target = "https://127.0.0.1:19443";
+
+    for (let index = 1; index <= target.length; index += 1) {
+      input.value = target.slice(0, index);
+      await host.trigger("input");
+    }
+    await flushPromises();
+
+    expect((host.element as HTMLInputElement).value).toBe(target);
+    expect(config.traceRecheck.value.infravsUrl).toBe(target);
+    expect(
+      (view.get('[data-test="trace-infravs-port"] input').element as HTMLInputElement).value,
+    ).toBe("19443");
+
+    await host.trigger("blur");
+    await flushPromises();
+    expect((host.element as HTMLInputElement).value).toBe("https://127.0.0.1");
+    view.unmount();
+  });
+
+  it("证明服务地址失焦落盘，不逐键写缓存", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      infravsUrl: "http://attestation-service.example",
+    });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+    api.flushSettingsCache.mockClear();
+    const host = view.get("[data-test=trace-infravs-url]");
+    const port = view.get('[data-test="trace-infravs-port"] input');
+
+    await port.setValue("8443");
+    await flushPromises();
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://attestation-service.example:8443");
+    expect(api.flushSettingsCache).not.toHaveBeenCalled();
+
+    await view.get('[data-test="trace-infravs-port"]').trigger("focusout");
+    await flushPromises();
+    expect(api.flushSettingsCache).toHaveBeenCalledTimes(1);
+
+    api.flushSettingsCache.mockClear();
+    await host.setValue("http://attestation-service.example");
+    await flushPromises();
+    expect(api.flushSettingsCache).not.toHaveBeenCalled();
+    await host.trigger("blur");
+    await flushPromises();
+    expect(api.flushSettingsCache).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("证明服务凭据失焦落盘，不逐键写缓存", async () => {
     useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+    api.flushSettingsCache.mockClear();
+    const key = view.get("input[data-test=trace-infravs-key]");
+
+    await key.setValue("new-secret");
+    await flushPromises();
+    expect(config.traceRecheck.value.infravsApiKey).toBe("new-secret");
+    expect(api.flushSettingsCache).not.toHaveBeenCalled();
+
+    await key.trigger("blur");
+    await flushPromises();
+    expect(api.flushSettingsCache).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("证明服务地址非法时不保存、显示格式错误并阻止对比", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings, infravsUrl: "" });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+    const host = view.get("[data-test=trace-infravs-url]");
+
+    for (const invalid of [
+      "ht tp://bad host!!",
+      "capi.tsk.com",
+      "https://",
+      "https://capi.tsk.com@evil.com",
+    ]) {
+      await host.setValue(invalid);
+      await flushPromises();
+      expect(config.traceRecheck.value.infravsUrl).toBe("");
+      expect(view.find("[data-test=trace-infravs-url-error]").exists()).toBe(true);
+      expect(view.get("[data-test=compare-now]").attributes("disabled")).toBeDefined();
+      expect(view.get("[data-test=compare-hint]").text()).toContain("格式非法");
+    }
+    view.unmount();
+  });
+
+  it("证明服务地址非法时输入框标红，失焦后恢复已保存配置", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({
+      ...readySettings,
+      infravsUrl: "http://attestation-service.example:3893",
+    });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+    const host = view.get("[data-test=trace-infravs-url]");
+    const port = view.get('[data-test="trace-infravs-port"] input');
+
+    await host.setValue("capi.tsk.com");
+    await flushPromises();
+    expect(host.classes()).toContain("ant-input-status-error");
+    expect(view.find("[data-test=trace-infravs-url-error]").exists()).toBe(true);
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://attestation-service.example:3893");
+
+    await host.trigger("blur");
+    await flushPromises();
+    expect((host.element as HTMLInputElement).value).toBe("http://attestation-service.example");
+    expect((port.element as HTMLInputElement).value).toBe("3893");
+    expect(host.classes()).not.toContain("ant-input-status-error");
+    expect(view.find("[data-test=trace-infravs-url-error]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("证明服务地址不校验 scheme 与回环语义", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings, infravsUrl: "" });
+    const config = useTraceRecheckConfig();
+    const view = await mountView();
+    const host = view.get("[data-test=trace-infravs-url]");
+
+    await host.setValue("http://capi.tsk.com:30524");
+    await flushPromises();
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://capi.tsk.com:30524");
+    expect(view.find("[data-test=trace-infravs-url-error]").exists()).toBe(false);
+
+    await host.setValue("https://127.0.0.1:19443");
+    await flushPromises();
+    expect(config.traceRecheck.value.infravsUrl).toBe("https://127.0.0.1:19443");
+    expect(view.find("[data-test=trace-infravs-url-error]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("证明服务配置区绑定地址与凭据，并支持切换明文", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings, infravsUrl: "" });
     const config = useTraceRecheckConfig();
     const view = await mountView();
 
     const url = view.get("[data-test=trace-infravs-url]");
-    await url.setValue("http://infravs.new:3893");
-    expect(config.traceRecheck.value.infravsUrl).toBe("http://infravs.new:3893");
-    await url.trigger("change");
+    await url.setValue("http://infravs.new");
     await flushPromises();
-    expect(api.flushSettingsCache).toHaveBeenCalled();
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://infravs.new");
+    await view.get('[data-test="trace-infravs-port"] input').setValue("3893");
+    await flushPromises();
+    expect(config.traceRecheck.value.infravsUrl).toBe("http://infravs.new:3893");
+    api.flushSettingsCache.mockClear();
+    await url.trigger("blur");
+    await flushPromises();
+    expect(api.flushSettingsCache).toHaveBeenCalledTimes(1);
 
     const key = view.get("input[data-test=trace-infravs-key]");
     expect(key.attributes("type")).toBe("password");
