@@ -43,6 +43,42 @@ function errorText(error: unknown): string {
   return typeof error === "string" ? error : error instanceof Error ? error.message : String(error);
 }
 
+/** 从探针响应摘要中提取上游错误文本；非 JSON 或无可读字段时回退原文。 */
+function upstreamReason(bodyExcerpt: string | undefined): string | undefined {
+  const text = (bodyExcerpt ?? "").trim();
+  if (text === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (parsed && typeof parsed === "object") {
+      const record = parsed as Record<string, unknown>;
+      const errorField = record.error;
+      const errorMessage =
+        errorField && typeof errorField === "object"
+          ? (errorField as Record<string, unknown>).message
+          : errorField;
+      const candidates = [errorMessage, record.message, record.detail, record.msg];
+      for (const candidate of candidates) {
+        if (typeof candidate === "string" && candidate.trim() !== "") {
+          return candidate.trim();
+        }
+      }
+    }
+  } catch {
+    // 非 JSON 响应直接使用摘要原文。
+  }
+  return text;
+}
+
+/** 上游未给出可读文本时的状态码兜底文案。 */
+function statusReason(status: number): string {
+  if (status === 402 || status === 403) return "余额不足或权限不足";
+  if (status === 401) return "凭据无效";
+  if (status === 429) return "请求过于频繁";
+  if (status === 404) return "模型不存在";
+  if (status >= 500) return "服务异常";
+  return "请求失败";
+}
+
 /** 组装采集请求：凭据只从本机配置读取，逐字段取值，不整体序列化任何请求结构。 */
 function buildRequest(nonce: string, trigger: TraceHistoryTrigger): TraceReportRequest {
   const settings = useTraceRecheckConfig().traceRecheck.value;
@@ -88,13 +124,17 @@ async function runComparison(trigger: TraceHistoryTrigger): Promise<ComparisonOu
     const started = await traceBegin();
     const port = (await proxyEndpoint())?.[0]?.port;
     if (port === undefined) throw new Error("网关对外端口未就绪，无法发送探测请求");
-    await traceProbe({
+    const probe = await traceProbe({
       port,
       model: model.value,
       apiKey: apiKey.value,
       headerName: started.header_name,
       headerValue: started.header_value,
     });
+    if (probe.status < 200 || probe.status >= 300) {
+      const reason = upstreamReason(probe.bodyExcerpt) ?? statusReason(probe.status);
+      throw new Error(`探测请求失败（HTTP ${probe.status}）：${reason}`);
+    }
     progressStage.value = "collectingEvidence";
     setTraceProgressListener((stage) => {
       if (

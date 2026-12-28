@@ -412,9 +412,14 @@ export interface TraceProbeRequest {
   headerValue: string;
 }
 
-/** 由业务层发出一次最小推理探测请求；返回响应状态码。 */
-export async function traceProbe(request: TraceProbeRequest): Promise<{ status: number }> {
-  return invoke<{ status: number }>("trace_probe", { request });
+export interface TraceProbeOutcome {
+  status: number;
+  bodyExcerpt: string;
+}
+
+/** 由业务层发出一次最小推理探测请求；返回响应状态码与脱敏响应体摘要。 */
+export async function traceProbe(request: TraceProbeRequest): Promise<TraceProbeOutcome> {
+  return invoke<TraceProbeOutcome>("trace_probe", { request });
 }
 
 export interface TraceReportRequest {

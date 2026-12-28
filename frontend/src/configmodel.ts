@@ -319,8 +319,7 @@ function parseEntry(
     const raw = readDom().trim();
     const prefix = schemePrefix(raw);
     tls = prefix === "https" ? true : prefix === "http" ? false : ohttpObj["tls"] === true;
-    const boxed =
-      prefix !== null || raw === "" ? raw : tls ? `https://${raw}` : `http://${raw}`;
+    const boxed = prefix !== null || raw === "" ? raw : tls ? `https://${raw}` : `http://${raw}`;
     const writeDom = (o: unknown): void => {
       if (o && typeof o === "object") (o as Record<string, unknown>).domain = boxed;
     };

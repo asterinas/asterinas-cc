@@ -75,10 +75,12 @@ pub(crate) struct TraceProbeRequest {
     pub header_value: String,
 }
 
-/// 探针请求的响应状态。
+/// 探针请求的响应状态与脱敏响应体摘要。
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TraceProbeOutcome {
     pub status: u16,
+    pub body_excerpt: String,
 }
 
 /// 由业务层发出一次最小推理探测请求，并附带探测请求头。
@@ -86,14 +88,17 @@ pub(crate) struct TraceProbeOutcome {
 /// 请求必须能通过业务校验，否则链路不会被完整遍历；本命令不判断业务语义。
 #[tauri::command]
 pub(crate) async fn trace_probe(request: TraceProbeRequest) -> Result<TraceProbeOutcome, String> {
-    let status = confidential_inference_chat::send_probe_request(
+    let outcome = confidential_inference_chat::send_probe_request(
         request.port,
         &request.model,
         &request.api_key,
         &[(request.header_name.as_str(), request.header_value.as_str())],
     )
     .await?;
-    Ok(TraceProbeOutcome { status })
+    Ok(TraceProbeOutcome {
+        status: outcome.status,
+        body_excerpt: outcome.body_excerpt,
+    })
 }
 
 /// 生成新的探测标识。
@@ -453,6 +458,11 @@ fn run_report_with_progress(
         .with_tls(tls);
     send_progress(on_progress, "collectingEvidence");
     let ears = client.collect(&request.nonce, &options)?;
+    if ears.is_empty() {
+        return Err(trace_recheck::Error::InvalidResponse(
+            "未采集到任何证明记录".to_string(),
+        ));
+    }
 
     // 先取原文再解析：原文是事后复核的依据，解析结果只是本次对比的输入。
     send_progress(on_progress, "loadingReferences");
@@ -708,6 +718,27 @@ mod tests {
         base_url
     }
 
+    /// 一个只回应空证明记录列表的假 InfraVS。
+    fn serve_empty_infravs() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base_url = format!("http://{}", listener.local_addr().expect("addr"));
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buffer = [0_u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let body = r#"{"data":[],"meta":{"total":0}}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        base_url
+    }
+
     fn ear_for(claim_hex: &str) -> serde_json::Value {
         serde_json::json!({
             "eat_nonce": {"value": "AAAA"},
@@ -908,6 +939,25 @@ mod tests {
         assert_eq!(rows[0].trigger, "manual");
         assert_eq!(rows[0].observed_hops, 1);
         assert!(rows[0].finished_at_epoch_ms >= rows[0].started_at_epoch_ms);
+    }
+
+    #[test]
+    fn empty_proof_records_fail_without_storing_history() {
+        let bundle = TempPath(reference_bundle(1));
+        let dir = TempDir::new("empty-records");
+        let mut request = request("bundle");
+        request.infravs_url = serve_empty_infravs();
+        request.bundle_path = bundle.as_ref().to_string_lossy().to_string();
+        request.expected_hops = Some(1);
+        request.poll_timeout_seconds = 1;
+        request.poll_interval_ms = 10;
+
+        let error = run_and_store(dir.path(), request, now_epoch_ms()).expect_err("empty records");
+        assert!(
+            error.contains("未采集到任何证明记录"),
+            "应说明未采集到证明记录：{error}"
+        );
+        assert!(history_summaries(&dir).is_empty(), "空记录不得写库");
     }
 
     #[test]

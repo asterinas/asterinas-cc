@@ -447,10 +447,20 @@ where
     .await
 }
 
+/// 探针响应：状态码与脱敏后的响应体摘要。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeOutcome {
+    pub status: u16,
+    pub body_excerpt: String,
+}
+
+/// 探针响应体摘要上限；避免异常大响应阻塞或占用内存。
+const PROBE_BODY_LIMIT: usize = 4 * 1024;
+
 /// 发送一次最小推理探测请求，并附带额外请求头。
 ///
 /// 仅用于按请求的远程证明探针：单轮、非流式、最小输出。请求必须携带业务凭据，
-/// 否则无法通过业务校验，链路不会被完整遍历。返回响应的状态码。
+/// 否则无法通过业务校验，链路不会被完整遍历。返回响应状态码与脱敏后的响应体摘要。
 ///
 /// # Errors
 ///
@@ -460,7 +470,7 @@ pub async fn send_probe_request(
     model: &str,
     api_key: &str,
     extra_headers: &[(&str, &str)],
-) -> Result<u16, String> {
+) -> Result<ProbeOutcome, String> {
     let body = serde_json::json!({
         "model": model,
         "messages": [{ "role": "user", "content": "ping" }],
@@ -489,26 +499,122 @@ pub async fn send_probe_request(
         .await
         .map_err(|e| connect_error(&request, format!("发送请求失败: {e}"), None))?;
 
-    let mut buf = vec![0u8; 4096];
-    let mut head = String::new();
-    loop {
-        let read_bytes = tokio::time::timeout(Duration::from_secs(30), read.read(&mut buf))
-            .await
-            .map_err(|_| connect_error(&request, "读取响应超时".to_string(), None))?
-            .map_err(|e| connect_error(&request, format!("读取响应失败: {e}"), None))?;
+    let mut raw: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 4096];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+
+    let head_end = loop {
+        if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(connect_error(&request, "读取响应超时".to_string(), None));
+        }
+        let read_bytes = match tokio::time::timeout(remaining, read.read(&mut buf)).await {
+            Err(_) => return Err(connect_error(&request, "读取响应超时".to_string(), None)),
+            Ok(Err(e)) => {
+                return Err(connect_error(&request, format!("读取响应失败: {e}"), None));
+            }
+            Ok(Ok(n)) => n,
+        };
         if read_bytes == 0 {
-            break;
+            return Err(connect_error(
+                &request,
+                "响应缺少头结束符".to_string(),
+                (!raw.is_empty()).then_some(raw.as_slice()),
+            ));
         }
-        head.push_str(&String::from_utf8_lossy(&buf[..read_bytes]));
-        if head.contains("\r\n\r\n") {
-            break;
+        raw.extend_from_slice(&buf[..read_bytes]);
+        if raw.len() > 64 * 1024 {
+            return Err(connect_error(&request, "响应头过大".to_string(), None));
         }
-    }
-    head.lines()
+    };
+
+    let head_text = String::from_utf8_lossy(&raw[..head_end]).into_owned();
+    let status = head_text
+        .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| connect_error(&request, "响应缺少状态行".to_string(), None))
+        .ok_or_else(|| connect_error(&request, "响应缺少状态行".to_string(), None))?;
+    let chunked = resp_is_chunked(&head_text);
+    let content_length = resp_header_value(&head_text, "content-length")
+        .and_then(|value| value.parse::<usize>().ok());
+
+    let mut dechunk = IncrementalDechunker::new();
+    let mut decoded_body: Vec<u8> = Vec::new();
+    let mut raw_body_len = raw.len() - (head_end + 4);
+    append_probe_body(
+        &raw[head_end + 4..],
+        chunked,
+        &mut dechunk,
+        &mut decoded_body,
+    );
+
+    loop {
+        let enough = decoded_body.len() >= PROBE_BODY_LIMIT
+            || content_length.is_some_and(|len| raw_body_len >= len)
+            || (chunked && dechunk.finished);
+        if enough {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(connect_error(&request, "读取响应超时".to_string(), None));
+        }
+        let read_bytes = match tokio::time::timeout(remaining, read.read(&mut buf)).await {
+            Err(_) => return Err(connect_error(&request, "读取响应超时".to_string(), None)),
+            Ok(Err(e)) => {
+                return Err(connect_error(&request, format!("读取响应失败: {e}"), None));
+            }
+            Ok(Ok(0)) => break,
+            Ok(Ok(n)) => n,
+        };
+        raw_body_len += read_bytes;
+        append_probe_body(&buf[..read_bytes], chunked, &mut dechunk, &mut decoded_body);
+    }
+
+    let body_text = String::from_utf8_lossy(&decoded_body);
+    let redacted = if api_key.is_empty() {
+        body_text.into_owned()
+    } else {
+        body_text.replace(api_key, "***")
+    };
+    let body_excerpt = truncate_utf8_bytes(&redacted, PROBE_BODY_LIMIT).to_string();
+    Ok(ProbeOutcome {
+        status,
+        body_excerpt,
+    })
+}
+
+/// 把探针响应体字节追加到解码结果；chunked 帧异常时保留原始字节。
+fn append_probe_body(
+    bytes: &[u8],
+    chunked: bool,
+    dechunk: &mut IncrementalDechunker,
+    decoded_body: &mut Vec<u8>,
+) {
+    if chunked {
+        match dechunk.feed(bytes) {
+            Ok(feed) => decoded_body.extend_from_slice(&feed.data),
+            Err(_) => decoded_body.extend_from_slice(bytes),
+        }
+    } else {
+        decoded_body.extend_from_slice(bytes);
+    }
+}
+
+/// 按 UTF-8 字符边界截断到最大字节数。
+fn truncate_utf8_bytes(value: &str, max_bytes: usize) -> &str {
+    if value.len() <= max_bytes {
+        return value;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !value.is_char_boundary(end) {
+        end -= 1;
+    }
+    &value[..end]
 }
 
 fn build_request_body(
@@ -1748,7 +1854,7 @@ mod tests {
         });
 
         let nonce = "ab".repeat(32);
-        let status = send_probe_request(
+        let outcome = send_probe_request(
             port,
             "gpt-x",
             "business-key",
@@ -1756,7 +1862,8 @@ mod tests {
         )
         .await
         .expect("probe");
-        assert_eq!(status, 200);
+        assert_eq!(outcome.status, 200);
+        assert_eq!(outcome.body_excerpt, "{}");
 
         let request = String::from_utf8_lossy(&seen.lock().unwrap()).to_ascii_lowercase();
         assert!(
@@ -1765,6 +1872,58 @@ mod tests {
         );
         // 业务凭据仍随请求发出，探针才会被业务链路接受。
         assert!(request.contains("authorization: bearer business-key"));
+    }
+
+    #[tokio::test]
+    async fn probe_truncates_large_response_body() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            read_request_safely(&mut s).await;
+            let body = "x".repeat(PROBE_BODY_LIMIT + 1024);
+            let resp = format!(
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        });
+
+        let outcome = send_probe_request(port, "m", "business-key", &[])
+            .await
+            .expect("probe");
+        assert_eq!(outcome.status, 500);
+        assert_eq!(outcome.body_excerpt.len(), PROBE_BODY_LIMIT);
+    }
+
+    #[tokio::test]
+    async fn probe_redacts_api_key_from_response_body() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            read_request_safely(&mut s).await;
+            let body = r#"{"error":{"message":"invalid credential business-key"}}"#;
+            let resp = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            s.write_all(resp.as_bytes()).await.unwrap();
+            s.flush().await.unwrap();
+        });
+
+        let outcome = send_probe_request(port, "m", "business-key", &[])
+            .await
+            .expect("probe");
+        assert_eq!(outcome.status, 401);
+        assert!(!outcome.body_excerpt.contains("business-key"));
+        assert!(
+            outcome.body_excerpt.contains("***"),
+            "{}",
+            outcome.body_excerpt
+        );
     }
 
     #[test]

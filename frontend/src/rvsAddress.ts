@@ -24,12 +24,14 @@ function isValidHostname(hostname: string): boolean {
   const normalized = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
   if (normalized === "") return false;
   if (normalized.length > 253) return false;
-  return normalized.split(".").every(
-    (label) =>
-      label.length > 0 &&
-      label.length <= 63 &&
-      /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
-  );
+  return normalized
+    .split(".")
+    .every(
+      (label) =>
+        label.length > 0 &&
+        label.length <= 63 &&
+        /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(label),
+    );
 }
 
 /**
@@ -39,7 +41,11 @@ function isValidHostname(hostname: string): boolean {
  */
 export function validateServiceUrl(url: string): boolean {
   if (url.trim() === "") return true;
-  if (/[\s\u0000-\u001f\u007f]/.test(url)) return false;
+  if (/\s/.test(url)) return false;
+  for (const char of url) {
+    const code = char.charCodeAt(0);
+    if (code <= 0x1f || code === 0x7f) return false;
+  }
 
   let parsed: URL;
   try {
@@ -103,10 +109,7 @@ export function splitRvsUrl(url: string): RvsAddressParts {
 
   return {
     host: `${parsed.protocol}//${parsed.hostname}`,
-    port:
-      parsed.port === ""
-        ? explicitPortFromAuthority(trimmed)
-        : Number(parsed.port),
+    port: parsed.port === "" ? explicitPortFromAuthority(trimmed) : Number(parsed.port),
     hasPath: false,
   };
 }

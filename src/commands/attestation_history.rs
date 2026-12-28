@@ -703,11 +703,8 @@ mod tests {
         let db = TempDatabase::new("delete-referenced");
         let mut conn = db.open();
 
-        let original = insert_report(
-            &mut conn,
-            &record(1_000, vec![document("doc-a", 1, 0xaa)]),
-        )
-        .expect("insert original");
+        let original = insert_report(&mut conn, &record(1_000, vec![document("doc-a", 1, 0xaa)]))
+            .expect("insert original");
         let mut derived = record(2_000, vec![document("doc-b", 1, 0xbb)]);
         derived.derived_from = Some(original);
         let derived_id = insert_report(&mut conn, &derived).expect("insert derived");

@@ -494,10 +494,7 @@ async function replayHistory() {
   detailActionError.value = undefined;
   try {
     const result = await traceHistoryReplay(detail.id);
-    detailActionNotice.value = detailSuccessNotice(
-      "已重放存档证据，新记录已加入历史",
-      result,
-    );
+    detailActionNotice.value = detailSuccessNotice("已重放存档证据，新记录已加入历史", result);
     historyNotice.value = "已重放存档证据，新记录已加入历史";
     await loadHistory(0);
   } catch (error) {
@@ -523,10 +520,7 @@ async function recheckHistory() {
       tenantId: DEFAULT_TENANT_ID,
       acceptAnyCert: true,
     });
-    detailActionNotice.value = detailSuccessNotice(
-      "已用当前基线复核，新记录已加入历史",
-      result,
-    );
+    detailActionNotice.value = detailSuccessNotice("已用当前基线复核，新记录已加入历史", result);
     historyNotice.value = "已用当前基线复核，新记录已加入历史";
     if (result?.references?.mode === "rvs") {
       setRvsBaseline(result.references.corims);
@@ -1104,11 +1098,7 @@ onBeforeUnmount(() => {
             >用当前基线复核</a-button
           >
         </div>
-        <p
-          v-if="detailActionNotice"
-          class="result-note"
-          data-test="detail-action-notice"
-        >
+        <p v-if="detailActionNotice" class="result-note" data-test="detail-action-notice">
           {{ detailActionNotice }}
         </p>
         <p v-if="detailActionError" class="run-error" data-test="detail-action-error">

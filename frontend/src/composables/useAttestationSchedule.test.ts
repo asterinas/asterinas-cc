@@ -86,7 +86,7 @@ describe("定期对比调度器", () => {
       header_name: "x-tng-trace-nonce",
       header_value: "ab".repeat(32),
     });
-    api.traceProbe.mockResolvedValue({ status: 200 });
+    api.traceProbe.mockResolvedValue({ status: 200, bodyExcerpt: "" });
     api.traceReport.mockResolvedValue(report);
     api.traceHistoryLatest.mockResolvedValue(summary);
     api.traceHistoryLatestScheduled.mockResolvedValue(null);
@@ -167,6 +167,53 @@ describe("定期对比调度器", () => {
 
     expect(api.traceReport).not.toHaveBeenCalled();
     expect(schedule.lastSkipReason.value).toBe("网关未运行");
+  });
+
+  it("探针返回非 2xx 时中止对比并展示状态码与上游原因", async () => {
+    api.traceProbe.mockResolvedValue({
+      status: 402,
+      bodyExcerpt: JSON.stringify({ error: { message: "Insufficient balance" } }),
+    });
+    const schedule = useAttestationSchedule();
+    schedule.apply(settings({ intervalMinutes: 30 }));
+    schedule.start();
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+    expect(api.traceReport).not.toHaveBeenCalled();
+    expect(api.traceHistoryLatest).not.toHaveBeenCalled();
+    expect(schedule.lastError.value).toContain("HTTP 402");
+    expect(schedule.lastError.value).toContain("Insufficient balance");
+    expect(schedule.lastOutcome.value).toBeUndefined();
+    expect(schedule.nextDueAt.value).toBe(new Date(2026, 11, 14, 9, 0).getTime());
+  });
+
+  it("探针返回 401 且无摘要时展示状态码兜底原因", async () => {
+    api.traceProbe.mockResolvedValue({ status: 401, bodyExcerpt: "" });
+    const schedule = useAttestationSchedule();
+    schedule.apply(settings({ intervalMinutes: 30 }));
+    schedule.start();
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+    expect(api.traceReport).not.toHaveBeenCalled();
+    expect(schedule.lastError.value).toContain("HTTP 401");
+    expect(schedule.lastError.value).toContain("凭据无效");
+  });
+
+  it("定时对比遇到零证明记录时展示原因且不新增历史", async () => {
+    api.traceReport.mockRejectedValue("invalid response: 未采集到任何证明记录");
+    const schedule = useAttestationSchedule();
+    schedule.apply(settings({ intervalMinutes: 30 }));
+    schedule.start();
+
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+    expect(api.traceReport).toHaveBeenCalledTimes(1);
+    expect(api.traceHistoryLatest).not.toHaveBeenCalled();
+    expect(schedule.lastError.value).toContain("未采集到任何证明记录");
+    expect(schedule.lastOutcome.value).toBeUndefined();
+    expect(schedule.nextDueAt.value).toBe(new Date(2026, 11, 14, 9, 0).getTime());
   });
 
   it("已有对比在跑时跳过本次并顺延", async () => {

@@ -149,7 +149,7 @@ async function mountView() {
     header_name: "x-tng-trace-nonce",
     header_value: "ab".repeat(32),
   });
-  api.traceProbe.mockResolvedValue({ status: 200 });
+  api.traceProbe.mockResolvedValue({ status: 200, bodyExcerpt: "" });
   api.traceReport.mockResolvedValue(report());
   const view = mount(RemoteAttestationReportView, { global });
   await flushPromises();
@@ -305,11 +305,62 @@ describe("远程证明报告", () => {
     expect(view.get("[data-test=run-error]").text()).toContain("推理请求被拒绝：401");
     expect(view.text()).not.toContain("对比通过");
 
-    api.traceProbe.mockResolvedValue({ status: 200 });
+    api.traceProbe.mockResolvedValue({ status: 200, bodyExcerpt: "" });
     await view.get("[data-test=retry-run]").trigger("click");
     await flushPromises();
     expect(view.find("[data-test=run-error]").exists()).toBe(false);
     expect(view.get("[data-test=headline]").text()).toBe("对比通过");
+    view.unmount();
+  });
+
+  it("探针返回非 2xx 时展示状态码与上游原因且不写历史", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    api.traceHistoryLatest.mockClear();
+    api.traceProbe.mockResolvedValue({
+      status: 402,
+      bodyExcerpt: JSON.stringify({ error: { message: "余额不足" } }),
+    });
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    const error = view.get("[data-test=run-error]").text();
+    expect(error).toContain("HTTP 402");
+    expect(error).toContain("余额不足");
+    expect(api.traceReport).not.toHaveBeenCalled();
+    expect(api.traceHistoryLatest).not.toHaveBeenCalled();
+    expect(view.text()).not.toContain("对比通过");
+    expect(view.find("[data-test=retry-run]").exists()).toBe(true);
+    view.unmount();
+  });
+
+  it("探针返回 401 且无摘要时展示状态码兜底原因", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    api.traceHistoryLatest.mockClear();
+    api.traceProbe.mockResolvedValue({ status: 401, bodyExcerpt: "" });
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    const error = view.get("[data-test=run-error]").text();
+    expect(error).toContain("HTTP 401");
+    expect(error).toContain("凭据无效");
+    expect(api.traceReport).not.toHaveBeenCalled();
+    expect(api.traceHistoryLatest).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("探针成功但零证明记录时展示原因且不落库", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    api.traceHistoryLatest.mockClear();
+    api.traceReport.mockRejectedValue("invalid response: 未采集到任何证明记录");
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    expect(view.get("[data-test=run-error]").text()).toContain("未采集到任何证明记录");
+    expect(api.traceHistoryLatest).not.toHaveBeenCalled();
+    expect(view.text()).not.toContain("对比通过");
     view.unmount();
   });
 
