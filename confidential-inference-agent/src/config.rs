@@ -19,10 +19,9 @@ use rpi_harness::types::{
     AgentHarnessOptions, AgentHarnessResources, AgentHarnessStreamOptions, CompactionSettings,
     DrivingMode, HarnessTool, HarnessToolExecution, RetryPolicy,
 };
-use rpi_tools::{
-    ExecutionToolContext, OsExecutionEnv, create_find_tool, create_grep_tool, create_ls_tool,
-    create_read_tool,
-};
+use rpi_tools::{ExecutionToolContext, OsExecutionEnv, create_read_tool};
+
+use crate::tools::{create_find_tool, create_grep_tool, create_ls_tool};
 
 use crate::{AgentEffort, AgentMessage, AgentRole, AgentToolCall, AgentToolCallFunction};
 
@@ -72,7 +71,7 @@ pub fn thinking_level_map_for(effort: Option<AgentEffort>) -> ThinkingLevelMap {
         return thinking_level_map();
     }
     let mut map = thinking_level_map();
-    map.insert(ThinkingLevel::Off, None);
+    map.remove(&ThinkingLevel::Off);
     map
 }
 
@@ -199,6 +198,7 @@ pub fn build_options(
         drive: DrivingMode::default(),
         session,
         allow_existing_session: false,
+        require_native_durable: false,
         models: vec![provider],
         to_provider_messages: None,
         entry_projectors: BTreeMap::new(),
@@ -229,6 +229,7 @@ pub fn to_rpi_message(
     api: Api,
     provider: &str,
     model: &str,
+    tool_name: Option<&str>,
 ) -> rpi_agent::AgentMessage {
     use rpi_agent::AgentMessage as RpiMessage;
     use rpi_ai::types::{Content, StopReason, ToolResultRole, UserContent, UserMessage};
@@ -271,7 +272,7 @@ pub fn to_rpi_message(
             let result = rpi_ai::types::ToolResultMessage {
                 role: ToolResultRole,
                 tool_call_id: message.tool_call_id.clone().unwrap_or_default(),
-                tool_name: String::new(),
+                tool_name: tool_name.unwrap_or_default().to_string(),
                 content: vec![Content::text(message.content.clone())],
                 details: None,
                 usage: None,

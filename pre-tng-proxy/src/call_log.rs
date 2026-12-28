@@ -1,5 +1,5 @@
 //! Client-local call metadata persistence with a single background writer.
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -722,7 +722,7 @@ impl CallLog {
                 {
                     let delay = match clean_expired_calls(&conn, days) {
                         Ok(count) if count == CLEANUP_BATCH => Duration::from_secs(1),
-                        Ok(_) => delay_until_next_local_hour(&Zoned::now()),
+                        Ok(_) => delay_until_next_local_hour(&ZonedDateTime::now()),
                         Err(_) => {
                             thread_counters.failures.fetch_add(1, Ordering::Relaxed);
                             Duration::from_secs(60)
@@ -1042,11 +1042,14 @@ impl CallLog {
         } else {
             format!(" WHERE {}", predicates.join(" AND "))
         };
-        let (window_total, window_success, window_failure) = conn.query_row(
+        let (window_total, window_success, window_failure): (i64, i64, i64) = conn.query_row(
             &format!("SELECT COUNT(*), COUNT(CASE WHEN status='success' THEN 1 END), COUNT(CASE WHEN status='failure' OR (status='interrupted' AND COALESCE(error_code,'')!='process_stopped') THEN 1 END) FROM calls{window_clause}"),
             params_from_iter(values.iter()),
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).map_err(|e| e.to_string())?;
+        let window_total = u64::try_from(window_total).unwrap_or_default();
+        let window_success = u64::try_from(window_success).unwrap_or_default();
+        let window_failure = u64::try_from(window_failure).unwrap_or_default();
         if let Some(v) = filter.list_model.as_deref().filter(|v| !v.is_empty()) {
             predicates.push("instr(coalesce(model,''), ?) > 0");
             values.push(v.to_owned().into());
@@ -1073,13 +1076,14 @@ impl CallLog {
         } else {
             format!(" WHERE {}", predicates.join(" AND "))
         };
-        let total = conn
+        let total: i64 = conn
             .query_row(
                 &format!("SELECT COUNT(*) FROM calls{clause}"),
                 params_from_iter(values.iter()),
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())?;
+        let total = u64::try_from(total).unwrap_or_default();
         values.push(i64::from(filter.limit.unwrap_or(20).clamp(1, 100)).into());
         values.push(i64::from(filter.offset.unwrap_or(0)).into());
         let sql = format!(
@@ -1254,9 +1258,9 @@ pub fn validate_retention_days(days: u32) -> Result<(), String> {
     Ok(())
 }
 
-fn delay_until_next_local_hour(now: &Zoned) -> Duration {
+fn delay_until_next_local_hour(now: &ZonedDateTime) -> Duration {
     let hour = Duration::from_secs(3600);
-    let elapsed_in_hour = |local: &Zoned| {
+    let elapsed_in_hour = |local: &ZonedDateTime| {
         Duration::new(
             local.minute() as u64 * 60 + local.second() as u64,
             local.subsec_nanosecond() as u32,
@@ -1271,7 +1275,7 @@ fn delay_until_next_local_hour(now: &Zoned) -> Duration {
         if until_transition > delay {
             break;
         }
-        let elapsed = elapsed_in_hour(&timestamp.to_zoned(zone.clone()));
+        let elapsed = elapsed_in_hour(&timestamp.to_zoned_datetime(zone.clone()));
         if elapsed.is_zero() {
             return until_transition;
         }

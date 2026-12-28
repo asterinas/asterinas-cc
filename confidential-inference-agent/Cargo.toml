@@ -6,10 +6,15 @@ rust-version.workspace = true
 description = "密态推理客户端 Agent 模式：基于 rpi 的单次多轮工具调用运行器"
 
 [dependencies]
-rpi-ai = { version = "0.11.0", features = ["providers"] }
-rpi-agent = "0.11.0"
-rpi-tools = "0.11.0"
-rpi-harness = "0.11.0"
+rpi-ai = { version = "1.5", features = ["providers"] }
+rpi-agent = "1.5"
+rpi-tools = "1.5"
+rpi-harness = "1.5"
+async-trait = "0.1"
+globset = "0.4"
+regex = "1"
+schemars = { version = "1", features = ["preserve_order"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

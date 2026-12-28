@@ -720,7 +720,7 @@ mod tests {
     fn managed_ca_fixture() -> (tempfile::TempDir, String, String) {
         let profile = tempfile::tempdir().unwrap();
         let bytes = b"managed-entry-ca";
-        let id = format!("{:x}", Sha256::digest(bytes));
+        let id = hex::encode(Sha256::digest(bytes));
         let directory = profile.path().join("entry-cas");
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join(format!("{id}.pem"));

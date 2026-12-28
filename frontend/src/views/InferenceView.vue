@@ -397,7 +397,10 @@ function scheduleScrollToBottom(): void {
 
 /** 气泡内是否已出现可见文本（reasoning 或 content）。 */
 function hasVisibleOutput(turn: AssistantChatMessage): boolean {
-  return turn.timeline.some((entry) => entry.kind === "reasoning" || entry.kind === "content");
+  return turn.timeline.some(
+    (entry) =>
+      (entry.kind === "reasoning" || entry.kind === "content") && entry.text.trim().length > 0,
+  );
 }
 
 function hasContentEntry(turn: AssistantChatMessage): boolean {
@@ -447,7 +450,12 @@ function applyEvent(id: string, event: InferenceEvent): void {
     case "turnStart":
       break;
     case "reasoningDelta":
-      if (event.text.length > 0) appendTextTail(turn, "reasoning", event.text);
+      if (event.text.length > 0) {
+        const tail = turn.timeline[turn.timeline.length - 1];
+        if (event.text.trim().length > 0 || tail?.kind === "reasoning") {
+          appendTextTail(turn, "reasoning", event.text);
+        }
+      }
       break;
     case "contentDelta":
       if (event.text.length > 0) appendTextTail(turn, "content", event.text);
@@ -820,13 +828,15 @@ function assistantBubbleClass(status: RunStatus): string {
                         v-for="(entry, entryIndex) in chatMessage.timeline"
                         :key="`${chatMessage.id}-${entryIndex}`"
                       >
-                        <section v-if="entry.kind === 'reasoning'" class="reasoning-block">
+                        <section
+                          v-if="entry.kind === 'reasoning' && entry.text.trim().length > 0"
+                          class="reasoning-block"
+                        >
                           <span class="section-label">思考过程</span>
-                          <p class="reasoning-text">{{ entry.text }}</p>
+                          <p class="reasoning-text">{{ entry.text.trim() }}</p>
                         </section>
                         <section v-else-if="entry.kind === 'content'" class="assistant-content">
-                          <span class="section-label">最终回答</span>
-                          <p class="response-text">{{ entry.text }}</p>
+                          <p class="response-text">{{ entry.text.trim() }}</p>
                         </section>
                         <section
                           v-else-if="entry.kind === 'tool'"
@@ -843,7 +853,7 @@ function assistantBubbleClass(status: RunStatus): string {
                           <p v-if="entry.summary" class="tool-step-summary">{{ entry.summary }}</p>
                         </section>
                         <a-alert
-                          v-else
+                          v-else-if="entry.kind === 'notice'"
                           class="tool-notice"
                           type="warning"
                           show-icon
@@ -859,8 +869,7 @@ function assistantBubbleClass(status: RunStatus): string {
                       >
 
                       <section v-if="showEmptyAnswer(chatMessage)" class="assistant-content">
-                        <span class="section-label">最终回答</span>
-                        <p class="empty-assistant-text">尚未返回最终回答</p>
+                        <p class="empty-assistant-text">尚未返回回答</p>
                       </section>
 
                       <pre

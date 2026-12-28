@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { reactive } from "vue";
 import { mount } from "@vue/test-utils";
 import { Form, Input, InputGroup, InputNumber } from "ant-design-vue";
 import FieldRenderer from "./FieldRenderer.vue";
@@ -16,7 +17,7 @@ const globalComponents = {
 
 function mountField(spec: FieldSpec, fields: Record<string, unknown>) {
   return mount(FieldRenderer, {
-    props: { spec, fields },
+    props: { spec, fields: reactive(fields) },
     global: globalComponents,
   });
 }

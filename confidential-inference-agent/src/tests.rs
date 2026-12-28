@@ -65,12 +65,9 @@ fn thinking_level_map_pins_all_seven_levels_and_default_omission() {
     assert_eq!(config::reasoning_effort_for(AgentEffort::Xhigh), "xhigh");
     assert_eq!(config::reasoning_effort_for(AgentEffort::Max), "max");
 
-    // 默认（不传）映射让 Off 返回 None，从而由 provider 省略字段；显式 none 仍发送 "none"。
+    // 默认（不传）映射让 Off 不参与显式映射，从而由 provider 省略字段；显式 none 仍发送 "none"。
     let default_map = config::thinking_level_map_for(None);
-    assert_eq!(
-        default_map.get(&rpi_ai::types::ThinkingLevel::Off),
-        Some(&None)
-    );
+    assert!(!default_map.contains_key(&rpi_ai::types::ThinkingLevel::Off));
     let explicit_map = config::thinking_level_map_for(Some(AgentEffort::None));
     assert_eq!(
         explicit_map.get(&rpi_ai::types::ThinkingLevel::Off),
@@ -134,20 +131,22 @@ fn maps_agent_events_to_unified_inference_events() {
     emitter.handle(AgentEvent::AgentStart);
     emitter.handle(AgentEvent::TurnStart);
     emitter.handle(AgentEvent::MessageUpdate {
+        message_id: None,
         message: partial(),
-        assistant_message_event: AssistantMessageEvent::ThinkingDelta {
+        assistant_message_event: Box::new(AssistantMessageEvent::ThinkingDelta {
             content_index: 0,
             delta: "思考中".to_string(),
             partial: partial(),
-        },
+        }),
     });
     emitter.handle(AgentEvent::MessageUpdate {
+        message_id: None,
         message: partial(),
-        assistant_message_event: AssistantMessageEvent::TextDelta {
+        assistant_message_event: Box::new(AssistantMessageEvent::TextDelta {
             content_index: 1,
             delta: "回答".to_string(),
             partial: partial(),
-        },
+        }),
     });
     emitter.handle(AgentEvent::ToolExecutionStart {
         tool_call_id: "call_1".to_string(),
@@ -225,6 +224,7 @@ fn rpi_user_message(text: &str) -> RpiMessage {
         rpi_ai::types::Api::OpenaiCompletions,
         "faux",
         "faux",
+        None,
     )
 }
 

@@ -830,6 +830,7 @@ describe("InferenceView", () => {
     await flushPromises();
     await nextTick();
     expect(wrapper.find(".response-text").text()).toBe("这是开头");
+    expect(wrapper.findAll(".section-label").map((label) => label.text())).toEqual(["思考过程"]);
 
     capture.resolveChat();
     await flushPromises();
@@ -873,6 +874,55 @@ describe("InferenceView", () => {
     await nextTick();
     expect(wrapper.find(".decrypting-indicator").exists()).toBe(false);
     expect(wrapper.find(".response-text").text()).toBe("Agent 输出");
+    capture.resolveAgent({ stopped: false, messages: [] });
+    await flushPromises();
+  });
+
+  it("hides whitespace-only reasoning deltas until real reasoning arrives", async () => {
+    useSynchronousAnimationFrame();
+    const capture = mockAgentRunOnce();
+    const wrapper = await mountAndLoadModels(["agent-blank-reasoning"]);
+    await switchToAgentMode();
+    await sendDraft(wrapper, "空白思考");
+
+    capture.emit({ kind: "turnStart", turn: 1 });
+    capture.emit({ kind: "reasoningDelta", text: "\n" });
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.find(".reasoning-block").exists()).toBe(false);
+    expect(wrapper.get(".decrypting-indicator").text()).toBe("▶解密中");
+
+    capture.emit({ kind: "reasoningDelta", text: "\n真实思考\n" });
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.find(".reasoning-block").exists()).toBe(true);
+    expect(wrapper.find(".reasoning-text").text()).toBe("真实思考");
+
+    capture.emit({ kind: "contentDelta", text: "\n\n最终回答\n" });
+    await flushPromises();
+    await nextTick();
+    expect(wrapper.find(".response-text").text()).toBe("最终回答");
+    capture.resolveAgent({ stopped: false, messages: [] });
+    await flushPromises();
+  });
+
+  it("does not split adjacent content across whitespace-only reasoning", async () => {
+    useSynchronousAnimationFrame();
+    const capture = mockAgentRunOnce();
+    const wrapper = await mountAndLoadModels(["agent-content-gap"]);
+    await switchToAgentMode();
+    await sendDraft(wrapper, "内容连续性");
+
+    capture.emit({ kind: "contentDelta", text: "这个" });
+    capture.emit({ kind: "reasoningDelta", text: "\n" });
+    capture.emit({ kind: "contentDelta", text: "我做不了" });
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.findAll(".response-text")).toHaveLength(1);
+    expect(wrapper.get(".response-text").text()).toBe("这个我做不了");
     capture.resolveAgent({ stopped: false, messages: [] });
     await flushPromises();
   });

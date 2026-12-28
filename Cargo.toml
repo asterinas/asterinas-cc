@@ -28,7 +28,7 @@ name = "confidential_inference_client_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [dependencies]
-base64 = "0.22"
+base64 = "0.23"
 tauri = { version = "2", features = [] }
 confidential-inference-core = { path = "confidential-inference-core" }
 confidential-inference-chat = { path = "confidential-inference-chat" }
@@ -36,7 +36,7 @@ confidential-inference-agent = { path = "confidential-inference-agent" }
 trace-recheck = { path = "trace-recheck" }
 tauri-plugin-dialog = "2"
 # 证明历史与证据原文的独立 SQLite 库；与调用日志保持同一版本。
-rusqlite = { version = "0.31", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = [
@@ -48,7 +48,7 @@ tokio = { version = "1", features = [
 
 [dev-dependencies]
 ciborium = "0.2"
-coset = "0.3"
+coset = "0.4"
 flate2 = "1"
 tar = "0.4"
 

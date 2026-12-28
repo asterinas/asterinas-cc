@@ -1162,7 +1162,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: var(--text-secondary);
   font-size: 13px;
 }
@@ -1175,7 +1175,7 @@ textarea {
   letter-spacing: 0.3px;
 }
 .reasoning-block {
-  margin-bottom: 12px;
+  margin: 0 0 12px;
   padding: 10px 12px;
   border-left: 3px solid rgba(22, 119, 255, 0.32);
   border-radius: 6px;
@@ -1190,6 +1190,7 @@ textarea {
 }
 .assistant-content {
   min-width: 0;
+  margin-bottom: 12px;
 }
 .response-text {
   margin: 0;
@@ -1234,7 +1235,7 @@ textarea {
 }
 /* Agent 模式工具调用步骤：收在同一个 assistant 气泡里的内嵌时间线片段。 */
 .tool-step {
-  margin: 10px 0;
+  margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid var(--split);
   border-left: 3px solid var(--primary);
@@ -1271,7 +1272,7 @@ textarea {
   word-break: break-all;
 }
 .tool-notice {
-  margin: 10px 0;
+  margin: 0 0 12px;
 }
 .assistant-debug {
   margin-top: 12px;

@@ -75,7 +75,7 @@ pub(crate) fn resolve_entry_ca(app_data: &Path, id: &str) -> Result<PathBuf, Str
 }
 
 fn fingerprint(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn entry_ca_path(app_data: &Path, id: &str) -> PathBuf {

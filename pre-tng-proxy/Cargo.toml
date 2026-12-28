@@ -22,14 +22,14 @@ call-log = [
 getrandom = "0.4"
 # tz-system：本地时区；tzdb-zoneinfo：Unix 的 IANA 数据库；tzdb-bundle-platform：Windows 打包库。
 # 不启用 tzdb-concatenated——它只服务 Android 的 tzdata 读取路径。
-jiff = { version = "0.2", optional = true, default-features = false, features = [
+jiff = { version = "1.1", optional = true, default-features = false, features = [
     "tz-system",
     "tzdb-zoneinfo",
     "tzdb-bundle-platform",
 ] }
 # 模型发现直连 capi origin（`GET /v1/models` 例外分支）。
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-rusqlite = { version = "0.31", optional = true, features = ["bundled"] }
+rusqlite = { version = "0.44", optional = true, features = ["bundled"] }
 # 只被 call-log 的调用记录序列化使用；默认构建不链接。
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = "1"
@@ -49,7 +49,7 @@ tempfile = "3"
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.60", optional = true, features = [
+windows-sys = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_System_Threading",
 ] }

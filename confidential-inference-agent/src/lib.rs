@@ -12,6 +12,7 @@
 
 pub mod config;
 pub mod runner;
+mod tools;
 
 #[cfg(test)]
 mod tests;

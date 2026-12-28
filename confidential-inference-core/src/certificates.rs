@@ -280,7 +280,7 @@ fn is_certificate_id(id: &str) -> bool {
 }
 
 fn fingerprint(pem: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(pem))
+    hex::encode(Sha256::digest(pem))
 }
 
 fn certificate_id(bytes: &[u8]) -> String {

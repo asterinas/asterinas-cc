@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { nextTick } from "vue";
+import { nextTick, reactive } from "vue";
 import {
   Button,
   Form,
@@ -33,7 +33,7 @@ const globalComponents = {
 };
 
 function mountEditor(props: Record<string, unknown> = {}) {
-  const entry = defaultModel().ingress;
+  const entry = reactive(defaultModel().ingress);
   const wrapper = mount(EntryEditor, {
     props: { entry, ...props },
     global: globalComponents,

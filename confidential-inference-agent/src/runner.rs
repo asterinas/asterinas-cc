@@ -1,5 +1,6 @@
 //! 单次 Agent 运行：装配 harness → 灌入既有上下文 → 驱动本轮（含工具循环）→ 导出新增消息。
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -133,7 +134,7 @@ impl InferenceEventEmitter {
             AgentEvent::MessageUpdate {
                 assistant_message_event,
                 ..
-            } => match assistant_message_event {
+            } => match *assistant_message_event {
                 AssistantMessageEvent::ThinkingDelta { delta, .. } if !delta.is_empty() => {
                     self.emit(InferenceEvent::ReasoningDelta { text: delta });
                 }
@@ -144,6 +145,7 @@ impl InferenceEventEmitter {
             },
             AgentEvent::MessageEnd {
                 message: rpi_agent::AgentMessage::Assistant(message),
+                ..
             } => {
                 if message.stop_reason != StopReason::Aborted
                     && let Some(tracking) = &self.tracking
@@ -278,12 +280,24 @@ pub async fn run_agent_turn_tracked(
     );
 
     // 灌入既有上下文（逐条 append，保持原顺序与角色）。
+    let mut tool_names: HashMap<String, String> = HashMap::new();
     for message in &request.context {
+        if message.role == crate::AgentRole::Assistant {
+            for call in message.tool_calls.iter().flatten() {
+                tool_names.insert(call.id.clone(), call.function.name.clone());
+            }
+        }
+        let tool_name = message
+            .tool_call_id
+            .as_deref()
+            .and_then(|id| tool_names.get(id))
+            .map(String::as_str);
         let rpi_message = assembly::to_rpi_message(
             message,
             api.clone(),
             assembly::PROVIDER_ID,
             &config.model_id,
+            tool_name,
         );
         harness
             .append_message(rpi_message)
@@ -324,6 +338,7 @@ pub async fn run_agent_turn_tracked(
         api.clone(),
         assembly::PROVIDER_ID,
         &config.model_id,
+        None,
     );
     let result = harness
         .send_message(

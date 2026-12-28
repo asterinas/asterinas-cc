@@ -13,7 +13,7 @@ fn serve_self_signed() -> String {
     let generated = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()])
         .expect("generate certificate");
     let cert = generated.cert.der().clone();
-    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(generated.key_pair.serialize_der());
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(generated.signing_key.serialize_der());
 
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = rustls::ServerConfig::builder_with_provider(provider)
