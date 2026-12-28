@@ -1,27 +1,16 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount } from "vue";
 import { message } from "ant-design-vue";
-import {
-  ApiOutlined,
-  ExperimentOutlined,
-  ImportOutlined,
-  ExportOutlined,
-} from "@ant-design/icons-vue";
-import { parse } from "../configmodel";
+import { ApiOutlined, ExperimentOutlined } from "@ant-design/icons-vue";
 import {
   pickLogPath,
   exportTngLog,
-  pickImportPath,
-  pickExportPath,
-  importConfig,
-  exportConfig,
   appInfo,
   openDataDirectory,
   getCallLogCleanupSettings,
   saveCallLogCleanupSettings,
   tngBinaryStatus,
   selectTngBinary,
-  removeEntryCa,
   type CallLogCleanupSettings,
   type TngBinaryStatus,
 } from "../tauri";
@@ -242,7 +231,6 @@ const raEnabled = computed<boolean>({
 });
 const activeTab = ref<"form" | "raw">("form");
 const rawEditing = ref(serializeCurrent());
-const rawDraftDirty = ref(false);
 const configLocked = ref(true);
 const exportingLog = ref(false);
 const openingDataDirectory = ref(false);
@@ -323,41 +311,10 @@ const runtimeView = computed(() => {
 
 function syncRaw() {
   rawEditing.value = serializeCurrent();
-  rawDraftDirty.value = false;
 }
 function onTabChange(key: string | number) {
-  if (key === "raw" && !rawDraftDirty.value) syncRaw();
+  if (key === "raw") syncRaw();
   activeTab.value = key as "form" | "raw";
-}
-function onRawInput(value: string) {
-  rawEditing.value = value;
-  rawDraftDirty.value = true;
-}
-function removeManagedEntryCa(id: string) {
-  void Promise.resolve()
-    .then(() => removeEntryCa(id))
-    .catch((error) => console.error("清理入口 CA 文件失败", error));
-}
-
-function cleanupReplacedEntryCa(previousId: string | undefined) {
-  if (!previousId) return;
-  if (model.value.ingress.entryCa?.id === previousId) return;
-  removeManagedEntryCa(previousId);
-}
-
-function applyRaw() {
-  const previousCaId = model.value.ingress.entryCa?.id;
-  const r = parse(rawEditing.value, model.value.rvsUrl);
-  if (r.error) {
-    message.error("JSON 错误，未回填: " + r.error);
-    return;
-  }
-  model.value = r.model!;
-  rawDraftDirty.value = false;
-  cleanupReplacedEntryCa(previousCaId);
-  if (r.warnings?.length)
-    message.warning("已回填（部分条目被丢弃: " + r.warnings.join("; ") + "）");
-  else message.success("已按原始 JSON 回填表单");
 }
 async function onExportLog() {
   exportingLog.value = true;
@@ -372,40 +329,6 @@ async function onExportLog() {
     exportingLog.value = false;
   }
 }
-async function onImport() {
-  if (configLocked.value) return;
-  try {
-    const path = await pickImportPath();
-    if (!path) return;
-    const json = await importConfig(path);
-    const previousCaId = model.value.ingress.entryCa?.id;
-    const r = parse(json, model.value.rvsUrl);
-    if (r.error) {
-      message.error("导入失败: " + r.error);
-      return;
-    }
-    model.value = r.model!;
-    rawDraftDirty.value = false;
-    cleanupReplacedEntryCa(previousCaId);
-    syncRaw();
-    if (r.warnings?.length)
-      message.warning("已导入（部分条目被丢弃: " + r.warnings.join("; ") + "）");
-    else message.success("已导入并回填");
-  } catch (e) {
-    message.error("导入出错: " + String(e));
-  }
-}
-async function onExport() {
-  try {
-    const path = await pickExportPath();
-    if (!path) return;
-    await exportConfig(path, serializeCurrent());
-    message.success("已导出: " + path);
-  } catch (e) {
-    message.error("导出失败: " + String(e));
-  }
-}
-
 watch(
   () => model.value,
   () => {
@@ -642,28 +565,14 @@ watch(
             <EntryEditor :entry="model.ingress" :disabled="configLocked" />
           </a-tab-pane>
           <a-tab-pane key="raw" tab="原始 JSON" force-render>
-            <a-space style="margin-bottom: 8px">
-              <a-button :disabled="configLocked" @click="onImport"
-                ><ImportOutlined /> 导入 JSON</a-button
-              >
-              <a-button @click="onExport"><ExportOutlined /> 导出 JSON</a-button>
-              <a-button type="primary" :disabled="configLocked" @click="applyRaw"
-                >应用回填表单</a-button
-              >
-            </a-space>
-            <div style="color: var(--text-secondary); margin-bottom: 8px" data-test="raw-json-hint">
-              编辑后点“应用回填表单”回填；自定义 verify 字段会被丢弃并重置为默认值，add_egress 与
-              ohttp 会被丢弃并由锁定值替代。导入/导出只涉及 TNG 配置，不含参考值服务地址。
-            </div>
             <a-textarea
               :value="rawEditing"
-              :disabled="configLocked"
+              readonly
               :rows="18"
               class="json-editor"
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
-              @update:value="onRawInput"
             />
           </a-tab-pane>
         </a-tabs>

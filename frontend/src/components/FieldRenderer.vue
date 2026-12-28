@@ -87,11 +87,7 @@ function updateDomainHost(value: string): void {
         :placeholder="REQUIRED_PORT_PLACEHOLDER"
       />
     </a-input-group>
-    <div
-      v-if="hostInvalid"
-      class="subblock-warning field-error-overlay"
-      data-test="out-host-error"
-    >
+    <div v-if="hostInvalid" class="subblock-warning field-error-overlay" data-test="out-host-error">
       远端 IP 须为合法 IPv4 地址（如 10.0.0.1）
     </div>
 

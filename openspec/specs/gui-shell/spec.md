@@ -47,7 +47,7 @@
 #### Scenario: 设置视图不含启停控件
 
 - **WHEN** 用户处于设置视图
-- **THEN** 该视图不显示启动/重启按钮，仅显示配置编辑控件 + 原始 JSON + 导入导出 + 密态推理 API Key 输入框（模型名 `model` 不在“设置”视图配置，已移至“密态推理”视图的请求面板内编辑）
+- **THEN** 该视图不显示启动/重启按钮，仅显示配置编辑控件 + 只读原始 JSON + 密态推理 API Key 输入框（模型名 `model` 不在“设置”视图配置，已移至“密态推理”视图的请求面板内编辑）
 
 #### Scenario: 离开设置时按需自动重启
 
@@ -187,44 +187,29 @@
 - **WHEN** 用户以 `域名` 框输入 `https://<域名>` + 端口配置远端并启动 tng
 - **THEN** tng 以 TLS 连接该上游，反代转发的 `Host` 为 `<域名>:<端口>`，密态推理页面发起的流式推理请求可经 SSE 获得真实增量回复
 
-### Requirement: 原始 JSON 高级视图
+### Requirement: 原始 JSON 只读视图
 
-系统须（SHALL）在“可信网关配置”子分区的“原始 JSON”选项卡中提供与结构化表单双向同步的原始 JSON 视图，供高级编辑与兜底，并须（SHALL）在同一选项卡内提供“导入 JSON”与“导出 JSON”按钮。该视图在进行编辑时须（SHALL）与结构化表单保持同步；当可信服务配置锁定开启时，原始 JSON 输入区域、“应用回填表单”与“导入 JSON”须（SHALL）不可交互，“导出 JSON”须（SHALL）保持可交互。该视图的序列化结果不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`，且当前唯一 ingress 必含锁定 OHTTP 配置。对 RA 开启的 ingress，原始 JSON 中的自定义 `verify.model` / `verify.as_provider` 须（SHALL）在应用回填时被忽略并统一为默认值。选项卡内的说明文案须（SHALL）与当前行为一致：说明自定义 `verify` 字段会被丢弃并重置为默认值，不得声称 RA 字段会在原始 JSON 中保留；操作按钮名称须（SHALL）与说明文案一致。用户已在原始 JSON 中编辑但尚未应用时切换选项卡，系统须（SHALL）保留该未应用草稿；仅当不存在未应用草稿时，切回原始 JSON 才按当前表单重新序列化。草稿仍不进入设置缓存。
+系统须（SHALL）在“可信网关配置”子分区的“原始 JSON”选项卡中以只读文本区域展示当前配置序列化结果，供查看与复制。该文本区域须（SHALL）不可编辑，但须（SHALL）允许用户选中并复制文本，不得（MUST NOT）使用禁用态阻断选中。该视图须（SHALL）随结构化表单变化同步更新；切换选项卡或表单变更后重新序列化当前配置。该视图的序列化结果不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`，且当前唯一 ingress 必含锁定 OHTTP 配置。该选项卡不得（MUST NOT）提供“导入 JSON”“导出 JSON”“应用回填表单”按钮，也不得（MUST NOT）展示编辑、回填或导入导出的说明文案。
 
 #### Scenario: 表单到 JSON 同步
 
 - **WHEN** 用户在结构化控件中编辑
 - **THEN** 原始 JSON 视图反映其序列化结果：结果不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`，当前唯一 ingress 含锁定的 `ohttp.path_rewrites` 和 credential 请求头白名单
 
-#### Scenario: JSON 到表单回填
+#### Scenario: 原始 JSON 只读且可选中复制
 
-- **WHEN** 用户在原始 JSON 视图编辑为合法 JSON 并确认
-- **THEN** 结构化控件按该 JSON 回填：`control_interface.restful` 的 `host`/`port` 被丢弃、`add_egress` 被丢弃、ingress 的 `ohttp` 被丢弃（回填用锁定值）、RA 开启条目的 `verify` 被重置为 `model=passport` 与 `as_provider=tpm`；仅第一条 `mapping`/`http_proxy` 形态 ingress 被保留，其余形态或多余条目被丢弃并提示
+- **WHEN** 用户查看“原始 JSON”选项卡的文本区域
+- **THEN** 文本区域为只读且未禁用，用户可以选中并复制其中的 JSON 文本，输入不会改写配置
 
-#### Scenario: 回填 JSON 中的 RVS 字段被忽略
+#### Scenario: 不提供导入导出与回填入口
 
-- **WHEN** 用户回填的原始 JSON 含 `client_rvs_url`
-- **THEN** 参考值服务地址保持当前值不变，系统给出该字段已被忽略的提示
+- **WHEN** 用户查看“原始 JSON”选项卡
+- **THEN** 选项卡内不存在“导入 JSON”“导出 JSON”“应用回填表单”按钮，也不存在说明编辑、回填或导入导出的文案
 
-#### Scenario: 导入导出入口位于原始 JSON 选项卡
-
-- **WHEN** 用户查看“可信网关配置”子分区
-- **THEN** “导入 JSON”与“导出 JSON”按钮出现在“原始 JSON”选项卡内、与原始 JSON 编辑区同区，不出现在“结构化”选项卡或分区标题行
-
-#### Scenario: 锁定时原始 JSON 输入不可交互
+#### Scenario: 锁定时仍可查看复制
 
 - **WHEN** 可信服务配置锁定开启
-- **THEN** 原始 JSON 输入区域、“应用回填表单”操作与“导入 JSON”按钮不可交互，“导出 JSON”按钮保持可交互；关闭锁定后恢复可编辑
-
-#### Scenario: 原始 JSON 说明文案准确
-
-- **WHEN** 用户查看“原始 JSON”选项卡的说明文案
-- **THEN** 文案说明自定义 `verify` 字段会被丢弃并重置为默认值，按钮名称与文案中的操作名称一致
-
-#### Scenario: 切换选项卡保留未应用草稿
-
-- **WHEN** 用户在原始 JSON 中修改文本但未点击应用，随后切到“结构化”再切回“原始 JSON”
-- **THEN** 原始 JSON 编辑区仍保留用户未应用的草稿文本
+- **THEN** 原始 JSON 文本区域仍可查看、选中和复制，且保持只读
 
 ### Requirement: HTTPS 推理入口自定义 CA
 
@@ -273,35 +258,6 @@
 
 - **WHEN** TNG 配置锁定开启
 - **THEN** 原始 JSON 输入区域与“应用回填表单”操作不可交互；关闭锁定后恢复可编辑
-
-### Requirement: JSON 配置导入导出
-
-系统须（SHALL）通过原生文件对话框支持导入与导出 TNG 配置 JSON，入口位于“可信网关配置”子分区的“原始 JSON”选项卡内。导入/导出的内容只包含 TNG 配置：不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`。导入时须（SHALL）丢弃文件中的 `add_egress` 与 ingress 自定义 `ohttp`，仅认 `mapping`/`http_proxy` 形态的 ingress，并将 RA 开启条目的自定义 `verify.model` / `verify.as_provider` 重置为默认值；系统须（SHALL）只保留第一条 ingress，多余条目须（SHALL）被丢弃并提示。文件含 `client_rvs_url` 时系统须（SHALL）忽略该字段并提示，参考值服务地址须（SHALL）保持当前值不变。“导出 JSON”按钮须（SHALL）不受锁定影响；锁定开启时“导入 JSON”按钮须（SHALL）不可交互，且 SHALL NOT 通过导入改写当前配置。
-
-#### Scenario: 导入填充
-
-- **WHEN** 用户经原生打开文件对话框选择 JSON 文件并导入
-- **THEN** 系统解析该文件并填充结构化控件与原始 JSON 视图；`control_interface.restful`、`add_egress`、ingress 自定义 `ohttp` 被丢弃或由锁定值回填；RA 开启条目的 `verify` 序列化为 `model=passport`、`as_provider=tpm`；仅第一条 `mapping`/`http_proxy` ingress 被保留，多余 ingress 被丢弃并提示；解析失败时显示错误且不改变当前配置
-
-#### Scenario: 导入文件的 RVS 字段被忽略
-
-- **WHEN** 导入的 JSON 含 `client_rvs_url`
-- **THEN** 参考值服务地址保持当前值不变，系统提示该字段不属于 TNG 配置 JSON 且已被忽略
-
-#### Scenario: 导出写入
-
-- **WHEN** 用户经原生另存为对话框选择路径并导出
-- **THEN** 系统将当前配置的 pretty JSON 写入该路径，其中不含 `control_interface.restful`、不含 `add_egress`、不含 `client_rvs_url`，当前唯一 ingress 含锁定 OHTTP 配置，RA 开启条目含默认 `verify`
-
-#### Scenario: 导入导出不受锁定影响
-
-- **WHEN** 可信服务配置锁定开启
-- **THEN** “导出 JSON”按钮仍可交互，“导入 JSON”按钮不可交互
-
-#### Scenario: 锁定开启时禁止导入
-
-- **WHEN** 可信服务配置锁定开启
-- **THEN** 导入处理函数被调用时也不执行导入、不改变当前配置
 
 ### Requirement: 默认开局模板
 
@@ -1501,7 +1457,7 @@ TEE（可信执行环境）是处理器提供的隔离运行区域，区域外�
 
 ### Requirement: 设置页跨会话缓存
 
-系统须（SHALL）在三个时机把设置页的已提交状态 flush 到本机应用数据目录内独立的设置缓存文件：用户离开“设置”视图时、主窗口失去焦点时、正常应用关闭流程完成前。缓存内容限定为当前结构化配置模型序列化出的用户侧 TNG 配置、RVS 地址、RVS API Key、设置页 apiKey 与本规格定义的缓存盐配置（盐模式、定时刷新参数、定量刷新参数）；系统绝不（MUST NOT）缓存未点“应用回填表单”的原始 JSON 草稿、`model`、`control_interface.restful` 注入端口、tng 内部监听端口或其他推理 prompt。系统不得（MUST NOT）把该独立缓存文件用作 `tng-runtime.json`，也不得将 tng 内部注入值写入该缓存。
+系统须（SHALL）在三个时机把设置页的已提交状态 flush 到本机应用数据目录内独立的设置缓存文件：用户离开“设置”视图时、主窗口失去焦点时、正常应用关闭流程完成前。缓存内容限定为当前结构化配置模型序列化出的用户侧 TNG 配置、RVS 地址、RVS API Key、设置页 apiKey 与本规格定义的缓存盐配置（盐模式、定时刷新参数、定量刷新参数）；系统绝不（MUST NOT）缓存 `model`、`control_interface.restful` 注入端口、tng 内部监听端口或其他推理 prompt。系统不得（MUST NOT）把该独立缓存文件用作 `tng-runtime.json`，也不得将 tng 内部注入值写入该缓存。
 
 GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并仅恢复通过设置缓存校验的字段：TNG 配置须能按用户侧配置语义回填，且用户可编辑端口保持有效；apiKey 与 RVS API Key 须为字符串；缓存盐配置须为受支持模式且刷新参数为有效正整数，缺失或非法时回落默认值。若校验失败、缓存缺失、schema 不支持、文件损坏或字段不合法，对应字段使用默认模板或空值，GUI 不得（MUST NOT）因此无法启动。恢复缓存只初始化设置状态，绝不（MUST NOT）自动启动 tng、自动重启 tng 或改写控制端口。
 
@@ -1522,8 +1478,8 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 #### Scenario: 原始 JSON 草稿不进入缓存
 
-- **WHEN** 用户在原始 JSON 视图修改文本但未点击“应用回填表单”即退出应用
-- **THEN** 该未应用草稿不写入设置缓存；下次启动按已提交的 TNG 配置模型或默认模板恢复
+- **WHEN** 用户查看原始 JSON 后退出应用
+- **THEN** 原始 JSON 为只读展示且不产生草稿，设置缓存仅保存已提交的结构化设置；下次启动按已提交的 TNG 配置模型或默认模板恢复
 
 #### Scenario: 重启后恢复设置
 
@@ -1547,31 +1503,31 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 ### Requirement: 单一 ingress 与默认远端配置
 
-系统须（SHALL）只允许配置一条 ingress。设置页不得（MUST NOT）展示 `add_ingress` 层级或多 ingress 列表，也不得（MUST NOT）提供新增 ingress 操作。导入 JSON、应用原始 JSON 回填或恢复设置缓存时，系统须（SHALL）仅保留第一条 ingress；若不存在可识别的 `mapping` / `http_proxy` 条目，系统须（SHALL）回退到默认单 ingress 配置。序列化结果仍须（SHALL）使用 TNG 兼容的 `add_ingress` 数组，且仅含一个元素。默认远端类型须（SHALL）为“域名代理”，默认域名为 `https://inference.cloud.misuan.com`，默认远端端口为 `443`。参考值服务地址默认值须（SHALL）为 `https://rvs.cloud.misuan.com`，且仅在缺少导入值、回填值或有效缓存值时使用，不得（MUST NOT）覆盖用户显式配置。
+系统须（SHALL）只允许配置一条 ingress。设置页不得（MUST NOT）展示 `add_ingress` 层级或多 ingress 列表，也不得（MUST NOT）提供新增 ingress 操作。恢复设置缓存时，系统须（SHALL）仅保留第一条 ingress；若不存在可识别的 `mapping` / `http_proxy` 条目，系统须（SHALL）回退到默认单 ingress 配置。序列化结果仍须（SHALL）使用 TNG 兼容的 `add_ingress` 数组，且仅含一个元素。默认远端类型须（SHALL）为“域名代理”，默认域名为 `https://inference.cloud.misuan.com`，默认远端端口为 `443`。参考值服务地址默认值须（SHALL）为 `https://rvs.cloud.misuan.com`，且仅在缺少有效缓存值时使用，不得（MUST NOT）覆盖用户显式配置。
 
 #### Scenario: 仅保留一条 ingress
 
-- **WHEN** 导入或回填的 JSON 中存在多条 ingress
+- **WHEN** 设置缓存中存在多条 ingress
 - **THEN** 系统仅保留第一条 ingress，并在 UI 上仍只呈现一条配置
 
 #### Scenario: 无可识别 ingress 时回退默认
 
-- **WHEN** 导入、回填或缓存中没有可识别的 `mapping` / `http_proxy` ingress
+- **WHEN** 设置缓存中没有可识别的 `mapping` / `http_proxy` ingress
 - **THEN** 系统回退到默认单 ingress 配置，并选中“域名代理”，默认域名与端口按默认值填充
 
 #### Scenario: 序列化仍为数组
 
-- **WHEN** 系统导出或应用配置
+- **WHEN** 系统序列化当前配置
 - **THEN** 生成的 JSON 中 `add_ingress` 为数组且仅含一个元素，保持 TNG wire format 兼容
 
 #### Scenario: RVS 默认值不覆盖用户配置
 
-- **WHEN** 导入的 JSON、回填的原始 JSON 或有效设置缓存中已有 RVS 地址
+- **WHEN** 有效设置缓存中已有 RVS 地址
 - **THEN** RVS 地址使用该显式值，不使用默认 `https://rvs.cloud.misuan.com`
 
 ### Requirement: 设置页可信服务配置锁定
 
-系统须（SHALL）在设置页“可信服务配置”外层分区的标题行提供锁定 toggle。锁定 toggle 默认须（SHALL）为开启状态。锁定开启时，两个子分区内所有编辑控件须（SHALL）不可交互，包括远程证明开关、可信网关的远端类型选择、远端字段、本机绑定、端口输入、参考值服务的域名与端口输入、RVS API Key 以及原始 JSON 编辑。锁定关闭时，上述控件须（SHALL）恢复可交互。锁定开启时，系统须（SHALL）在分区内提供可见说明，告知当前配置已锁定及关闭锁定后才能编辑。锁定 toggle 本身与“导出 JSON”按钮不因锁定而不可交互；“导入 JSON”按钮在锁定开启时须（SHALL）不可交互。该状态仅影响配置控件，不影响概览状态卡、报告导出或 tng 进程管理。
+系统须（SHALL）在设置页“可信服务配置”外层分区的标题行提供锁定 toggle。锁定 toggle 默认须（SHALL）为开启状态。锁定开启时，两个子分区内所有编辑控件须（SHALL）不可交互，包括远程证明开关、可信网关的远端类型选择、远端字段、本机绑定、端口输入、参考值服务的域名与端口输入与 RVS API Key。锁定关闭时，上述控件须（SHALL）恢复可交互。锁定开启时，系统须（SHALL）在分区内提供可见说明，告知当前配置已锁定及关闭锁定后才能编辑。锁定 toggle 本身不因锁定而不可交互。该状态仅影响配置控件，不影响概览状态卡、报告导出或 tng 进程管理。
 
 #### Scenario: 默认锁定开启
 
@@ -1581,7 +1537,7 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 #### Scenario: 锁定生效
 
 - **WHEN** 锁定开启
-- **THEN** 两个子分区内的远程证明开关、远端类型选择、远端字段、本机绑定、端口输入、参考值服务域名与端口输入、RVS API Key 与原始 JSON 编辑均不可交互
+- **THEN** 两个子分区内的远程证明开关、远端类型选择、远端字段、本机绑定、端口输入、参考值服务域名与端口输入与 RVS API Key 均不可交互
 
 #### Scenario: 锁定状态有可见说明
 
@@ -1596,12 +1552,12 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 #### Scenario: 不影响导入导出与报告导出
 
 - **WHEN** 锁定开启
-- **THEN** “导出 JSON”按钮与远端证明卡右侧图标-only 导出动作仍可正常使用，“导入 JSON”按钮不可交互
+- **THEN** 远端证明卡右侧图标-only 导出动作仍可正常使用，设置页不提供导入导出按钮
 
 #### Scenario: 锁定状态不写入 TNG JSON
 
-- **WHEN** 用户切换锁定状态并导出配置
-- **THEN** 导出的 TNG 配置 JSON 不包含锁定状态字段
+- **WHEN** 用户切换锁定状态并查看原始 JSON
+- **THEN** 展示的 TNG 配置 JSON 不包含锁定状态字段
 
 ### Requirement: 域名与模型身份文本语义
 
@@ -2451,26 +2407,6 @@ GUI 启动时系统须（SHALL）在渲染设置状态前读取该缓存，并�
 
 - **WHEN** 用户在参考值服务配置子分区中填写或恢复参考值服务地址与 RVS API Key，并触发 tng 启动或重启
 - **THEN** tng 子进程环境变量 `RATS_TEE_VERIFIER_URL` 与 `RVS_API_KEY` 的值分别与界面当前提交的对应值完全一致
-
-### Requirement: 导入与回填 JSON 保留用户当前 RVS 地址
-
-设置页导入 TNG 配置 JSON 或应用原始 JSON 回填时，系统 SHALL 保留共享配置模型中的当前参考值服务地址（RVS 地址），不得用默认值覆盖；该保留规则 SHALL 对非默认地址同样生效。导入/回填完成后，TNG 配置 dirty 判定 SHALL NOT 因 RVS 地址被改写而成立，也 SHALL NOT 以默认 RVS 地址重启 tng。文件中出现的 `client_rvs_url` 仍 SHALL 被忽略并提示，参考值服务地址保持当前值。
-
-#### Scenario: 回填原始 JSON 保留非默认 RVS 地址
-
-- **WHEN** 用户当前 RVS 地址为 `https://private-rvs.example.com:8443`，在原始 JSON 视图应用一份不含 RVS 地址的合法 TNG 配置并回填
-- **THEN** 结构化表单与共享配置模型中的 RVS 地址仍为 `https://private-rvs.example.com:8443`
-- **AND** 系统不因 RVS 地址变化触发 tng 重启，后续设置缓存写入的 `rvsUrl` 仍为该值
-
-#### Scenario: 导入 JSON 保留非默认 RVS 地址
-
-- **WHEN** 用户当前 RVS 地址为 `https://private-rvs.example.com:8443`，导入一份含 `client_rvs_url: "https://other-rvs.example.com"` 的合法 TNG 配置
-- **THEN** 系统忽略文件中的 `client_rvs_url` 并提示，共享配置模型与后续设置缓存中的 RVS 地址仍为 `https://private-rvs.example.com:8443`
-
-#### Scenario: 默认 RVS 地址同样不被覆盖为其它值
-
-- **WHEN** 用户当前 RVS 地址为默认值 `https://rvs.cloud.misuan.com`，导入或回填一份 TNG 配置
-- **THEN** RVS 地址保持 `https://rvs.cloud.misuan.com`
 
 ### Requirement: http_proxy 远端端口留空时的 capi origin 派生
 
