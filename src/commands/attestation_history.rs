@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS trace_reports (
     counts_json          TEXT NOT NULL,
     ears_json            TEXT NOT NULL,
     report_json          TEXT NOT NULL,
-    derived_from         INTEGER REFERENCES trace_reports(id),
+    derived_from         INTEGER REFERENCES trace_reports(id) ON DELETE SET NULL,
     recheck_kind         TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_trace_reports_finished
@@ -231,6 +231,15 @@ pub(crate) fn insert_report(conn: &mut Connection, record: &NewReport) -> Result
     }
 
     tx.execute(
+        "UPDATE trace_reports SET derived_from = NULL WHERE derived_from IN (
+            SELECT id FROM trace_reports
+            ORDER BY finished_at_epoch_ms DESC, id DESC
+            LIMIT -1 OFFSET ?1
+         )",
+        params![MAX_RECORDS],
+    )
+    .map_err(|error| format!("解除旧证明记录引用失败: {error}"))?;
+    tx.execute(
         "DELETE FROM trace_reports WHERE id IN (
             SELECT id FROM trace_reports
             ORDER BY finished_at_epoch_ms DESC, id DESC
@@ -392,6 +401,11 @@ pub(crate) fn delete(conn: &mut Connection, id: i64) -> Result<(), String> {
     let tx = conn
         .transaction()
         .map_err(|error| format!("开启证明历史事务失败: {error}"))?;
+    tx.execute(
+        "UPDATE trace_reports SET derived_from = NULL WHERE derived_from = ?1",
+        params![id],
+    )
+    .map_err(|error| format!("解除证明记录引用失败: {error}"))?;
     tx.execute("DELETE FROM trace_reports WHERE id = ?1", params![id])
         .map_err(|error| format!("删除证明记录失败: {error}"))?;
     recycle_unreferenced(&tx)?;
@@ -644,6 +658,67 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM corim_documents", [], |row| row.get(0))
             .expect("count");
         assert_eq!(documents, 1, "only the still-referenced document survives");
+    }
+
+    #[test]
+    fn evicts_the_oldest_record_even_when_it_is_referenced() {
+        let db = TempDatabase::new("evict-referenced");
+        let mut conn = db.open();
+
+        let oldest = insert_report(
+            &mut conn,
+            &record(1_000, vec![document("doc-old", 1, 0x01)]),
+        )
+        .expect("insert oldest");
+
+        let mut derived = record(2_000, vec![document("doc-shared", 2, 0x02)]);
+        derived.derived_from = Some(oldest);
+        let derived_id = insert_report(&mut conn, &derived).expect("insert derived");
+
+        for index in 1..MAX_RECORDS - 1 {
+            insert_report(
+                &mut conn,
+                &record(3_000 + index, vec![document("doc-shared", 2, 0x02)]),
+            )
+            .expect("insert filler");
+        }
+        assert_eq!(total(&conn).expect("total"), MAX_RECORDS);
+
+        insert_report(
+            &mut conn,
+            &record(9_000, vec![document("doc-shared", 2, 0x02)]),
+        )
+        .expect("insert 101st");
+
+        assert_eq!(total(&conn).expect("total"), MAX_RECORDS);
+        assert!(get(&conn, oldest).expect("get oldest").is_none());
+        let derived = get(&conn, derived_id)
+            .expect("get derived")
+            .expect("derived record survives");
+        assert_eq!(derived.summary.derived_from, None);
+    }
+
+    #[test]
+    fn deletes_a_referenced_record_and_clears_the_reference() {
+        let db = TempDatabase::new("delete-referenced");
+        let mut conn = db.open();
+
+        let original = insert_report(
+            &mut conn,
+            &record(1_000, vec![document("doc-a", 1, 0xaa)]),
+        )
+        .expect("insert original");
+        let mut derived = record(2_000, vec![document("doc-b", 1, 0xbb)]);
+        derived.derived_from = Some(original);
+        let derived_id = insert_report(&mut conn, &derived).expect("insert derived");
+
+        delete(&mut conn, original).expect("delete original");
+
+        assert!(get(&conn, original).expect("get original").is_none());
+        let derived = get(&conn, derived_id)
+            .expect("get derived")
+            .expect("derived record survives");
+        assert_eq!(derived.summary.derived_from, None);
     }
 
     #[test]
