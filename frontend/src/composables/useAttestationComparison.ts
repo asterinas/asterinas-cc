@@ -155,6 +155,7 @@ async function runComparison(trigger: TraceHistoryTrigger): Promise<ComparisonOu
       record = undefined;
     }
     useAttestationReport().setLatest({ report, summary: record, nonce: started.nonce });
+    runError.value = undefined;
     return { report };
   } catch (error) {
     const message = errorText(error);

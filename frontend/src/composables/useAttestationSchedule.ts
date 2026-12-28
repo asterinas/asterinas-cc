@@ -29,8 +29,6 @@ const nextDueAt: Ref<number | undefined> = ref();
 const lastOutcome: Ref<ScheduledOutcome | undefined> = ref();
 /** 上次跳过的原因；成功执行后清空。 */
 const lastSkipReason: Ref<string | undefined> = ref();
-/** 上次失败的原因；与跳过分开呈现。 */
-const lastError: Ref<string | undefined> = ref();
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let started = false;
@@ -110,13 +108,15 @@ async function fire(): Promise<void> {
       verdict: result.report.overall.verdict,
       finishedAtEpochMs: summary?.finished_at_epoch_ms ?? Date.now(),
     };
-    lastError.value = undefined;
   } else if (result.busy) {
     lastSkipReason.value = result.error ?? "已有对比正在进行";
-  } else {
-    lastError.value = result.error ?? "定期对比失败";
   }
   scheduleNext();
+}
+
+/** 清空跳过原因；手动对比成功后由调用方触发。 */
+function clearSkipReason(): void {
+  lastSkipReason.value = undefined;
 }
 
 /** 重启后从历史恢复上次定期结论；进程内已有结果时不覆盖。 */
@@ -162,7 +162,6 @@ function resetAttestationSchedule(): void {
   schedule.value = { ...DEFAULT_ATTESTATION_SCHEDULE };
   lastOutcome.value = undefined;
   lastSkipReason.value = undefined;
-  lastError.value = undefined;
   anchorMs = Date.now();
 }
 
@@ -172,11 +171,11 @@ export function useAttestationSchedule() {
     nextDueAt,
     lastOutcome,
     lastSkipReason,
-    lastError,
     frequencyText,
     apply,
     start,
     stop,
+    clearSkipReason,
     resetAttestationSchedule,
   };
 }

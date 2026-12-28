@@ -8,6 +8,7 @@ import { resetModelDiscovery } from "../composables/useModelDiscovery";
 import { useTraceRecheckConfig } from "../composables/useTraceRecheckConfig";
 import { useTngConfig } from "../composables/useTngConfig";
 import { useAttestationSchedule } from "../composables/useAttestationSchedule";
+import { useAttestationComparison } from "../composables/useAttestationComparison";
 import { DEFAULT_ATTESTATION_SCHEDULE } from "../attestationSchedule";
 import {
   DEFAULT_TENANT_ID,
@@ -302,13 +303,13 @@ describe("远程证明报告", () => {
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    expect(view.get("[data-test=run-error]").text()).toContain("推理请求被拒绝：401");
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("推理请求被拒绝：401");
     expect(view.text()).not.toContain("对比通过");
 
     api.traceProbe.mockResolvedValue({ status: 200, bodyExcerpt: "" });
     await view.get("[data-test=retry-run]").trigger("click");
     await flushPromises();
-    expect(view.find("[data-test=run-error]").exists()).toBe(false);
+    expect(view.find("[data-test=comparison-notice]").exists()).toBe(false);
     expect(view.get("[data-test=headline]").text()).toBe("对比通过");
     view.unmount();
   });
@@ -324,7 +325,7 @@ describe("远程证明报告", () => {
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    const error = view.get("[data-test=run-error]").text();
+    const error = view.get("[data-test=comparison-notice]").text();
     expect(error).toContain("HTTP 402");
     expect(error).toContain("余额不足");
     expect(api.traceReport).not.toHaveBeenCalled();
@@ -342,7 +343,7 @@ describe("远程证明报告", () => {
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    const error = view.get("[data-test=run-error]").text();
+    const error = view.get("[data-test=comparison-notice]").text();
     expect(error).toContain("HTTP 401");
     expect(error).toContain("凭据无效");
     expect(api.traceReport).not.toHaveBeenCalled();
@@ -358,9 +359,90 @@ describe("远程证明报告", () => {
     await view.get("[data-test=compare-now]").trigger("click");
     await flushPromises();
 
-    expect(view.get("[data-test=run-error]").text()).toContain("未采集到任何证明记录");
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("未采集到任何证明记录");
     expect(api.traceHistoryLatest).not.toHaveBeenCalled();
     expect(view.text()).not.toContain("对比通过");
+    view.unmount();
+  });
+
+  it("定期失败与手动失败共用横幅，手动成功清除", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    api.traceProbe.mockResolvedValueOnce({ status: 402, bodyExcerpt: '{"detail":"余额不足"}' });
+
+    await useAttestationComparison().runComparison("scheduled");
+    await flushPromises();
+
+    const notice = view.get("[data-test=comparison-notice]").text();
+    expect(notice).toContain("HTTP 402");
+    expect(notice).not.toContain("手动");
+    expect(notice).not.toContain("定期");
+
+    await view.get("[data-test=retry-run]").trigger("click");
+    await flushPromises();
+    expect(view.find("[data-test=comparison-notice]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("手动失败后定期成功清除共享横幅", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    api.traceProbe.mockResolvedValueOnce({ status: 401, bodyExcerpt: "" });
+
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("HTTP 401");
+
+    await useAttestationComparison().runComparison("scheduled");
+    await flushPromises();
+    expect(view.find("[data-test=comparison-notice]").exists()).toBe(false);
+    view.unmount();
+  });
+
+  it("跳过原因与失败共用横幅，手动成功清除", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const schedule = useAttestationSchedule();
+    schedule.apply({ enabled: true, mode: "interval", intervalMinutes: 30, dailyTime: "09:00" });
+    schedule.lastSkipReason.value = "网关未运行";
+    const view = await mountView();
+
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("网关未运行");
+    expect(view.get("[data-test=comparison-notice]").text()).not.toContain("定期");
+
+    await view.get("[data-test=retry-run]").trigger("click");
+    await flushPromises();
+    expect(view.find("[data-test=comparison-notice]").exists()).toBe(false);
+    view.unmount();
+    schedule.stop();
+  });
+
+  it("关闭定期开关隐藏跳过原因，但保留失败横幅", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const schedule = useAttestationSchedule();
+    schedule.lastSkipReason.value = "网关未运行";
+    const view = await mountView();
+    expect(view.find("[data-test=comparison-notice]").exists()).toBe(false);
+
+    api.traceProbe.mockResolvedValueOnce({ status: 401, bodyExcerpt: "" });
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("HTTP 401");
+    view.unmount();
+    schedule.stop();
+  });
+
+  it("切换历史记录选项卡后共享横幅保持可见", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    api.traceProbe.mockResolvedValueOnce({ status: 401, bodyExcerpt: "" });
+    await view.get("[data-test=compare-now]").trigger("click");
+    await flushPromises();
+
+    await view.get("[data-test=report-history]").trigger("click");
+    await flushPromises();
+
+    expect(view.find("[data-test=comparison-notice]").exists()).toBe(true);
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("HTTP 401");
     view.unmount();
   });
 
@@ -1345,13 +1427,13 @@ describe("远程证明报告", () => {
     vi.useRealTimers();
   });
 
-  it("跳过原因显示在状态栏下方", async () => {
+  it("跳过原因显示在共享横幅中", async () => {
     const schedule = useAttestationSchedule();
     schedule.apply({ enabled: true, mode: "interval", intervalMinutes: 30, dailyTime: "09:00" });
     schedule.lastSkipReason.value = "网关未运行";
 
     const view = await mountView();
-    expect(view.get("[data-test=schedule-notice]").text()).toContain("网关未运行");
+    expect(view.get("[data-test=comparison-notice]").text()).toContain("网关未运行");
     view.unmount();
     schedule.stop();
   });
@@ -1401,6 +1483,22 @@ describe("远程证明报告", () => {
     await port.setValue("8443");
     await flushPromises();
     expect(config.traceRecheck.value.infravsUrl).toBe("http://attestation-service.example:8443");
+    view.unmount();
+  });
+
+  it("证明服务端口错误显示在字段覆盖层内且不改变配置行结构", async () => {
+    useTraceRecheckConfig().initializeTraceRecheck({ ...readySettings });
+    const view = await mountView();
+    const row = view.get(".config-row");
+    const port = view.get('[data-test="trace-infravs-port"] input');
+
+    await port.setValue("0");
+    await flushPromises();
+
+    expect(view.get('[data-test="trace-infravs-port"] .port-input-error').text()).toContain(
+      "端口范围",
+    );
+    expect(row.findAll(".config-field")).toHaveLength(2);
     view.unmount();
   });
 

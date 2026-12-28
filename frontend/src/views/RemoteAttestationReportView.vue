@@ -232,7 +232,8 @@ async function compareNow() {
     runError.value = compareBlockedReason.value;
     return;
   }
-  await runComparison("manual");
+  const outcome = await runComparison("manual");
+  if (outcome.report) clearSkipReason();
 }
 
 async function importBundle() {
@@ -331,7 +332,8 @@ function errorText(error: unknown): string {
 
 // 定期对比：启用开关即时生效，参数在配置弹窗关闭时保存。
 const scheduleApi = useAttestationSchedule();
-const { schedule, nextDueAt, lastOutcome, lastSkipReason, lastError, frequencyText } = scheduleApi;
+const { schedule, nextDueAt, lastOutcome, lastSkipReason, frequencyText, clearSkipReason } =
+  scheduleApi;
 const scheduleDraft = ref<AttestationScheduleSettings>({ ...schedule.value });
 // number 输入框的 v-model 会给出数字，因此这里同时接受字符串与数字。
 const scheduleIntervalInput = ref<string | number>(schedule.value.intervalMinutes);
@@ -354,7 +356,9 @@ const scheduleLastText = computed(() => {
 const scheduleLastWarn = computed(
   () => lastOutcome.value !== undefined && lastOutcome.value.verdict !== "pass",
 );
-const scheduleNotice = computed(() => lastError.value ?? lastSkipReason.value);
+const comparisonNotice = computed(
+  () => runError.value ?? (schedule.value.enabled ? lastSkipReason.value : undefined),
+);
 
 function openSchedulePanel() {
   scheduleDraft.value = { ...schedule.value };
@@ -825,9 +829,15 @@ onBeforeUnmount(() => {
     <p v-if="scheduleToggleError" class="compare-hint" data-test="schedule-toggle-error">
       {{ scheduleToggleError }}
     </p>
-    <p v-if="schedule.enabled && scheduleNotice" class="compare-hint" data-test="schedule-notice">
-      {{ scheduleNotice }}
-    </p>
+    <div
+      v-if="comparisonNotice"
+      class="compare-hint comparison-notice"
+      data-test="comparison-notice"
+      role="alert"
+    >
+      <span>{{ comparisonNotice }}</span>
+      <a-button size="small" data-test="retry-run" @click="compareNow">重试</a-button>
+    </div>
 
     <section class="report-workspace" aria-label="远程证明报告工作区">
       <div class="report-tabs" role="group" aria-label="对比记录">
@@ -845,11 +855,6 @@ onBeforeUnmount(() => {
       </div>
 
       <section v-if="activeTab === 'latest'" aria-label="最新对比">
-        <div v-if="runError" class="run-error" data-test="run-error">
-          <span>{{ runError }}</span>
-          <a-button size="small" data-test="retry-run" @click="compareNow">重试</a-button>
-        </div>
-
         <attestation-result-tree
           :report="report"
           :probe-nonce="nonce"
@@ -1182,13 +1187,20 @@ onBeforeUnmount(() => {
 }
 
 .compare-hint {
-  margin: -6px 0 12px;
+  margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid #f3d9a4;
   border-radius: 8px;
   background: #fdf6e7;
   color: #8a5a00;
   font-size: 13px;
+}
+
+.comparison-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .compare-progress {
@@ -1263,9 +1275,10 @@ onBeforeUnmount(() => {
 
 .config-row {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 16px;
   flex-wrap: wrap;
+  padding-bottom: 22px;
 }
 
 .config-stack {

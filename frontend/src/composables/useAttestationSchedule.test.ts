@@ -182,8 +182,8 @@ describe("定期对比调度器", () => {
 
     expect(api.traceReport).not.toHaveBeenCalled();
     expect(api.traceHistoryLatest).not.toHaveBeenCalled();
-    expect(schedule.lastError.value).toContain("HTTP 402");
-    expect(schedule.lastError.value).toContain("Insufficient balance");
+    expect(useAttestationComparison().runError.value).toContain("HTTP 402");
+    expect(useAttestationComparison().runError.value).toContain("Insufficient balance");
     expect(schedule.lastOutcome.value).toBeUndefined();
     expect(schedule.nextDueAt.value).toBe(new Date(2026, 11, 14, 9, 0).getTime());
   });
@@ -197,8 +197,8 @@ describe("定期对比调度器", () => {
     await vi.advanceTimersByTimeAsync(30 * 60_000);
 
     expect(api.traceReport).not.toHaveBeenCalled();
-    expect(schedule.lastError.value).toContain("HTTP 401");
-    expect(schedule.lastError.value).toContain("凭据无效");
+    expect(useAttestationComparison().runError.value).toContain("HTTP 401");
+    expect(useAttestationComparison().runError.value).toContain("凭据无效");
   });
 
   it("定时对比遇到零证明记录时展示原因且不新增历史", async () => {
@@ -211,7 +211,7 @@ describe("定期对比调度器", () => {
 
     expect(api.traceReport).toHaveBeenCalledTimes(1);
     expect(api.traceHistoryLatest).not.toHaveBeenCalled();
-    expect(schedule.lastError.value).toContain("未采集到任何证明记录");
+    expect(useAttestationComparison().runError.value).toContain("未采集到任何证明记录");
     expect(schedule.lastOutcome.value).toBeUndefined();
     expect(schedule.nextDueAt.value).toBe(new Date(2026, 11, 14, 9, 0).getTime());
   });
@@ -263,5 +263,56 @@ describe("定期对比调度器", () => {
       verdict: "pass",
       finishedAtEpochMs: summary.finished_at_epoch_ms,
     });
+  });
+
+  it("清除跳过原因入口可清空跳过原因", () => {
+    const schedule = useAttestationSchedule();
+    schedule.lastSkipReason.value = "网关未运行";
+
+    schedule.clearSkipReason();
+
+    expect(schedule.lastSkipReason.value).toBeUndefined();
+  });
+
+  it("定期失败后手动成功清除失败原因", async () => {
+    api.traceProbe.mockResolvedValue({ status: 402, bodyExcerpt: '{"detail":"余额不足"}' });
+    const schedule = useAttestationSchedule();
+    schedule.apply(settings({ intervalMinutes: 30 }));
+    schedule.start();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    const comparison = useAttestationComparison();
+    expect(comparison.runError.value).toContain("HTTP 402");
+
+    api.traceProbe.mockResolvedValue({ status: 200, bodyExcerpt: "" });
+    await comparison.runComparison("manual");
+
+    expect(comparison.runError.value).toBeUndefined();
+  });
+
+  it("手动失败后定期成功清除失败原因", async () => {
+    api.traceProbe.mockResolvedValueOnce({ status: 401, bodyExcerpt: "" });
+    const comparison = useAttestationComparison();
+    await comparison.runComparison("manual");
+    expect(comparison.runError.value).toContain("HTTP 401");
+
+    const schedule = useAttestationSchedule();
+    schedule.apply(settings({ intervalMinutes: 30 }));
+    schedule.start();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+
+    expect(comparison.runError.value).toBeUndefined();
+  });
+
+  it("新的失败覆盖旧的失败原因", async () => {
+    api.traceProbe.mockResolvedValueOnce({ status: 401, bodyExcerpt: "" });
+    const comparison = useAttestationComparison();
+    await comparison.runComparison("manual");
+    expect(comparison.runError.value).toContain("HTTP 401");
+
+    api.traceProbe.mockResolvedValueOnce({ status: 402, bodyExcerpt: '{"detail":"余额不足"}' });
+    await comparison.runComparison("manual");
+
+    expect(comparison.runError.value).toContain("HTTP 402");
+    expect(comparison.runError.value).not.toContain("HTTP 401");
   });
 });

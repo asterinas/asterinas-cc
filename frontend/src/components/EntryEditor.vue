@@ -122,7 +122,10 @@ function onRemTypeChange(val: string | number) {
   <a-form layout="vertical">
     <!-- 行1：本机端口 / 反代对外绑定（host toggle + 对外 port）独立成行 -->
     <a-form-item label="本机端口（反代对外绑定）">
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+      <div
+        class="entry-port-row"
+        style="display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap"
+      >
         <a-switch
           v-model:checked="outwardExternal"
           :disabled="disabled"

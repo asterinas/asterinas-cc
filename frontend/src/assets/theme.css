@@ -1509,6 +1509,7 @@ textarea {
 }
 /* 端口输入：外层容器承载宽度与错误文案，在 compact 输入组内仍按 inline-block 顶部对齐。 */
 .port-input-field {
+  position: relative;
   display: inline-block;
   vertical-align: top;
 }
@@ -1532,11 +1533,15 @@ textarea {
   border-end-end-radius: 8px;
 }
 .port-input-error {
+  position: absolute;
+  top: 100%;
+  left: 0;
   margin-top: 2px;
   color: var(--error);
   font-size: 13px;
   line-height: 1.4;
   white-space: nowrap;
+  pointer-events: none;
 }
 .feature-icon {
   width: 38px;

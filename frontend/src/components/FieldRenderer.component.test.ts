@@ -76,7 +76,9 @@ describe("FieldRenderer", () => {
 
     expect(fields.domain).toBe("https://capi.tsk.com");
     expect(domain.classes()).toContain("ant-input-status-error");
-    expect(wrapper.get('[data-test="domain-host-error"]').text()).toContain("域名格式非法");
+    const error = wrapper.get('[data-test="domain-host-error"]');
+    expect(error.text()).toContain("域名格式非法");
+    expect(error.element.closest(".service-address-warnings")).not.toBeNull();
 
     await domain.trigger("blur");
     expect((domain.element as HTMLInputElement).value).toBe("https://capi.tsk.com");
@@ -130,7 +132,9 @@ describe("FieldRenderer", () => {
     const host = wrapper.find('input[placeholder="远端 IP（按 TNG 约束须为 IP）"]');
 
     await host.setValue("cluster.example.com");
-    expect(wrapper.find('[data-test="out-host-error"]').text()).toContain("IPv4");
+    const error = wrapper.find('[data-test="out-host-error"]');
+    expect(error.text()).toContain("IPv4");
+    expect(error.classes()).toContain("field-error-overlay");
 
     await host.setValue("10.0.0.1");
     expect(wrapper.find('[data-test="out-host-error"]').exists()).toBe(false);

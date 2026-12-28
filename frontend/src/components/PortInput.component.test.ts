@@ -133,6 +133,20 @@ describe("PortInput", () => {
     expect(getInputElement(wrapper).value).toBe("");
   });
 
+  it("renders the error hint inside the field wrapper and clears it on correction", async () => {
+    const wrapper = mount(PortInput, {
+      props: { modelValue: null, required: true },
+    });
+    const field = wrapper.get(".port-input-field");
+
+    expect(field.get(".port-input-error").text()).toBe("端口必填");
+    expect(field.findAll(".port-input-error")).toHaveLength(1);
+
+    await wrapper.get("input").setValue("443");
+    expect(field.find(".port-input-error").exists()).toBe(false);
+    expect(wrapper.get(".port-input-field").element).toBe(field.element);
+  });
+
   it("flags a required empty draft after the user clears it", async () => {
     const wrapper = mount(PortInput, {
       props: { modelValue: 443, required: true },

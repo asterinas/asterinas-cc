@@ -46,7 +46,7 @@ function updateDomainHost(value: string): void {
 </script>
 
 <template>
-  <a-form-item :label="spec.label" :required="spec.required">
+  <a-form-item class="field-renderer-item" :label="spec.label" :required="spec.required">
     <!-- 本地监听：host 只读 127.0.0.1 + port 可编辑 -->
     <a-input-group v-if="spec.type === 'listenHostPort'" compact>
       <a-input
@@ -87,7 +87,11 @@ function updateDomainHost(value: string): void {
         :placeholder="REQUIRED_PORT_PLACEHOLDER"
       />
     </a-input-group>
-    <div v-if="hostInvalid" class="subblock-warning" data-test="out-host-error">
+    <div
+      v-if="hostInvalid"
+      class="subblock-warning field-error-overlay"
+      data-test="out-host-error"
+    >
       远端 IP 须为合法 IPv4 地址（如 10.0.0.1）
     </div>
 
@@ -107,3 +111,17 @@ function updateDomainHost(value: string): void {
     />
   </a-form-item>
 </template>
+
+<style scoped>
+.field-renderer-item :deep(.ant-form-item-control-input) {
+  position: relative;
+}
+.field-error-overlay {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 2px;
+  pointer-events: none;
+}
+</style>

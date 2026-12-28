@@ -83,6 +83,18 @@ describe("EntryEditor", () => {
     expect(wrapper.findAll(".ant-form-item").map((item) => item.text())).not.toContain("远程证明");
   });
 
+  it("本机端口行顶部对齐，端口错误不改变行结构", async () => {
+    const { wrapper, entry } = mountEditor();
+    const row = wrapper.get(".entry-port-row");
+    expect(row.attributes("style")).toContain("align-items: flex-start");
+
+    entry.outward.port = null;
+    await nextTick();
+
+    expect(row.find(".port-input-error").text()).toBe("端口必填");
+    expect(row.element.children).toHaveLength(3);
+  });
+
   it("切换远端类型即时重置为对应默认字段且无确认弹窗", async () => {
     const { wrapper, entry } = mountEditor();
     const select = wrapper.getComponent(Select);

@@ -161,17 +161,34 @@ function onPortFocusout(): void {
         @focusout="onPortFocusout"
       />
     </AInputGroup>
-    <div v-if="hostError" class="subblock-warning" :data-test="errorTestId">
-      {{ errorMessage ?? "地址格式非法，请输入完整的 URL（例如 https://example.com）" }}
-    </div>
-    <div v-if="parts.hasPath" class="subblock-warning" :data-test="warningTestId">
-      当前地址含路径或非标准格式，界面不支持编辑这部分，已按原值保留。
+    <div v-if="hostError || parts.hasPath" class="service-address-warnings">
+      <div v-if="hostError" class="subblock-warning" :data-test="errorTestId">
+        {{ errorMessage ?? "地址格式非法，请输入完整的 URL（例如 https://example.com）" }}
+      </div>
+      <div v-if="parts.hasPath" class="subblock-warning" :data-test="warningTestId">
+        当前地址含路径或非标准格式，界面不支持编辑这部分，已按原值保留。
+      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
 .service-address-field {
+  position: relative;
   width: 100%;
+}
+.service-address-warnings {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 2px;
+  pointer-events: none;
+}
+.service-address-warnings .subblock-warning {
+  margin-top: 0;
 }
 </style>

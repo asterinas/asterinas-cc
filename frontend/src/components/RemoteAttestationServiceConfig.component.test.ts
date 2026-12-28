@@ -161,6 +161,27 @@ describe("RemoteAttestationServiceConfig", () => {
     expect(wrapper.find('[data-test="rvs-host-error"]').exists()).toBe(false);
   });
 
+  it("地址错误与端口错误显示在字段覆盖层内且不改变表单结构", async () => {
+    const wrapper = mountConfig({ value: "https://rvs.example.com:8443" });
+    const host = wrapper.get('[data-test="rvs-host"]');
+
+    await host.setValue("capi.tsk.com");
+    await flushPromises();
+    const hostError = wrapper.get('[data-test="rvs-host-error"]');
+    expect(hostError.element.closest(".service-address-warnings")).not.toBeNull();
+    expect(wrapper.findAll(".ant-form-item")).toHaveLength(2);
+
+    await host.setValue("https://rvs.example.com");
+    await flushPromises();
+    expect(wrapper.find(".service-address-warnings").exists()).toBe(false);
+
+    const port = wrapper.get('input[placeholder="端口（可留空）"]');
+    await port.setValue("0");
+    const portError = wrapper.get(".port-input-field .port-input-error");
+    expect(portError.text()).toContain("端口范围");
+    expect(wrapper.findAll(".ant-form-item")).toHaveLength(2);
+  });
+
   it("userinfo 地址被拒绝且不改写主机", async () => {
     const wrapper = mountConfig({ value: "https://rvs.example.com:8443" });
 
